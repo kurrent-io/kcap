@@ -42,6 +42,10 @@ public sealed record HostedAgent(string? AgentId, bool IsRendered, DaemonBridge 
     /// <summary>The project picked in the client that launched the agent, where a work item the agent creates goes.</summary>
     public const string ProjectIdVar = "KCAP_PROJECT_ID";
 
+    /// <summary>Set to "1" on a private agent the daemon spawns for a terminal, which carries no other marker. Only
+    /// the desktop app reads it, as proof that a daemon stamped the server override beside it.</summary>
+    public const string PrivateSpawnVar = "KCAP_PRIVATE_AGENT";
+
     /// <summary>The value <see cref="RenderedVar"/> carries when the web app renders the session.</summary>
     public const string Rendered = "1";
 

@@ -62,10 +62,6 @@ public sealed class RowMenu {
 
     Button ItemButton(RowMenuItem item) {
         var button = new Button {
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            HorizontalContentAlignment = HorizontalAlignment.Left,
-            Padding = new(10, 8),
-            FontSize = 13.5,
             Content = new StackPanel {
                 Orientation = Orientation.Horizontal,
                 Spacing = 7,
@@ -76,6 +72,7 @@ public sealed class RowMenu {
             },
         };
         button.Classes.Add("kcapGhost");
+        button.Classes.Add("kcapMenuRow");
         Avalonia.Automation.AutomationProperties.SetName(button, item.Label);
         button.Click += (_, e) => {
             _flyout.Hide();

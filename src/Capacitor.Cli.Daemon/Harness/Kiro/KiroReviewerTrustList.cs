@@ -1,5 +1,4 @@
 using System.Collections.Immutable;
-using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Acp;
 using Capacitor.Cli.Daemon.Acp;
 
@@ -60,26 +59,10 @@ internal static class KiroReviewerTrustList {
             IReadOnlyList<AcpMcpServerSpec> injected, LaunchIdentity identity) =>
         ["--trust-tools", Build(injected, identity)];
 
-    static IEnumerable<string> ToolsFor(AcpMcpServerSpec server, LaunchIdentity identity) {
-        // The result channel serves MORE than the submit tool — send_flow_message is unattended-safe
-        // too, and a reviewer that cannot call it loses the out-of-band message lane. Read the
-        // catalog rather than naming tools here, so a tool added there is trusted in the same change.
-        if (server.Name == identity.ResultChannelWireName)
-            return KcapMcpRegistry.ReservedResultChannelUnattendedSafeTools.Order(StringComparer.Ordinal);
-
-        // Reverse the launch's own aliasing to recover the canonical id. Matching on the wire name is
-        // what keeps this tied to the identity the specs were built from: a name this identity did not
-        // produce resolves to nothing and fails the launch.
-        var canonical = KcapMcpRegistry.ReviewFlowUnattendedSafeTools.Keys
-            .FirstOrDefault(id => string.Equals(
-                identity.AllowlistWireName(id), server.Name, StringComparison.Ordinal));
-
-        if (canonical is null)
-            throw new InvalidOperationException(
+    static IReadOnlyList<string> ToolsFor(AcpMcpServerSpec server, LaunchIdentity identity) =>
+        InjectedReviewTools.Find(server, identity)
+            ?? throw new InvalidOperationException(
                 $"kiro_reviewer_trust_list_unknown_server: injected MCP server '{server.Name}' has no entry "
               + "in the review-flow unattended-safe tool table, so its tools cannot be trusted. Failing the "
               + "launch rather than injecting a server whose first tool call would wedge the round.");
-
-        return KcapMcpRegistry.ReviewFlowUnattendedSafeTools[canonical].Order(StringComparer.Ordinal);
-    }
 }

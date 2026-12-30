@@ -21,7 +21,7 @@ public class AcpTurnSilenceNoticeTests {
     /// as long as the fake clock is advanced.</summary>
     sealed class SilentProcess : IAcpProcess {
         readonly TaskCompletionSource _exited = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public int     Pid         { get; } = 4242;
+        public int     Pid         => 4242;
         public bool    HasExited   { get; private set; }
         public int?    ExitCode    { get; private set; }
         public string? Diagnostics { get; init; }

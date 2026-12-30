@@ -5,6 +5,8 @@ using System.Globalization;
 using System.Reactive.Subjects;
 using System.Runtime.CompilerServices;
 using System.Threading.Channels;
+using Capacitor.Cli.Core.Files;
+using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Client;
 using Capacitor.Remote.Models;
 using Eventuous.SignalR;
@@ -185,6 +187,18 @@ public sealed class FakeServerLane : IServerLane {
         Append(ref _userInputAttachments, (agentId, attachmentIds.ToArray()));
         return UserInputHandler(agentId);
     }
+
+    /// <summary>What the server passes back from a daemon about an agent's commands; null as with no live connection.</summary>
+    public Func<CommandsQueryDto, CommandsQueryReplyDto?> QueryCommands { get; set; } = _ => null;
+
+    public Task<CommandsQueryReplyDto?> QueryCommandsAsync(CommandsQueryDto query, CancellationToken ct) =>
+        Task.FromResult(QueryCommands(query));
+
+    /// <summary>What the server passes back from a daemon's file search; null as with no live connection.</summary>
+    public Func<FilesQueryDto, FileSearchResult?> QueryFiles { get; set; } = _ => null;
+
+    public Task<FileSearchResult?> QueryFilesAsync(FilesQueryDto query, CancellationToken ct) =>
+        Task.FromResult(QueryFiles(query));
 
     public Task<HubCallOutcome> DiscardQueuedInputAsync(string agentId, Guid dispatchId, CancellationToken ct) => DiscardHandler(dispatchId);
 

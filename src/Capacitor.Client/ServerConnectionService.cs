@@ -5,10 +5,13 @@ using System.Reactive.Subjects;
 using System.Runtime.CompilerServices;
 using System.Net.WebSockets;
 using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Auth;
 using Capacitor.Cli.Core.Config;
+using Capacitor.Cli.Core.Files;
 using Capacitor.Cli.Core.Http;
+using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Models.Transcripts;
 using Capacitor.Remote.Models;
 using Eventuous.SignalR;
@@ -412,7 +415,7 @@ public sealed class ServerConnectionService : IServerLane, ILaunchClient, IAsync
                 };
                 o.WebSocketFactory = ConnectWebSocketAsync;
             });
-        if (_hubLogging is { } logging) builder.ConfigureLogging(logging);
+        if (_hubLogging is not null) builder.ConfigureLogging(_hubLogging);
         var retry = new HubRetryPolicy(ex => {
             if (!IsUnauthorized(ex)) return false;
 
@@ -721,6 +724,38 @@ public sealed class ServerConnectionService : IServerLane, ILaunchClient, IAsync
             return (HubCallOutcome.Denied(ex.Message), null);
         } catch (Exception ex) {
             return (HubCallOutcome.Failed(ex.Message), null);
+        }
+    }
+
+    /// A probe on the daemon starts the coding tool.
+    static readonly TimeSpan LookupTimeout = TimeSpan.FromSeconds(45);
+
+    public async Task<CommandsQueryReplyDto?> QueryCommandsAsync(CommandsQueryDto query, CancellationToken ct) {
+        var argument = JsonSerializer.SerializeToElement(query, AgentLookupIpcJsonContext.Default.CommandsQueryDto);
+        return await LookupAsync(HubMethods.QueryAgentCommands, argument, AgentLookupIpcJsonContext.Default.CommandsQueryReplyDto,
+            new CommandsQueryReplyDto([], AgentLookupIpc.ServerOutdated), ct).ConfigureAwait(false);
+    }
+
+    public async Task<FileSearchResult?> QueryFilesAsync(FilesQueryDto query, CancellationToken ct) {
+        var argument = JsonSerializer.SerializeToElement(query, AgentLookupIpcJsonContext.Default.FilesQueryDto);
+        return await LookupAsync(HubMethods.QueryAgentFiles, argument, AgentLookupIpcJsonContext.Default.FileSearchResult,
+            new FileSearchResult([], AgentLookupIpc.ServerOutdated), ct).ConfigureAwait(false);
+    }
+
+    async Task<T?> LookupAsync<T>(string method, JsonElement argument, JsonTypeInfo<T> reply, T outdated, CancellationToken ct) where T : class {
+        var hub = _hub;
+        if (hub is not { State: HubConnectionState.Connected }) return null;
+        using var timeout = new CancellationTokenSource(LookupTimeout, _time);
+        using var call = CancellationTokenSource.CreateLinkedTokenSource(ct, timeout.Token);
+        try {
+            var answer = await hub.InvokeCoreAsync<JsonElement?>(method, [argument], call.Token).ConfigureAwait(false);
+            return answer is { ValueKind: JsonValueKind.Object } value ? value.Deserialize(reply) : null;
+        } catch (OperationCanceledException) when (ct.IsCancellationRequested) {
+            throw;
+        } catch (HubException ex) when (IsMissingMethod(ex, method)) {
+            return outdated;
+        } catch (Exception) {
+            return null;
         }
     }
 

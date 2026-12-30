@@ -43,7 +43,7 @@ public class LinuxSingleInstanceLockTests {
     /// A copy too old to read links answers and closes; the launch then opens the link on the web itself.
     [Test]
     public async Task A_link_a_running_copy_does_not_confirm_goes_to_the_web() {
-        using var held = new FileStream(Tmp.PathTo("kcap-app.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        await using var held = new FileStream(Tmp.PathTo("kcap-app.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
         using var older = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
         older.Bind(new UnixDomainSocketEndPoint(Tmp.PathTo("kcap-app.sock")));
         older.Listen();

@@ -19,6 +19,7 @@ internal sealed class FakePullRequestSource(FakeTimeProvider time) : IPullReques
     public string? ListFailure;
     public readonly Queue<PullRequestRead<PullRequestLinkListDto>> ListResponses = new();
     public int Overviews;
+    public readonly List<int> OverviewNumbers = [];
     public int Pages;
     public readonly List<(int Number, string Section, string? Cursor, string? Resolved, string? Thread)> PageReads = [];
     public Func<string, string?, string?, object[]?>? PageItems;
@@ -65,7 +66,7 @@ internal sealed class FakePullRequestSource(FakeTimeProvider time) : IPullReques
     }
     public Task<PullRequestRead<PullRequestLinkListDto>> LegacyLinksAsync(string sessionId, CancellationToken ct) => ListAsync(sessionId, ct);
     public Task<PullRequestRead<PullRequestOverviewDto>> OverviewAsync(string sessionId, PullRequestSubjectDto subject, CancellationToken ct) {
-        Overviews++; OverviewTokens.Add(ct);
+        Overviews++; OverviewNumbers.Add(subject.Number); OverviewTokens.Add(ct);
         if (OverviewResponses.TryDequeue(out var response)) return response(subject, ct);
         return Task.FromResult(Failure is null ? Overview(subject) : new PullRequestRead<PullRequestOverviewDto>(PullRequestReadKind.Unavailable,
             Subject: subject, AccessFailure: Failure, Reason: Failure == "denied" ? "github_access_denied" : "timeout"));

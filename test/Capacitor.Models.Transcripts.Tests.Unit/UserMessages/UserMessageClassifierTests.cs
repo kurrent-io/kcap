@@ -139,8 +139,11 @@ public class UserMessageClassifierTests {
     /// <summary>Kiro cuts a recorded prompt at 32,767 characters, so a long Crew envelope loses the
     /// request it carried: still the person's ask, but nothing of it to show.</summary>
     [Test]
-    public async Task A_kiro_crew_prompt_cut_off_before_its_request_is_an_ask_with_no_words() {
-        var cut = ("[AGENT SYSTEM PROMPT]\nYou are Kiro -- powered by the Kiro Crew layer.\n" + new string('x', 40_000))[..32_767];
+    [Arguments("[AGENT SYSTEM PROMPT]\nYou are Kiro -- powered by the Kiro Crew layer.\n")]
+    [Arguments("[SESSION RESUMED -- the agent system prompt sits in the restored conversation.]\n[RUNTIME] KiroCrew dashboard\n")]
+    [Arguments("[Hook context]\nquoting [CURRENT USER REQUEST -- respond to this]\n[End hook context]\n\n[AGENT SYSTEM PROMPT]\n")]
+    public async Task A_kiro_crew_prompt_cut_off_before_its_request_is_an_ask_with_no_words(string opening) {
+        var cut = (opening + new string('x', 40_000))[..32_767];
 
         await Assert.That(UserMessageClassifier.Classify(cut)).IsEqualTo(new UserMessageClass(UserMessageKind.Person, UserMessageClassifier.CrewRequestCutOff));
         await Assert.That(UserPromptDisplay.DisplayLabel(cut)).IsEqualTo(UserMessageClassifier.CrewRequestCutOff);
@@ -299,9 +302,13 @@ public class UserMessageClassifierTests {
     /// The origin is read from the extension the transcript projection writes, under the keys the server writes.
     [Test]
     public async Task The_origin_is_read_from_the_claude_code_extension() {
-        var message = new UserMessageReceived { Content = "plain words" };
-        message.Extensions[ClaudeCodeExtension.Slug] = ClaudeCodeExtension.Flags(false, isMeta: true, originKind: "peer",
-            origin: new ClaudeCodeExtension.Origin(IsHandback: true, PromptSource: null, PromptIndex: null))!;
+        var message = new UserMessageReceived {
+            Content = "plain words",
+            Extensions = {
+                [ClaudeCodeExtension.Slug] = ClaudeCodeExtension.Flags(false, isMeta: true, originKind: "peer",
+                    origin: new ClaudeCodeExtension.Origin(IsHandback: true, PromptSource: null, PromptIndex: null))!,
+            },
+        };
 
         await Assert.That(UserMessageOrigin.Of(message)).IsEqualTo(new UserMessageOrigin { IsMeta = true, Kind = "peer", IsHandback = true });
         await Assert.That(UserMessageOrigin.Of(new UserMessageReceived { Content = "x" })).IsNull();
@@ -327,8 +334,10 @@ public class UserMessageClassifierTests {
 
     [Test]
     public async Task The_origin_is_read_from_the_pi_extension() {
-        var message = new UserMessageReceived { Content = "Request: list the files" };
-        message.Extensions[PiExtension.Slug] = PiExtension.Custom("router-mini", display: true, details: null);
+        var message = new UserMessageReceived {
+            Content = "Request: list the files",
+            Extensions = { [PiExtension.Slug] = PiExtension.Custom("router-mini", display: true, details: null) },
+        };
 
         await Assert.That(UserMessageOrigin.Of(message)).IsEqualTo(new UserMessageOrigin { PiCustomType = "router-mini" });
         await Assert.That(UserMessageClassifier.Classify(message, "pi").Kind).IsEqualTo(UserMessageKind.Continuation);
@@ -429,8 +438,10 @@ public class UserMessageClassifierTests {
     [Test]
     public async Task Only_the_persons_loop_schedules_and_a_persons_line_is_never_a_firing() {
         var scheduled = new ScheduledPrompts();
-        var peer = new UserMessageReceived { Content = "/loop 10m deploy" };
-        peer.Extensions[ClaudeCodeExtension.Slug] = ClaudeCodeExtension.Flags(false, originKind: "peer")!;
+        var peer = new UserMessageReceived {
+            Content = "/loop 10m deploy",
+            Extensions = { [ClaudeCodeExtension.Slug] = ClaudeCodeExtension.Flags(false, originKind: "peer")! },
+        };
         scheduled.Observe(peer);
 
         await Assert.That(KindOf("deploy", scheduled: scheduled)).IsEqualTo(UserMessageKind.Person);

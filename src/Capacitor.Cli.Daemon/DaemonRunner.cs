@@ -11,10 +11,12 @@ using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Auth;
 using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Core.Harness;
+using Capacitor.Cli.Core.Harness.Kiro;
 using Capacitor.Cli.Core.Harness.Headless;
 using Capacitor.Cli.Core.Http;
 using Capacitor.Cli.Core.LocalEdition;
 using Capacitor.Cli.Core.Policy;
+using Capacitor.Cli.Daemon.Harness.MistralVibe;
 using Capacitor.Cli.Daemon.Harness.Antigravity;
 using Capacitor.Cli.Daemon.Harness.Claude;
 using Capacitor.Cli.Daemon.Harness.Codex;
@@ -82,10 +84,16 @@ public static partial class DaemonRunner {
          && Path.GetDirectoryName(Core.Mcp.KcapBinaryCommand.ResolveCliSibling()) is { } cliDirectory
          && CliDirectoryOnPath.Appended(Environment.GetEnvironmentVariable("PATH"), cliDirectory) is { } withCli)
             Environment.SetEnvironmentVariable("PATH", withCli);
+        if (OperatingSystem.IsLinux()
+         && CliDirectoryOnPath.Appended(Environment.GetEnvironmentVariable("PATH"), Path.Combine(userHome.Path, ".local", "bin"), ':') is { } withVendors)
+            Environment.SetEnvironmentVariable("PATH", withVendors);
 
-        // launchd may carry a restricted PATH captured during setup. A live probe shares the
-        // refreshed environment with child processes; other platforms keep their startup snapshot.
-        var agentEnvironment = OperatingSystem.IsMacOS() ? new AgentPathEnvironment(new ProcessRunner(time), time) : null;
+        // A service unit carries the PATH captured when it was installed. Refreshing it live shares
+        // the user's current one with child processes; Linux keeps its startup snapshot.
+        IAgentPathEnvironment? agentEnvironment =
+            OperatingSystem.IsMacOS()   ? new AgentPathEnvironment(new ProcessRunner(time), time)
+          : OperatingSystem.IsWindows() ? new WindowsAgentPathEnvironment(new WindowsPathProbe(), Environment.GetEnvironmentVariable("PATH"))
+          : null;
         var binaries = agentEnvironment is null ? BinaryProbe.FromEnvironment()
             : BinaryProbe.Tracking(() => Environment.GetEnvironmentVariable("PATH"));
 
@@ -111,7 +119,12 @@ public static partial class DaemonRunner {
         CaptureBootCarriers(config, Environment.GetEnvironmentVariable, k => Environment.SetEnvironmentVariable(k, null));
 
         // Shell startup can spawn children too, so ask only after scrubbing the boot-only carriers.
-        if (agentEnvironment is not null) await agentEnvironment.RefreshAsync(CancellationToken.None);
+        try {
+            if (agentEnvironment is not null) await agentEnvironment.RefreshAsync(CancellationToken.None);
+        } catch (Exception ex) when (OperatingSystem.IsWindows()
+                                      && ex is IOException or UnauthorizedAccessException or System.Security.SecurityException) {
+            await Console.Error.WriteLineAsync($"Warning: could not refresh the Windows PATH. Using the startup PATH. {ex.Message}");
+        }
 
         // Below the carrier scrub: this reads every vendor's override variable, and the scrub above
         // must run before anything reads the environment.
@@ -138,6 +151,7 @@ public static partial class DaemonRunner {
         // --name is consumed below by DaemonNameResolver (shared with the CLI
         // supervisor), so we don't parse it here.
         var maxAgentsFromArgs = false;
+        string? invalidMaxAgents = null;
         for (var i = 0; i < args.Length - 1; i++) {
             switch (args[i]) {
                 case "--log-file": logFile = args[++i]; break;
@@ -150,9 +164,9 @@ public static partial class DaemonRunner {
 
                     break;
                 case "--max-agents":
-                    await Console.Error.WriteLineAsync($"Invalid --max-agents value: {args[i + 1]} (must be 0 for unlimited, or a positive integer)");
+                    invalidMaxAgents = args[++i];
 
-                    return 1;
+                    break;
             }
         }
 
@@ -200,7 +214,13 @@ public static partial class DaemonRunner {
         var managedDaemon = profiles.Effective?.Daemon;
         var managedKeys   = profiles.Effective?.ManagedKeys ?? ManagedProfileKeys.None;
 
-        if (maxAgentsFromArgs && managedKeys.Contains(MaxAgentsKey))
+        if (InvalidMaxAgentsRefusal(invalidMaxAgents, managedKeys) is { } refusal) {
+            await Console.Error.WriteLineAsync(refusal);
+
+            return 1;
+        }
+
+        if ((maxAgentsFromArgs || invalidMaxAgents is not null) && managedKeys.Contains(MaxAgentsKey))
             await Console.Error.WriteLineAsync(IgnoredForManaged("--max-agents", MaxAgentsKey));
         ApplyProfileCapacity(config, profileDaemon, maxAgentsFromArgs, managedDaemon, managedKeys);
         config.AutoResume = (managedKeys.Contains("daemon.auto_resume") ? managedDaemon : profileDaemon)?.AutoResume ?? true;
@@ -555,7 +575,13 @@ public static partial class DaemonRunner {
                         () => sp.GetRequiredService<AgentOrchestrator>().RefreshVendorCatalog(descriptor.Vendor, "a Mistral Vibe model probe")),
                     // Resolved per call: the orchestrator is built from the runtime factories.
                     requestCatalogRefresh: vendor => sp.GetRequiredService<AgentOrchestrator>().RefreshVendorCatalog(vendor, $"a skipped {vendor} model list probe"),
-                    policyJudge: sp.GetRequiredService<PolicyJudgeGateway>()
+                    policyJudge: sp.GetRequiredService<PolicyJudgeGateway>(),
+                    findCrewEngine: descriptor.Harness is HarnessId.Kiro
+                        ? () => KiroCrewEngine.Find(harnesses.Of<KiroHarness>().Crew, DesktopAppProbe.FromEnvironment(daemonConfig.Home))
+                        : null,
+                    crewEngineCopies: descriptor.Harness is HarnessId.Kiro && OperatingSystem.IsWindows()
+                        ? new KiroCrewEngineCopies(daemonConfig.ConfigRoot.Path("cache", "kiro-crew-engine"))
+                        : null
                 );
             });
         }
@@ -609,7 +635,8 @@ public static partial class DaemonRunner {
 
         builder.Services.AddSingleton(sp => DaemonRecorder.Compose(
             config, sp.GetRequiredService<CapacitorServer>(), sp.GetRequiredService<ServerConnection>(), sp.GetRequiredService<ICapacitorHttpClient>(),
-            harnesses, sp.GetRequiredService<ILoggerFactory>(), time));
+            harnesses, sp.GetRequiredService<ILoggerFactory>(), time, sp.GetRequiredService<TokenStore>()));
+        builder.Services.AddSingleton<IHostedSubagents, HostedVibeSubagents>();
         builder.Services.AddSingleton<AgentOrchestrator>();
         builder.Services.AddSingleton<EvalContextCache>();
         builder.Services.AddSingleton<EvalRunner>();
@@ -1251,6 +1278,13 @@ public static partial class DaemonRunner {
     static string IgnoredForManaged(string source, string key) =>
         $"Warning: ignoring {source}: your organization manages {key}";
 
+    /// Why a <c>--max-agents</c> value that is no count stops the boot, or null when it does not: none was passed,
+    /// or device management sets max_agents and the flag would be ignored either way.
+    internal static string? InvalidMaxAgentsRefusal(string? invalid, ManagedProfileKeys managedKeys) =>
+        invalid is null || managedKeys.Contains(MaxAgentsKey)
+            ? null
+            : $"Invalid --max-agents value: {invalid} (must be 0 for unlimited, or a positive integer)";
+
     /// The profile's max_agents applies whenever --max-agents was not passed; the flag wins when it was,
     /// unless device management sets max_agents.
     internal static void ApplyProfileCapacity(
@@ -1430,6 +1464,7 @@ public static partial class DaemonRunner {
         "pi"          => v => config.PiUnattendedReviewerEnabled          = v,
         "grok"        => v => config.GrokUnattendedReviewerEnabled        = v,
         MuseVendor    => v => config.MuseUnattendedReviewerEnabled        = v,
+        "mistral-vibe" => v => config.MistralVibeUnattendedReviewerEnabled = v,
         _ => throw new NotSupportedException(
             $"Gated reviewer '{vendor}' is in GatedReviewers.All but no DaemonConfig flag is wired to "
           + $"its opt-out switch, so setting {GatedReviewers.Resolve(vendor)?.EnableEnvVar ?? "it"} "
@@ -1505,6 +1540,10 @@ public static partial class DaemonRunner {
 
         SeedReviewerAffirmation(
             stateDir, MuseVendor, config.MuseUnattendedReviewerEnabled, config.MusePath, binaries);
+
+        SeedReviewerAffirmation(
+            stateDir, AcpVendorDescriptors.MistralVibe.Vendor,
+            config.MistralVibeUnattendedReviewerEnabled, config.MistralVibePath, binaries);
 
         SeedVersionFloor(stateDir, AntigravityVendor, config.AntigravityPath, binaries);
     }
@@ -1648,13 +1687,14 @@ public static partial class DaemonRunner {
     internal const string MuseLauncherPolicyVersion = "muse-unattended-v1";
     internal const string GeminiLauncherPolicyVersion = "gemini-unattended-v1";
     internal const string KiroLauncherPolicyVersion = "kiro-unattended-v1";
+    internal const string MistralVibeLauncherPolicyVersion = "mistral-vibe-unattended-v1";
 
     /// <summary>The launcher policy a vendor's unattended launches follow, or null for a vendor with
     /// none: that vendor is withheld from unattended work rather than advertised under a token nobody
     /// wrote. A switch over every harness, so a new one does not compile until its policy is decided.
     /// </summary>
     internal static string? LauncherPolicyVersion(string vendor, bool codexAppServer) =>
-        HarnessNames.From(vendor) switch {
+        HarnessId.From(vendor) switch {
             HarnessId.Claude      => ClaudeLauncherPolicyVersion,
             HarnessId.Cursor      => CursorLauncherPolicyVersion,
             HarnessId.Codex       => codexAppServer ? CodexAppServerLauncherPolicyVersion : CodexLauncherPolicyVersion,
@@ -1666,7 +1706,7 @@ public static partial class DaemonRunner {
             HarnessId.Antigravity => AntigravityLauncherPolicyVersion,
             HarnessId.Grok        => GrokLauncherPolicyVersion,
             HarnessId.Muse        => MuseLauncherPolicyVersion,
-            HarnessId.MistralVibe => null,
+            HarnessId.MistralVibe => MistralVibeLauncherPolicyVersion,
             null                  => null,
         };
 
@@ -1732,7 +1772,7 @@ public static partial class DaemonRunner {
         return capabilities;
     }
 
-    static bool IsCodex(string vendor) => HarnessNames.From(vendor) == HarnessId.Codex;
+    static bool IsCodex(string vendor) => HarnessId.From(vendor) == HarnessId.Codex;
 
     /// <summary>The model-list command of an ACP vendor whose CLI has one.</summary>
     internal static ICliModelList? CliModelListFor(HarnessId harness, HarnessRegistry harnesses) => harness switch {
@@ -1751,12 +1791,12 @@ public static partial class DaemonRunner {
             ILoggerFactory loggerFactory, Action requestRefresh) {
         if (harness is not HarnessId.MistralVibe) return null;
 
-        var logger = loggerFactory.CreateLogger<Harness.MistralVibe.MistralVibeModelProbe>();
-        return new Harness.MistralVibe.MistralVibeModelProbe(
+        var logger = loggerFactory.CreateLogger<MistralVibeModelProbe>();
+        return new MistralVibeModelProbe(
             harnesses.Of<Core.Harness.MistralVibe.MistralVibeHarness>().Paths,
             CliModelListProbe.DirectoryFor(config.Store.StateDirectory(config.Name), harness.VendorId),
             time, logger,
-            Harness.MistralVibe.MistralVibeModelProbe.RealProcess(config.Binaries, logger, time),
+            MistralVibeModelProbe.RealProcess(config.Binaries, logger, time),
             requestRefresh);
     }
 
@@ -1912,16 +1952,14 @@ public static partial class DaemonRunner {
     /// descendant that inherited the pipe is holding it open.</summary>
     const int DrainGraceMs = 1_500;
 
+    internal static ProcessStartInfo NewVersionProbeStartInfo(string cliPath) =>
+        ProcessRunner.StartInfo(cliPath, ["--version"], new RunOptions());
+
     static string? ProbeCliVersionOnce(string cliPath, int timeoutMs) {
         Process? process = null;
         try {
-            process = Process.Start(WindowsLaunchCommand.Apply(new ProcessStartInfo {
-                FileName = cliPath,
-                UseShellExecute = false,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                ArgumentList = { "--version" }
-            }, BinaryProbe.FromEnvironment()));
+            process = Process.Start(WindowsLaunchCommand.Apply(
+                NewVersionProbeStartInfo(cliPath), BinaryProbe.FromEnvironment()));
             if (process is null) return null;
 
             // Drain both pipes WHILE the child runs. A --version that writes more than the OS pipe

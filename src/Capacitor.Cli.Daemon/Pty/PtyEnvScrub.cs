@@ -31,6 +31,7 @@ internal static class PtyEnvScrub {
         HostedAgent.SessionKindVar,
         HostedAgent.FlowRoleVar,
         HostedAgent.DaemonAgentIdVar,
-        HostedAgent.ProjectIdVar
+        HostedAgent.ProjectIdVar,
+        HostedAgent.PrivateSpawnVar
     ];
 }

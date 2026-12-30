@@ -399,15 +399,14 @@ internal sealed class MuseImportSource(MusePaths paths, WatcherPaths watchers, T
     }
 
     static JsonObject BuildSessionEndPayload(string sessionId, string? cwd, DateTimeOffset endedAt) {
-        var payload = new JsonObject {
+        return new JsonObject {
             ["hook_event_name"] = "SessionEnd",
             ["session_id"]      = sessionId,
             ["cwd"]             = cwd ?? "",
             ["reason"]          = "Other",
+            ["ended_at"]        = endedAt.ToString("O"),
+            ["origin"]          = ImportOrigins.Historical,
         };
-        payload["ended_at"] = endedAt.ToString("O");
-        payload["origin"] = ImportOrigins.Historical;
-        return payload;
     }
 
     RoutedImportClient Client(HttpClient http, string baseUrl) => new(http, time, baseUrl);

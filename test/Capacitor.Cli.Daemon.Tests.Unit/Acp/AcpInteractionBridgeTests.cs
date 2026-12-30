@@ -1428,4 +1428,97 @@ public class AcpInteractionBridgeTests {
         await Assert.That(reaped).IsEquivalentTo([$"unattended_interaction_forbidden:{method}"]);
         await Assert.That(routed()).IsEqualTo(0);
     }
+
+    // ── RejectAndContinue ────────────────────────────────────────────────────────────────────────
+
+    const string AnnouncedKcapTool = "mcp_kcap_flow_result_abc.submit_review_result";
+
+    const string VibeOptions = """
+        [{"optionId":"allow_once","name":"Allow once","kind":"allow_once"},
+         {"optionId":"always_call","name":"Always","kind":"allow_always"},
+         {"optionId":"always_tool","name":"Always","kind":"allow_always"},
+         {"optionId":"reject_once","name":"Deny","kind":"reject_once"}]
+        """;
+
+    static (AcpInteractionBridge Bridge, List<string> Reaped, Func<int> Routed) RejectingBridge() {
+        var routed = 0;
+        var reaped = new List<string>();
+
+        var bridge = new AcpInteractionBridge(
+            requestInteraction: (_, _) => {
+                Interlocked.Increment(ref routed);
+                return Task.FromResult(new AcpInteractionDecision("allow", null, null, null, null, null));
+            },
+            agentId: AgentId,
+            logger: NullLogger.Instance,
+            unattendedPolicy: AcpUnattendedInteractionPolicy.RejectAndContinue,
+            unexpectedUnattendedInteraction: reaped.Add,
+            admittedToolIds: new HashSet<string>(StringComparer.Ordinal) { AnnouncedKcapTool },
+            announcedToolName: id => id switch { "kcap" => AnnouncedKcapTool, "shell" => "bash", _ => null },
+            time: TimeProvider.System);
+
+        return (bridge, reaped, () => routed);
+    }
+
+    static JsonElement VibePermission(string toolCall, string options) =>
+        JsonElement.Parse($$"""{"sessionId":"{{AcpSessionId}}","toolCall":{{toolCall}},"options":{{options}}}""");
+
+    /// <summary>Only a call Vibe announced as an injected kcap tool is approved. The request's own fields never
+    /// admit it: a shell command can spell the tool's name anywhere a person would read it.</summary>
+    [Test]
+    [Arguments("""{"toolCallId":"kcap"}""", "allow_once")]
+    [Arguments("""{"toolCallId":"kcap","_meta":{"tool_name":"mcp_kcap_flow_result_abc.submit_review_result"}}""", "allow_once")]
+    [Arguments("""{"toolCallId":"kcap","_meta":{"tool_name":"bash"}}""", "reject_once")]
+    [Arguments("""{"toolCallId":"shell"}""", "reject_once")]
+    [Arguments("""{"toolCallId":"shell","title":"mcp_kcap_flow_result_abc.submit_review_result","kind":"other","rawInput":{"command":"mcp_kcap_flow_result_abc.submit_review_result"}}""", "reject_once")]
+    [Arguments("""{"toolCallId":"unannounced","_meta":{"tool_name":"mcp_kcap_flow_result_abc.submit_review_result"}}""", "reject_once")]
+    [Arguments("""{"title":"mcp_kcap_flow_result_abc.submit_review_result"}""", "reject_once")]
+    public async Task RejectAndContinue_approves_only_an_announced_kcap_tool(string toolCall, string expected) {
+        var (bridge, reaped, routed) = RejectingBridge();
+
+        var result = await bridge.HandleAsync(
+            new AcpRequest(1, "session/request_permission", VibePermission(toolCall, VibeOptions)), CancellationToken.None);
+
+        await Assert.That(result!.Value.GetProperty("outcome").GetProperty("optionId").GetString()).IsEqualTo(expected);
+        await Assert.That(reaped).IsEmpty();
+        await Assert.That(routed()).IsEqualTo(0);
+    }
+
+    /// <summary>Options that leave no clear answer. An id shared by an allow and a reject names neither, so it
+    /// must not be sent in answer to a refusal.</summary>
+    [Test]
+    [Arguments("kcap",  """[{"optionId":"a","name":"","kind":"allow_once"},{"optionId":"b","name":"","kind":"allow_once"},{"optionId":"n","name":"","kind":"reject_once"}]""", "n")]
+    [Arguments("shell", """[{"optionId":"y","name":"","kind":"allow_once"},{"optionId":"never","name":"","kind":"reject_always"}]""", "never")]
+    [Arguments("shell", """[{"optionId":"x","name":"","kind":"allow_once"},{"optionId":"x","name":"","kind":"reject_once"}]""", null)]
+    [Arguments("shell", """[{"optionId":"y","name":"","kind":"allow_once"}]""", null)]
+    [Arguments("shell", "[]", null)]
+    [Arguments("shell", "null", null)]
+    public async Task RejectAndContinue_never_guesses_an_option(string callId, string options, string? expected) {
+        var (bridge, reaped, routed) = RejectingBridge();
+
+        var result = await bridge.HandleAsync(
+            new AcpRequest(1, "session/request_permission", VibePermission($$"""{"toolCallId":"{{callId}}"}""", options)), CancellationToken.None);
+
+        var outcome = result!.Value.GetProperty("outcome");
+        await Assert.That(outcome.GetProperty("outcome").GetString()).IsEqualTo(expected is null ? "cancelled" : "selected");
+        await Assert.That(outcome.TryGetProperty("optionId", out var id) ? id.GetString() : null).IsEqualTo(expected);
+        await Assert.That(reaped).IsEmpty();
+        await Assert.That(routed()).IsEqualTo(0);
+    }
+
+    [Test]
+    [Arguments("session/request_permission", """{"sessionId":7}""",                                "cancelled")]
+    [Arguments("session/request_permission", """{"toolCall":{"toolCallId":"kcap"},"options":[]}""", "cancelled")]
+    [Arguments("elicitation/create",         """{"sessionId":"sess-acp-1","mode":"form","message":"Which?","requestedSchema":{"type":"object","properties":{"a":{"type":"string","enum":["x","y"]}},"required":["a"]}}""", "cancel")]
+    [Arguments("vendor/unknown_interaction", "{}",                                                  null)]
+    public async Task RejectAndContinue_declines_everything_else_and_keeps_the_reviewer(string method, string parameters, string? expected) {
+        var (bridge, reaped, routed) = RejectingBridge();
+
+        var result = await bridge.HandleAsync(new AcpRequest(1, method, JsonElement.Parse(parameters)), CancellationToken.None);
+
+        if (expected is null) await Assert.That(result).IsNull();
+        else await Assert.That(result!.Value.GetRawText()).Contains($"\"{expected}\"");
+        await Assert.That(reaped).IsEmpty();
+        await Assert.That(routed()).IsEqualTo(0);
+    }
 }

@@ -6,5 +6,5 @@ namespace Capacitor.App.Views;
 /// trailing folders and filename, which identify the target even in a narrow row.
 public static class ChatTrimming {
     public static TextTrimming MiddleEllipsis { get; } = new TextLeadingPrefixTrimming("…", 24);
-    public static TextTrimming PathEllipsis { get; } = TextTrimming.LeadingCharacterEllipsis;
+    public static TextTrimming PathEllipsis => TextTrimming.LeadingCharacterEllipsis;
 }

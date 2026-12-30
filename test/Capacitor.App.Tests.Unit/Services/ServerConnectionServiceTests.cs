@@ -310,7 +310,7 @@ public class ServerConnectionServiceTests {
         var hung = 0;
         var gate = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
         var gateEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        await using var host = await HubTestHost.StartAsync();
+        await using var host = await HubTestHost.StartAsync(admissionDelay: TimeSpan.FromMilliseconds(200));
         await using var lane = new ServerConnectionService(TimeProvider.System, host.Url, () => {
             if (Interlocked.Increment(ref attemptCallIndex) <= 2 || Interlocked.Exchange(ref hung, 1) == 1)
                 return Task.FromResult<string?>(null);
@@ -326,11 +326,14 @@ public class ServerConnectionServiceTests {
         await lane.RestartAsync().WaitAsync(TimeSpan.FromSeconds(5));
         await Next(lane.Status, s => s.State == ServerLaneState.Connected);
 
-        // Both hubs are connected here; only the live one's push may reach subscribers.
+        // Both hubs are connected here; only the live one's push may reach subscribers. The broadcast itself waits
+        // for one connection, which the retired hub already is, so it could go out before the live one is admitted.
+        await WaitUntilAsync(() => HubTestHost.AdmittedCount == 2, what: "both hubs admitted");
         var pings = 0;
         using (lane.AgentInstancesChanged.Subscribe(_ => Interlocked.Increment(ref pings))) {
             await host.BroadcastAsync(HubBroadcasts.AgentInstancesChanged);
-            await Task.Delay(500);
+            await WaitUntilAsync(() => Volatile.Read(ref pings) > 0, what: "the live hub's push");
+            await Task.Delay(300);
         }
         await Assert.That(Volatile.Read(ref pings)).IsEqualTo(1);
 

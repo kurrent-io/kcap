@@ -50,6 +50,7 @@
         </Style>
         <Style Selector="Grid.railHarnessRow Button.railHarnessOnly">
             <Setter Property="Opacity" Value="0" />
+            <Setter Property="BorderThickness" Value="0" />
             <Setter Property="Padding" Value="6,2" />
             <Setter Property="MinHeight" Value="0" />
             <Setter Property="FontSize" Value="11" />
@@ -147,12 +148,6 @@
             <Setter Property="VerticalAlignment" Value="Center" />
             <Setter Property="TextTrimming" Value="CharacterEllipsis" />
         </Style>
-        <Style Selector="Button.railPickerRow">
-            <Setter Property="HorizontalAlignment" Value="Stretch" />
-            <Setter Property="HorizontalContentAlignment" Value="Left" />
-            <Setter Property="Padding" Value="10,6" />
-            <Setter Property="FontSize" Value="13" />
-        </Style>
         <Style Selector="Button#RailFilterButton">
             <Setter Property="ToolTip.Tip" Value="Session list settings · Default list settings" />
             <Setter Property="AutomationProperties.HelpText" Value="Default list settings. Adjust scope, state, grouping, or sorting." />
@@ -167,6 +162,7 @@
         <!-- The alert reads as a status line that leads to the launcher: no fill at rest or on hover
              (the footer grid clips anything wider), an underline and a brighter chevron instead. -->
         <Style Selector="Button.railAlertLink">
+            <Setter Property="BorderThickness" Value="0" />
             <Setter Property="Padding" Value="0" />
             <Setter Property="MinHeight" Value="0" />
         </Style>
@@ -192,11 +188,11 @@
             <Setter Property="AutomationProperties.Name" Value="Collapse all groups" />
         </Style>
         <Style Selector="Button.railFoldAll views|AppIcon">
-            <Setter Property="Kind" Value="UnfoldVertical" />
+            <Setter Property="Kind" Value="ListChevronsUpDown" />
             <Setter Property="Foreground" Value="{StaticResource KcapMutedBrush}" />
         </Style>
         <Style Selector="Button.railFoldAll.expanded views|AppIcon">
-            <Setter Property="Kind" Value="FoldVertical" />
+            <Setter Property="Kind" Value="ListChevronsDownUp" />
         </Style>
         <Style Selector="Button#RailFilterButton views|AppIcon">
             <Setter Property="Foreground" Value="{StaticResource KcapMutedBrush}" />
@@ -265,6 +261,28 @@
                          Button.railRow.marked:pressed /template/ ContentPresenter#PART_ContentPresenter,
                          Button.railRow.marked.menuOpen /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
+        </Style>
+        <Style Selector="Button.railPr">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="CornerRadius" Value="4" />
+            <Setter Property="Padding" Value="4,0" />
+            <Setter Property="MinHeight" Value="20" />
+            <Setter Property="FontSize" Value="{StaticResource KcapFontSizeCaption}" />
+        </Style>
+        <Style Selector="Button.railPr TextBlock.prNumber">
+            <Setter Property="Foreground" Value="{StaticResource KcapMutedBrush}" />
+        </Style>
+        <Style Selector="Button.railPr views|PullRequestStatusLabel">
+            <Setter Property="IsHitTestVisible" Value="False" />
+        </Style>
+        <Style Selector="Button.railPr /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+        </Style>
+        <Style Selector="Button.railPr:pointerover /template/ ContentPresenter#PART_ContentPresenter,
+                         Button.railPr:pressed /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource KcapSideHoverBrush}" />
         </Style>
         <Style Selector="Grid.railSectionDivider">
             <Setter Property="Margin" Value="9,10,9,10" />
@@ -375,7 +393,7 @@
                     <ItemsControl ItemsSource="{Binding Sessions}">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate x:DataType="vm:RailSessionViewModel">
-                                <Border Margin="0,0,0,4">
+                                <Border Classes="railSession" Margin="0,0,0,4">
                                     <Panel>
                                     <Button Command="{Binding OpenCommand}" HorizontalAlignment="Stretch"
                                             HorizontalContentAlignment="Stretch" Padding="9,4" AttachedToVisualTree="OnSessionRowAttached"
@@ -399,14 +417,16 @@
                                                            IsVisible="{Binding LaneNote, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
                                             </StackPanel>
                                         </ToolTip.Tip>
-                                        <Grid ColumnDefinitions="20,*,Auto">
-                                            <views:SessionStatusSlot Height="20" DataContext="{Binding Status}" />
-                                            <StackPanel Grid.Column="1" Spacing="1">
-                                                <TextBlock Text="{Binding Primary}" FontSize="14" Classes="rowTitle"
-                                                           Classes.renaming="{Binding TitleEditor, Converter={x:Static ObjectConverters.IsNotNull}}"
-                                                           TextTrimming="CharacterEllipsis" />
-                                                <StackPanel Orientation="Horizontal" Spacing="5">
-                                                    <Border Classes="vendorMark" Width="12" Height="12"
+                                        <Grid ColumnDefinitions="20,*,Auto" RowDefinitions="Auto,Auto" RowSpacing="1">
+                                            <views:SessionStatusSlot Grid.RowSpan="2" Height="20" DataContext="{Binding Status}" />
+                                            <TextBlock Grid.Column="1" Text="{Binding Primary}" FontSize="14" Classes="rowTitle"
+                                                       Classes.renaming="{Binding TitleEditor, Converter={x:Static ObjectConverters.IsNotNull}}"
+                                                       TextTrimming="CharacterEllipsis" />
+                                            <!-- The PRs lie over the line's empty slot, so the age never paints beneath their hit targets. -->
+                                            <views:RailStatusLinePanel Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2"
+                                                                       Reserved="{Binding #SessionPullRequests.MinimumWidth}">
+                                                <DockPanel>
+                                                    <Border Classes="vendorMark" Width="12" Height="12" Margin="0,0,5,0"
                                                             VerticalAlignment="Center" Background="Transparent" IsVisible="{Binding HasVendor}"
                                                             AutomationProperties.Name="{Binding Vendor, Converter={x:Static views:VendorLabelConverter.Instance}}"
                                                             AutomationProperties.AccessibilityView="Content">
@@ -415,9 +435,10 @@
                                                     </Border>
                                                     <TextBlock Text="{Binding Meta}" FontSize="12" Foreground="{StaticResource KcapMutedBrush}"
                                                                TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                                                </StackPanel>
-                                            </StackPanel>
-                                            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" Margin="8,2,0,0" VerticalAlignment="Top">
+                                                </DockPanel>
+                                                <Border x:Name="PullRequestSlot" />
+                                            </views:RailStatusLinePanel>
+                                            <StackPanel Grid.Column="2" Grid.RowSpan="2" Orientation="Horizontal" Spacing="8" Margin="8,2,0,0" VerticalAlignment="Top">
                                                 <!-- A pending wake-up: muted, since it is neither an outcome nor running work. -->
                                                 <views:AppIcon x:Name="SessionWakeUpBell" Kind="Bell" Size="12" Foreground="{StaticResource KcapMutedBrush}"
                                                                VerticalAlignment="Center" IsVisible="{Binding HasWakeUp}"
@@ -428,6 +449,8 @@
                                             </StackPanel>
                                         </Grid>
                                     </Button>
+                                    <views:RailPullRequestStrip x:Name="SessionPullRequests" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,9,2"
+                                                                ClassicRoom="{Binding #PullRequestSlot.Bounds.Width}" IsVisible="{Binding HasPullRequest}" />
                                     <views:InlineRenameBox x:Name="RailSessionRename" Classes="railRename" Margin="29,4,9,0" VerticalAlignment="Top"
                                                            DataContext="{Binding TitleEditor}" Text="{Binding Draft}" IsReadOnly="{Binding IsSaving}"
                                                            MaxLength="120" AutomationProperties.Name="{Binding InputName}"
@@ -473,7 +496,7 @@
                             <TextBlock x:Name="RailPriorityText" Text="{Binding BackgroundPriorityText}" TextWrapping="Wrap"
                                        FontSize="12" LineHeight="17" Foreground="{StaticResource KcapWarningBrush}"
                                        IsVisible="{Binding BackgroundPriority}" />
-                            <Button x:Name="RailReloadButton" Classes="kcapGhost" Content="Reload" Padding="10,4" FontSize="12.5"
+                            <Button x:Name="RailReloadButton" Classes="kcapGhost kcapCompact" Content="Reload"
                                     HorizontalAlignment="Left"
                                     Command="{Binding ReloadDaemonCommand}" />
                             <TextBlock x:Name="RailReloadFailureText" Text="{Binding ReloadFailureText}" TextWrapping="Wrap"
@@ -563,11 +586,10 @@
                                 <Flyout Placement="TopEdgeAlignedRight" VerticalOffset="6"
                                         FlyoutPresenterClasses="kcapPanel sidePaneFlyout">
                                     <StackPanel Spacing="2" Margin="6" MinWidth="188">
-                                        <Button x:Name="RailOpenDashboardButton" Classes="kcapGhost opens"
+                                        <Button x:Name="RailOpenDashboardButton" Classes="kcapGhost kcapMenuRow opens"
                                                 Command="{Binding Web.OpenCommand}" Click="OnHelpFlyoutItemClick"
                                                 IsVisible="{Binding Web.IsVisible, FallbackValue=False}"
-                                                ToolTip.Tip="{Binding Web.Tooltip}" AutomationProperties.Name="{Binding Web.Label}"
-                                                HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,8" FontSize="{StaticResource KcapFontSizeBody}">
+                                                ToolTip.Tip="{Binding Web.Tooltip}" AutomationProperties.Name="{Binding Web.Label}">
                                             <StackPanel Orientation="Horizontal" Spacing="7">
                                                 <TextBlock Text="{Binding Web.Label}" VerticalAlignment="Center" />
                                                 <views:AppIcon Kind="ExternalLink" Size="14" />
@@ -576,26 +598,20 @@
                                         <Border Height="1" Margin="8,4" Background="{StaticResource KcapBorderBrush}"
                                                 IsVisible="{Binding Web.IsVisible, FallbackValue=False}" />
                                         <!-- Items that open a browser carry the external-link icon. -->
-                                        <Button x:Name="RailHelpDocsButton" Classes="kcapGhost opens"
+                                        <Button x:Name="RailHelpDocsButton" Classes="kcapGhost kcapMenuRow opens"
                                                 Command="{Binding OpenDocsCommand}" Click="OnHelpFlyoutItemClick"
-                                                AutomationProperties.Name="Documentation"
-                                                HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
-                                                Padding="10,8" FontSize="13.5">
+                                                AutomationProperties.Name="Documentation">
                                             <StackPanel Orientation="Horizontal" Spacing="7">
                                                 <TextBlock Text="Documentation" VerticalAlignment="Center" />
                                                 <views:AppIcon Kind="ExternalLink" Size="14" />
                                             </StackPanel>
                                         </Button>
-                                        <Button x:Name="RailHelpBugButton" Classes="kcapGhost" Content="Report a bug…"
+                                        <Button x:Name="RailHelpBugButton" Classes="kcapGhost kcapMenuRow" Content="Report a bug…"
                                                 Command="{Binding OpenFeedbackCommand}" CommandParameter="{x:Static cmd:FeedbackCategory.Bug}"
-                                                Click="OnHelpFlyoutItemClick"
-                                                HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
-                                                Padding="10,8" FontSize="13.5" />
-                                        <Button x:Name="RailHelpFeedbackButton" Classes="kcapGhost" Content="Send feedback…"
+                                                Click="OnHelpFlyoutItemClick" />
+                                        <Button x:Name="RailHelpFeedbackButton" Classes="kcapGhost kcapMenuRow" Content="Send feedback…"
                                                 Command="{Binding OpenFeedbackCommand}" CommandParameter="{x:Static cmd:FeedbackCategory.Feedback}"
-                                                Click="OnHelpFlyoutItemClick"
-                                                HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
-                                                Padding="10,8" FontSize="13.5" />
+                                                Click="OnHelpFlyoutItemClick" />
                                         <Border Height="1" Margin="8,4" Background="{StaticResource KcapBorderBrush}">
                                             <Border.IsVisible>
                                                 <MultiBinding Converter="{x:Static BoolConverters.Or}">
@@ -604,19 +620,15 @@
                                                 </MultiBinding>
                                             </Border.IsVisible>
                                         </Border>
-                                        <Button x:Name="RailHelpSetupButton" Classes="kcapGhost" Content="Set up kcap…"
+                                        <Button x:Name="RailHelpSetupButton" Classes="kcapGhost kcapMenuRow" Content="Set up kcap…"
                                                 Command="{Binding SetupCommand}" Click="OnHelpFlyoutItemClick"
-                                                IsVisible="{Binding CanOpenSetup}" HorizontalAlignment="Stretch"
-                                                HorizontalContentAlignment="Left" Padding="10,8" FontSize="13.5" />
-                                        <Button x:Name="RailHelpSignInButton" Classes="kcapGhost" Content="Sign in"
+                                                IsVisible="{Binding CanOpenSetup}" />
+                                        <Button x:Name="RailHelpSignInButton" Classes="kcapGhost kcapMenuRow" Content="Sign in"
                                                 Command="{Binding SignInCommand}" Click="OnHelpFlyoutItemClick"
                                                 IsVisible="{Binding SignInVisible}"
-                                                HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
-                                                Padding="10,8" FontSize="13.5"
                                                 AutomationProperties.Name="Sign in" />
-                                        <Button x:Name="LocalSearchSettingsMenuButton" Classes="kcapGhost" Content="Search settings…"
-                                                IsVisible="{Binding LocalStack.Search.ShowsInlineSettings, FallbackValue=False}"
-                                                HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,8" FontSize="13.5">
+                                        <Button x:Name="LocalSearchSettingsMenuButton" Classes="kcapGhost kcapMenuRow" Content="Search settings…"
+                                                IsVisible="{Binding LocalStack.Search.ShowsInlineSettings, FallbackValue=False}">
                                             <Button.Flyout>
                                                 <Flyout Placement="RightEdgeAlignedBottom" HorizontalOffset="6" FlyoutPresenterClasses="kcapPanel sidePaneFlyout">
                                                     <ScrollViewer MaxHeight="560" Width="440" Margin="16" VerticalScrollBarVisibility="Auto"
@@ -667,7 +679,7 @@
                                     <ItemsControl x:Name="RailProjectList" ItemsSource="{Binding ProjectOptions}">
                                         <ItemsControl.ItemTemplate>
                                             <DataTemplate x:DataType="vm:RailProjectOption">
-                                                <Button Classes="kcapGhost railPickerRow" Click="OnProjectPickerItemClick"
+                                                <Button Classes="kcapGhost kcapMenuRow" Click="OnProjectPickerItemClick"
                                                         Command="{Binding $parent[ItemsControl].((vm:SessionRailViewModel)DataContext).SetProjectCommand}"
                                                         CommandParameter="{Binding Project}" AutomationProperties.Name="{Binding Project.Name}">
                                                     <Grid ColumnDefinitions="16,*,Auto" ColumnSpacing="6">
@@ -682,7 +694,7 @@
                                         </ItemsControl.ItemTemplate>
                                     </ItemsControl>
                                     <Border Height="1" Background="{StaticResource KcapBorderBrush}" Margin="4,3" IsVisible="{Binding HasProjects}" />
-                                    <Button x:Name="RailAllProjectsButton" Classes="kcapGhost railPickerRow" Click="OnProjectPickerItemClick"
+                                    <Button x:Name="RailAllProjectsButton" Classes="kcapGhost kcapMenuRow" Click="OnProjectPickerItemClick"
                                             Command="{Binding SetProjectCommand}" CommandParameter="{x:Null}"
                                             AutomationProperties.Name="{x:Static vm:SessionRailViewModel.AllProjectsLabel}">
                                         <Grid ColumnDefinitions="16,*" ColumnSpacing="6">
@@ -799,13 +811,13 @@
                                         <Button.Flyout>
                                             <Flyout Placement="RightEdgeAlignedTop" HorizontalOffset="6" FlyoutPresenterClasses="kcapPanel sidePaneFlyout">
                                                 <StackPanel Spacing="2" Margin="6" MinWidth="160">
-                                                    <Button Classes="kcapGhost railPickerRow" Click="OnSortPickerItemClick"
+                                                    <Button Classes="kcapGhost kcapMenuRow" Click="OnSortPickerItemClick"
                                                             Command="{Binding SetSortCommand}" CommandParameter="{x:Static vm:RailSort.LastUpdated}" Content="Last updated" />
-                                                    <Button Classes="kcapGhost railPickerRow" Click="OnSortPickerItemClick"
+                                                    <Button Classes="kcapGhost kcapMenuRow" Click="OnSortPickerItemClick"
                                                             Command="{Binding SetSortCommand}" CommandParameter="{x:Static vm:RailSort.Created}" Content="Created" />
-                                                    <Button Classes="kcapGhost railPickerRow" Click="OnSortPickerItemClick"
+                                                    <Button Classes="kcapGhost kcapMenuRow" Click="OnSortPickerItemClick"
                                                             Command="{Binding SetSortCommand}" CommandParameter="{x:Static vm:RailSort.Title}" Content="Title" />
-                                                    <Button Classes="kcapGhost railPickerRow" Click="OnSortPickerItemClick"
+                                                    <Button Classes="kcapGhost kcapMenuRow" Click="OnSortPickerItemClick"
                                                             Command="{Binding SetSortCommand}" CommandParameter="{x:Static vm:RailSort.NeedsYou}" Content="Needs you" />
                                                 </StackPanel>
                                             </Flyout>
@@ -831,13 +843,13 @@
                                         <Button.Flyout>
                                             <Flyout Placement="RightEdgeAlignedTop" HorizontalOffset="6" FlyoutPresenterClasses="kcapPanel sidePaneFlyout">
                                                 <StackPanel Spacing="2" Margin="6" MinWidth="160">
-                                                    <Button Classes="kcapGhost railPickerRow" Click="OnGroupPickerItemClick"
+                                                    <Button Classes="kcapGhost kcapMenuRow" Click="OnGroupPickerItemClick"
                                                             Command="{Binding SetGroupingCommand}" CommandParameter="{x:Static vm:RailGrouping.None}" Content="No grouping" />
-                                                    <Button Classes="kcapGhost railPickerRow" Click="OnGroupPickerItemClick"
+                                                    <Button Classes="kcapGhost kcapMenuRow" Click="OnGroupPickerItemClick"
                                                             Command="{Binding SetGroupingCommand}" CommandParameter="{x:Static vm:RailGrouping.Repository}" Content="Repository" />
-                                                    <Button Classes="kcapGhost railPickerRow" Click="OnGroupPickerItemClick"
+                                                    <Button Classes="kcapGhost kcapMenuRow" Click="OnGroupPickerItemClick"
                                                             Command="{Binding SetGroupingCommand}" CommandParameter="{x:Static vm:RailGrouping.Date}" Content="Date" />
-                                                    <Button Classes="kcapGhost railPickerRow" Click="OnGroupPickerItemClick"
+                                                    <Button Classes="kcapGhost kcapMenuRow" Click="OnGroupPickerItemClick"
                                                             Command="{Binding SetGroupingCommand}" CommandParameter="{x:Static vm:RailGrouping.Status}" Content="Status" />
                                                 </StackPanel>
                                             </Flyout>
@@ -853,14 +865,14 @@
                                         <Button.Flyout>
                                             <Flyout Placement="RightEdgeAlignedTop" HorizontalOffset="6" FlyoutPresenterClasses="kcapPanel sidePaneFlyout">
                                                 <StackPanel Spacing="2" Margin="6" MinWidth="160">
-                                                    <Button x:Name="RailScopeMineButton" Classes="kcapGhost railPickerRow" HorizontalContentAlignment="Stretch" Click="OnScopePickerItemClick"
+                                                    <Button x:Name="RailScopeMineButton" Classes="kcapGhost kcapMenuRow" HorizontalContentAlignment="Stretch" Click="OnScopePickerItemClick"
                                                             Command="{Binding SetScopeCommand}" CommandParameter="{x:Static svc:RailScope.Mine}">
                                                         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
                                                             <TextBlock Text="Mine" />
                                                             <views:AppIcon Grid.Column="1" Kind="Check" Size="14" IsVisible="{Binding IsMine}" />
                                                         </Grid>
                                                     </Button>
-                                                    <Button x:Name="RailScopeTeamButton" Classes="kcapGhost railPickerRow" HorizontalContentAlignment="Stretch" Click="OnScopePickerItemClick"
+                                                    <Button x:Name="RailScopeTeamButton" Classes="kcapGhost kcapMenuRow" HorizontalContentAlignment="Stretch" Click="OnScopePickerItemClick"
                                                             Command="{Binding SetScopeCommand}" CommandParameter="{x:Static svc:RailScope.Team}">
                                                         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
                                                             <TextBlock Text="Team" />
@@ -881,21 +893,21 @@
                                         <Button.Flyout>
                                             <Flyout Placement="RightEdgeAlignedTop" HorizontalOffset="6" FlyoutPresenterClasses="kcapPanel sidePaneFlyout">
                                                 <StackPanel Spacing="2" Margin="6" MinWidth="160">
-                                                    <Button x:Name="RailStateAllButton" Classes="kcapGhost railPickerRow" HorizontalContentAlignment="Stretch" Click="OnStatePickerItemClick"
+                                                    <Button x:Name="RailStateAllButton" Classes="kcapGhost kcapMenuRow" HorizontalContentAlignment="Stretch" Click="OnStatePickerItemClick"
                                                             Command="{Binding SetStateCommand}" CommandParameter="{x:Static vm:RailState.All}">
                                                         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
                                                             <TextBlock Text="All" />
                                                             <views:AppIcon Grid.Column="1" Kind="Check" Size="14" IsVisible="{Binding IsAll}" />
                                                         </Grid>
                                                     </Button>
-                                                    <Button x:Name="RailStateLiveButton" Classes="kcapGhost railPickerRow" HorizontalContentAlignment="Stretch" Click="OnStatePickerItemClick"
+                                                    <Button x:Name="RailStateLiveButton" Classes="kcapGhost kcapMenuRow" HorizontalContentAlignment="Stretch" Click="OnStatePickerItemClick"
                                                             Command="{Binding SetStateCommand}" CommandParameter="{x:Static vm:RailState.Live}">
                                                         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
                                                             <TextBlock Text="Live" />
                                                             <views:AppIcon Grid.Column="1" Kind="Check" Size="14" IsVisible="{Binding IsLive}" />
                                                         </Grid>
                                                     </Button>
-                                                    <Button x:Name="RailStateEndedButton" Classes="kcapGhost railPickerRow" HorizontalContentAlignment="Stretch" Click="OnStatePickerItemClick"
+                                                    <Button x:Name="RailStateEndedButton" Classes="kcapGhost kcapMenuRow" HorizontalContentAlignment="Stretch" Click="OnStatePickerItemClick"
                                                             Command="{Binding SetStateCommand}" CommandParameter="{x:Static vm:RailState.Ended}">
                                                         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
                                                             <TextBlock Text="Ended" />

@@ -5,6 +5,9 @@ Usage: kcap plugin <subcommand> [options]
 Subcommands:
   install             Register the plugin / hooks / skills
   remove              Remove the plugin / hooks / skills
+  install-recording   Install recording hooks for --cursor or --grok.
+  remove-recording    Remove recording hooks for --cursor or --grok.
+                      Both commands preserve the MCP configuration and skills.
 
 Options:
   --project           Apply hooks to current project only (default: user-wide).
@@ -171,10 +174,12 @@ Options:
                       With --mistral-vibe: skip installing the kcap skills into
                       ~/.agents/skills.
   --grok              Target Grok Build: write kcap's own ~/.grok/hooks/kcap.json
-                      (honours $GROK_HOME) for SessionStart/Stop and install the
-                      agent skills. Writes the bare `kcap hook --grok` command, so
-                      kcap must be on PATH. Grok loads hooks at startup — restart
-                      any running `grok` session.
+                      (honours $GROK_HOME), register the kcap MCP servers in
+                      config.toml, and install agent skills. The hook runs
+                      `kcap hook --grok`, so kcap must be on PATH. Grok Build
+                      loads its configuration at startup. After install,
+                      restart any running `grok` session.
+  --skip-grok-mcp     With --grok: skip registering kcap MCP servers.
   --skip-grok-skills  With --grok: skip installing the kcap skills into
                       ~/.agents/skills.
   --muse              Target Muse Code: merge kcap's hooks (one group per lifecycle
@@ -193,7 +198,7 @@ Options:
   --skip-muse-skills  With --muse: skip installing the kcap skills into
                       ~/.agents/skills.
   --tools-only        With --cursor, --copilot, --gemini, --kiro, --pi, --opencode,
-                      --antigravity, --mistral-vibe or --muse: install only the tools (MCP
+                      --antigravity, --mistral-vibe, --grok or --muse: install only the tools (MCP
                       servers, skills, steering instructions; the
                       --skip-<vendor>-* flags still apply) and nothing that
                       records sessions: no hooks, no Pi or

@@ -1,7 +1,9 @@
 using System.Text.Json;
 using Capacitor.Cli.Core;
+using Capacitor.Cli.Core.Harness;
 using Capacitor.Cli.Daemon.Acp;
 using Capacitor.Cli.Daemon.Harness.Grok;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Capacitor.Cli.Daemon.Tests.Unit.Acp;
 
@@ -111,5 +113,48 @@ public class AcpPromptUsageTests {
         var seen = new List<AcpEventEnvelope>();
         await h.ReadUntilAsync(e => { seen.Add(e); return e.Kind == AcpEventKind.AssistantText; });
         await Assert.That(seen.Any(e => e.Kind == AcpEventKind.TokenUsage)).IsFalse();
+    }
+
+    const string CopilotSecondTurn = """
+        {"stopReason":"end_turn","usage":{"inputTokens":131600,"outputTokens":10,"totalTokens":131610,"thoughtTokens":0,
+                                          "cachedReadTokens":65755,"cachedWriteTokens":65835}}
+        """;
+
+    /// <summary>Copilot's response carries the process's total so far, so the second turn is the increase; every
+    /// other vendor's response is the turn's own usage and passes through.</summary>
+    [Test]
+    [Arguments(HarnessId.Copilot,  65841L, 65755L, 80L,    6L)]
+    [Arguments(HarnessId.OpenCode, 131600L, 65755L, 65835L, 10L)]
+    public async Task A_second_turn_is_reported_as_its_own_usage(HarnessId vendor, long input, long cacheRead, long cacheWrite, long output) {
+        var descriptor = vendor == HarnessId.Copilot ? AcpVendorDescriptors.Copilot : AcpVendorDescriptors.OpenCode;
+        await using var h = new AcpRuntimeHarness(promptUsageIsRunningTotal: descriptor.PromptUsageIsRunningTotal);
+        h.Fake.SetSessionNewResult(FakeAcpAgent.BuildSessionNewResult(FakeAcpAgent.FixedSessionId, "claude-sonnet-4.5", [("claude-sonnet-4.5", "Sonnet")]));
+        h.Fake.EnqueuePromptScript([], Result(Copilot));
+        h.Fake.EnqueuePromptScript([], Result(CopilotSecondTurn));
+
+        await h.StartAsync();
+        var first = await h.ReadUntilAsync(e => e.Kind == AcpEventKind.TokenUsage);
+        await h.Runtime.SendUserInputAsync("second");
+        var second = await h.ReadUntilAsync(e => e.Kind == AcpEventKind.TokenUsage);
+
+        await Assert.That(first.UsageInputTokens).IsEqualTo(65759);
+        await Assert.That(second.UsageInputTokens).IsEqualTo(input);
+        await Assert.That(second.UsageCachedInputTokens).IsEqualTo(cacheRead);
+        await Assert.That(second.UsageCacheWriteInputTokens).IsEqualTo(cacheWrite);
+        await Assert.That(second.UsageOutputTokens).IsEqualTo(output);
+    }
+
+    /// <summary>A relaunched Copilot counts from zero again, so its first total is that turn's usage in full.</summary>
+    [Test]
+    public async Task A_running_total_starts_over_on_a_new_connection() {
+        await using var before = new AcpConnection(new MemoryStream(), new MemoryStream(), NullLogger.Instance);
+        await using var after  = new AcpConnection(new MemoryStream(), new MemoryStream(), NullLogger.Instance);
+        var total = new AcpRunningUsageTotal();
+
+        total.TakeTurn(before, AcpPromptUsage.Read(Result(CopilotSecondTurn), "claude-sonnet-4.5").Single());
+        var resumed = total.TakeTurn(after, AcpPromptUsage.Read(Result(Copilot), "claude-sonnet-4.5").Single());
+
+        await Assert.That(resumed.UsageInputTokens).IsEqualTo(65759);
+        await Assert.That(resumed.UsageCacheWriteInputTokens).IsEqualTo(65755);
     }
 }

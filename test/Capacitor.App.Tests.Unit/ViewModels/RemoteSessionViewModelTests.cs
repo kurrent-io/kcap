@@ -5,6 +5,7 @@ using System.Reactive.Subjects;
 using Capacitor.App.Services;
 using Capacitor.App.ViewModels;
 using Capacitor.Cli.Core;
+using Capacitor.Cli.Core.Pages;
 using Capacitor.Cli.Core.Plans;
 using Capacitor.Cli.Core.WorkItems;
 using Capacitor.Remote.Models;
@@ -65,14 +66,14 @@ public class RemoteSessionViewModelTests {
                 Cli.Core.PullRequests.IPullRequestSource? pullRequests = null, IPlanSource? plans = null,
                 SessionRunActivity? commands = null, SubagentEventsReader? readSubagent = null, AccountReadings? readings = null,
                 Func<AgentRow, HandoffComposerViewModel>? handoff = null, HandoffOutcomeReader? handoffOutcomes = null,
-                IPageContentSource? pageContent = null, IUrlOpener? opener = null, bool? webView = null, bool inAppPages = true,
+                IPageContentSource? pageContent = null, IUrlOpener? opener = null, bool? webView = null,
                 IObservable<SessionModelCatalog>? models = null,
                 IHeldMessagesApi? heldMessages = null, DesktopUsage? usage = null) {
             Directory.Rows.AddOrUpdate(row);
             return new RemoteSessionViewModel(row, Directory, Access, Permissions, Actions, Lane, FakeSessionEvents.Paged(_ => Task.FromResult(Detail)), opener ?? new RecordingOpener(), Time, WorkSource, () => new FakeTerminalSurface(), planArtifacts, commands, pullRequests: pullRequests, plans: plans, readSubagent: readSubagent, readings: readings,
                 remoteAgents: Remote, notifier: Notifier, serverSessions: Sessions, handoff: handoff, handoffOutcomes: handoffOutcomes,
                 pageContent: pageContent, pageLinks: webView is null ? null : new PageLinkRouter(() => "https://a.kcap.ai"),
-                webView: webView is { } available ? new FixedWebViewAvailability(available) : null, inAppPages: () => inAppPages, heldMessages: heldMessages,
+                webView: webView is { } available ? new FixedWebViewAvailability(available) : null, heldMessages: heldMessages,
                 models: models, usage: usage);
         }
 
@@ -1736,14 +1737,15 @@ public class RemoteSessionViewModelTests {
     public async Task A_remote_session_with_a_document_shows_the_artefacts_tab_without_a_pane() {
         await RunOnUiAsync(async () => {
             using var h = new Harness();
-            var source = new FakePlanArtifactSource();
-            source.Default = new PlanArtifactsRead(SessionPlansReadKind.Ready, new PlanArtifactsResponseDto {
-                Artifacts = [new PlanArtifactDto {
-                    ArtifactId = "a", Kind = "plan", Title = "p", Source = "declared", SessionId = "0123456789abcdef0123456789abcdef", Path = "docs/p.md",
-                    Content = "# p", ContentState = "ok", IsComplete = true, IsConfirmed = true, ContentHash = "h", Version = 1,
-                    DiscoveredAt = DateTimeOffset.UnixEpoch, Confidence = "high", Reason = "declared", IsPrimary = true,
-                }],
-            });
+            var source = new FakePlanArtifactSource {
+                Default = new PlanArtifactsRead(SessionPlansReadKind.Ready, new PlanArtifactsResponseDto {
+                    Artifacts = [new PlanArtifactDto {
+                        ArtifactId = "a", Kind = "plan", Title = "p", Source = "declared", SessionId = "0123456789abcdef0123456789abcdef", Path = "docs/p.md",
+                        Content = "# p", ContentState = "ok", IsComplete = true, IsConfirmed = true, ContentHash = "h", Version = 1,
+                        DiscoveredAt = DateTimeOffset.UnixEpoch, Confidence = "high", Reason = "declared", IsPrimary = true,
+                    }],
+                }),
+            };
             var vm = h.Build(Harness.Row(sessionId: "0123456789abcdef0123456789abcdef"), source);
             await WaitUntilAsync(() => vm.Access == RemoteSessionAccess.Ready, what: "ready");
             await (vm.Artefacts.PendingReadForTesting ?? Task.CompletedTask);
@@ -1849,7 +1851,7 @@ public class RemoteSessionViewModelTests {
             await WaitUntilAsync(() => vm.Access == RemoteSessionAccess.Ready, what: "ready");
             await Task.Delay(50);
             documents.SetResult(PlanArtifactsRead.Of(SessionPlansReadKind.Unavailable));
-            pages.SetResult(Capacitor.Cli.Core.Pages.SessionPagesRead.Of(SessionPlansReadKind.Unavailable));
+            pages.SetResult(SessionPagesRead.Of(SessionPlansReadKind.Unavailable));
 
             await WaitUntilAsync(() => source.Requested.Count == 2 && source.RequestedPages.Count == 2, what: "re-read after the unavailable answer");
             await (vm.Artefacts.PendingReadForTesting ?? Task.CompletedTask);
@@ -2010,12 +2012,11 @@ public class RemoteSessionViewModelTests {
             await Assert.That(vm.Chat.ShowsReadOnlyBanner).IsFalse();
             await Assert.That(vm.Chat.ShowsComposer).IsFalse();
             await WaitUntilAsync(() => composer!.ProbedStart is not null, what: "the probed start");
-            await Assert.That(composer!.StripLabel).IsEqualTo("New session in a fresh worktree on feature/x");
 
             h.Directory.Rows.AddOrUpdate(Harness.ServerRow(status: "active"));
 
             await Assert.That(vm.Chat.Handoff).IsNull();
-            await Assert.That(composer.IsDisposedForTesting).IsTrue();
+            await Assert.That(composer!.IsDisposedForTesting).IsTrue();
             await Assert.That(vm.Chat.ReadOnlyNotice).IsEqualTo(RemoteSessionViewModel.TerminalNote);
 
             h.Directory.Rows.AddOrUpdate(Harness.ServerRow());
@@ -2695,34 +2696,13 @@ public class RemoteSessionViewModelTests {
 
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public async Task Without_a_webview_a_chat_page_link_opens_the_browser_and_reads_nothing() {
+    public async Task Without_a_webview_chat_and_card_page_links_open_the_browser_and_read_nothing() {
         await RunOnUiAsync(async () => {
             using var h = new Harness();
             var opener = new RecordingOpener();
             var content = new FakePageContentSource();
             var vm = h.Build(Harness.Row(sessionId: "0123456789abcdef0123456789abcdef"), new FakePlanArtifactSource(), pageContent: content,
                 opener: opener, webView: false);
-            await WaitUntilAsync(() => vm.Access == RemoteSessionAccess.Ready, what: "ready");
-            await ArtefactReadsSettledAsync(vm);
-
-            await vm.Chat.OpenLinkCommand.Execute("https://a.kcap.ai/pages/pg-chat");
-
-            await Assert.That(opener.Opened).IsEquivalentTo(new[] { "https://a.kcap.ai/pages/pg-chat" });
-            await Assert.That(vm.Artefacts.PageViewer).IsNull();
-            await Assert.That(content.ContentRequested).IsEmpty();
-            await vm.TeardownAsync();
-        });
-    }
-
-    [Test]
-    [NotInParallel("AvaloniaSession")]
-    public async Task With_the_switch_off_chat_and_card_page_links_open_the_browser_and_read_nothing() {
-        await RunOnUiAsync(async () => {
-            using var h = new Harness();
-            var opener = new RecordingOpener();
-            var content = new FakePageContentSource();
-            var vm = h.Build(Harness.Row(sessionId: "0123456789abcdef0123456789abcdef"), new FakePlanArtifactSource(), pageContent: content,
-                opener: opener, webView: true, inAppPages: false);
             await WaitUntilAsync(() => vm.Access == RemoteSessionAccess.Ready, what: "ready");
             await ArtefactReadsSettledAsync(vm);
 

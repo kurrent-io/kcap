@@ -751,7 +751,7 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
     // later as a LaunchFailed broadcast, success as the agent's row appearing. StartAsync tracks
     // the id here until one of those settles it; one lock covers both maps and the retained draft,
     // since StartAsync, the failure subscription and the rows subscription all touch them.
-    readonly object _launchTrackingLock = new();
+    readonly Lock _launchTrackingLock = new();
     // Keyed by the normalized agent id; the lane says which directory rows can settle the launch,
     // since a same-id row on the other lane is a different agent.
     readonly Dictionary<string, PendingLaunch> _pendingLaunches = new(StringComparer.Ordinal);
@@ -1594,7 +1594,7 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
             string? viewerId, string machine, bool remote) =>
         signedIn && (remote
             ? LaunchAttachments.IsCapable(FindMachine(daemons, machine, viewerId)?.Version)
-            : localCapabilities is { } caps && caps.Contains(LocalFrameChatInput.AttachCapability));
+            : localCapabilities?.Contains(LocalFrameChatInput.AttachCapability) == true);
 
     internal static string? AttachHintFor(bool signedIn, bool canAttach) =>
         !signedIn ? SignInToAttach : canAttach ? null : LocalFrameChatInput.DaemonNeedsAttachments;
@@ -1830,24 +1830,26 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
     /// A remote pick lands on the remembered harness while the machine offers it, else keeps the
     /// selected one; see RevalidateVendor.
     string RemoteRepoVendor(string? remembered, IReadOnlyList<HarnessOption> harnesses) =>
-        IsAvailable(harnesses, remembered) ? remembered!
-            : IsAvailable(harnesses, SelectedVendor) ? SelectedVendor
-            : harnesses.FirstOrDefault(o => o.Available)?.Vendor ?? DefaultVendor;
+        AvailableVendor(harnesses, remembered)
+            ?? AvailableVendor(harnesses, SelectedVendor)
+            ?? harnesses.FirstOrDefault(o => o.Available)?.Vendor ?? DefaultVendor;
 
     /// The harness picking a local repository lands on, so its menu entry never names one the pick
     /// would not use: the remembered harness while it is available, then DefaultVendor, then the
     /// selected one, then the first available. With nothing available it is the remembered one or
     /// DefaultVendor, and the menu shows no badge.
-    string RepoVendor(string? remembered, IReadOnlyList<HarnessOption> harnesses) {
-        if (IsAvailable(harnesses, remembered)) return remembered!;
-        if (IsAvailable(harnesses, DefaultVendor)) return DefaultVendor;
-        if (IsAvailable(harnesses, SelectedVendor)) return SelectedVendor;
-        return harnesses.FirstOrDefault(o => o.Available)?.Vendor ?? remembered ?? DefaultVendor;
-    }
-
+    string RepoVendor(string? remembered, IReadOnlyList<HarnessOption> harnesses) =>
+        AvailableVendor(harnesses, remembered)
+            ?? AvailableVendor(harnesses, DefaultVendor)
+            ?? AvailableVendor(harnesses, SelectedVendor)
+            ?? harnesses.FirstOrDefault(o => o.Available)?.Vendor ?? remembered ?? DefaultVendor;
 
     internal static bool IsAvailable(IReadOnlyList<HarnessOption> harnesses, string? vendor) =>
-        vendor is not null && harnesses.Any(o => o.Available && string.Equals(o.Vendor, vendor, StringComparison.OrdinalIgnoreCase));
+        AvailableVendor(harnesses, vendor) is not null;
+
+    /// The vendor the available option for this token launches: a merged entry's may be a sibling member.
+    static string? AvailableVendor(IReadOnlyList<HarnessOption> harnesses, string? vendor) =>
+        HostedHarnessCatalog.OptionFor(harnesses, vendor) is { Available: true } option ? option.Vendor : null;
 
     /// The path-gathering half of ListRepositoriesAsync's local branch, split out so
     /// ListMachinesAsync can reuse it for the local MachineOption's RepoPaths without a second
@@ -1947,9 +1949,8 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
     void RevalidateVendorAgainst(string[]? supportedVendors) => RevalidateVendor(HostedHarnessCatalog.Build(supportedVendors));
 
     void RevalidateVendor(IReadOnlyList<HarnessOption> options) {
-        var current = options.FirstOrDefault(o => string.Equals(o.Vendor, SelectedVendor, StringComparison.OrdinalIgnoreCase));
-        if (current is not { Available: true })
-            SetVendor(options.FirstOrDefault(o => o.Available)?.Vendor ?? DefaultVendor);
+        var vendor = AvailableVendor(options, SelectedVendor) ?? options.FirstOrDefault(o => o.Available)?.Vendor ?? DefaultVendor;
+        if (!string.Equals(vendor, SelectedVendor, StringComparison.OrdinalIgnoreCase)) SetVendor(vendor);
     }
 
     void SetMachineSelection(string name, bool remote) {
@@ -2107,15 +2108,21 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
      || path is [_, ':', '\\' or '/', ..] && char.IsAsciiLetter(path[0]);
 
     /// Read against the draft's machine, not the current selection, which may have moved during an upload.
-    string? HarnessErrorFor(LaunchDraft draft) {
-        var options = HostedHarnessCatalog.Build(draft.Remote
-            ? FindMachine(_currentDaemons, draft.Machine, _lastViewerId)?.SupportedVendors
-            : _currentLocalVendors);
-        var harness = options.FirstOrDefault(o => string.Equals(o.Vendor, draft.Vendor, StringComparison.OrdinalIgnoreCase));
-        if (harness is { Available: true }) return null;
+    string? HarnessErrorFor(LaunchDraft draft) => HarnessErrorFor(
+        draft.Remote ? FindMachine(_currentDaemons, draft.Machine, _lastViewerId)?.SupportedVendors : _currentLocalVendors,
+        draft.Vendor, draft.Remote ? draft.Machine : null);
+
+    /// Null when <paramref name="vendor"/> can launch on a machine advertising <paramref name="advertised"/>.
+    /// A merged entry is available when any member is, but a draft launches its own vendor.
+    internal static string? HarnessErrorFor(string[]? advertised, string vendor, string? remoteMachine) {
+        var options = HostedHarnessCatalog.Build(advertised);
+        var harness = HostedHarnessCatalog.OptionFor(options, vendor);
+        if (harness is { Available: true } && (advertised is null
+                ? string.Equals(harness.Vendor, vendor, StringComparison.OrdinalIgnoreCase)
+                : advertised.Contains(vendor, StringComparer.OrdinalIgnoreCase))) return null;
         return options.Any(o => o.Available)
-            ? HarnessUnavailableMessage(harness?.Label ?? draft.Vendor, draft.Remote ? draft.Machine : null)
-            : NoHarnessesNotice(draft.Remote ? draft.Machine : null);
+            ? HarnessUnavailableMessage(harness?.Label ?? vendor, remoteMachine)
+            : NoHarnessesNotice(remoteMachine);
     }
 
     /// The one place a vendor change lands, so the model-reset invariant (ids are
@@ -2173,18 +2180,17 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
 
     void PublishAccountChoice() {
         if (_applyingAccountInputs) return;
-        var chooser = _accountChooser;
-        AccountSection = chooser.ShowsSection;
-        AccountRows = chooser.Rows;
-        AccountPendingText = chooser.PendingText;
-        AccountRetryVisible = chooser.OffersRetry;
-        SelectedAccountLabel = chooser.SelectedLabel;
-        _accountPending.OnNext(chooser.State == AccountSelectionState.Pending);
-        _accountTip.OnNext(chooser.PendingText);
+        AccountSection = _accountChooser.ShowsSection;
+        AccountRows = _accountChooser.Rows;
+        AccountPendingText = _accountChooser.PendingText;
+        AccountRetryVisible = _accountChooser.OffersRetry;
+        SelectedAccountLabel = _accountChooser.SelectedLabel;
+        _accountPending.OnNext(_accountChooser.State == AccountSelectionState.Pending);
+        _accountTip.OnNext(_accountChooser.PendingText);
         // Invalid keeps the key too: a reconnect that briefly unsettles support must not reset a model
         // only the account lists.
-        _accountCatalogKey.OnNext(chooser.State is AccountSelectionState.ExplicitValid or AccountSelectionState.ExplicitInvalid
-            && _accountTarget is { } target ? (target.Vendor, chooser.SelectedAccountId!) : null);
+        _accountCatalogKey.OnNext(_accountChooser.State is AccountSelectionState.ExplicitValid or AccountSelectionState.ExplicitInvalid
+            && _accountTarget is { } target ? (target.Vendor, _accountChooser.SelectedAccountId!) : null);
     }
 
     /// Written in call order: the chooser also forgets an entry from inside its recompute.

@@ -55,6 +55,8 @@ public sealed record AgentInstanceDto {
     /// The agent ended its turn and nothing has reached it since; false while a turn runs. Status turns idle only after a
     /// quiet spell. Null for an agent the viewer does not hold in full, while the server cannot tell, and from an older server.
     [JsonPropertyName("awaiting_input")]    public bool? AwaitingInput { get; init; }
+    /// The commands the agent's harness offers. Absent until its daemon reports them, and from an older server.
+    [JsonPropertyName("commands")]          public AgentSlashCommands? Commands { get; init; }
 }
 
 public sealed record AccessGrant {

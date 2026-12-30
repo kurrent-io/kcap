@@ -10,8 +10,8 @@ internal sealed class ArtefactsApi(ICapacitorHttpClient http, CapacitorServer se
     }
 
     public async Task<ArtefactWriteResult> PublishVersionAsync(string artefactId, string html, List<string>? sources, string? kind = null,
-                                                               CancellationToken ct = default) {
-        using var content = JsonContent.Create(new PublishArtefactVersionBody(html, sources, kind),
+                                                               string? description = null, CancellationToken ct = default) {
+        using var content = JsonContent.Create(new PublishArtefactVersionBody(html, sources, kind, description),
                                                CapacitorJsonContext.Default.PublishArtefactVersionBody);
 
         return await WriteAsync(

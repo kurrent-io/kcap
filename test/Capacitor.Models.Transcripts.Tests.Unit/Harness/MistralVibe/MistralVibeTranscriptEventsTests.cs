@@ -151,6 +151,45 @@ public class MistralVibeTranscriptEventsTests {
         await Assert.That(((ToolResultReceived)events[1].Payload).Result).IsEqualTo("no such file");
     }
 
+    /// <summary>Vibe marks a shell command that ran as completed whatever it exited with, so its exit code is what tells a
+    /// failure. A cancelled or skipped call was called off rather than failed.</summary>
+    [Test]
+    [Arguments("""{"status":"failed","error":{"code":"tool_denied","message":"Tool use denied"},"outputText":""}""", true)]
+    [Arguments("""{"status":"failed","error":{"code":"invalid_arguments","message":"bad"}}""", true)]
+    [Arguments("""{"status":"completed","outputText":"","output":{"structured_content":{"returncode":2,"stdout":"","stderr":"no such file"}}}""", true)]
+    [Arguments("""{"status":"completed","outputText":"","output":{"structured_content":{"returncode":-9,"stdout":"","stderr":""}}}""", true)]
+    [Arguments("""{"status":"completed","outputText":"","output":{"structured_content":{"returncode":null,"timed_out":true,"stdout":"","stderr":""}}}""", true)]
+    [Arguments("""{"status":"completed","outputText":"","output":{"structured_content":{"returncode":0,"timed_out":false,"stdout":"hi","stderr":"warning"}}}""", false)]
+    [Arguments("""{"status":"completed","outputText":"","output":{"content":[{"type":"text","text":"<system>The tool output is large.</system>\n<truncated-output>\n{\n  \"command\": \"make\",\n  \"returncode\": 3,\n  \"stdout\": \"1\",\n  \"timed_out\": false\n}\n</truncated-output>\n<output-type>export interface Output {\nreturncode: number\n}</output-type>"}]}}""", true)]
+    [Arguments("""{"status":"completed","outputText":"","output":{"content":[{"type":"text","text":"<system>The tool output is large.</system>\n<truncated-output>\n{\n  \"command\": \"make\",\n  \"returncode\": null,\n  \"stdout\": \"1\",\n  \"timed_out\": true\n}\n</truncated-output>\n<output-type>export interface Output {\nreturncode: number\n}</output-type>"}]}}""", true)]
+    [Arguments("""{"status":"completed","outputText":"","output":{"content":[{"type":"text","text":"<system>The tool output is large.</system>\n<truncated-output>\n{\n  \"command\": \"make\",\n  \"returncode\": 0,\n  \"stdout\": \"1\\n  \\\"returncode\\\": 3,\\n2\",\n  \"timed_out\": false\n}\n</truncated-output>\n<output-type>export interface Output {\nreturncode: number\n}</output-type>"}]}}""", false)]
+    [Arguments("""{"status":"completed","outputText":"{\n  \"returncode\": 3,\n}","output":{"content":[{"type":"text","text":"printed a file"}]}}""", false)]
+    [Arguments("""{"status":"completed","outputText":"error: in a file","output":{"structured_content":{"content":"error: in a file"}}}""", false)]
+    [Arguments("""{"status":"cancelled","reason":"stopped"}""", false)]
+    [Arguments("""{"status":"skipped","reason":"not needed"}""", false)]
+    public async Task An_effect_that_failed_is_marked_as_an_error(string state, bool failed) {
+        var line   = $$"""{"type":"effect","id":"effect-e","createdAt":1,"generationStatus":"completed","detail":{"toolName":"file_system.bash","input":{} },"state":{{state}} }""";
+        var result = (ToolResultReceived)E(line)[1].Payload;
+
+        await Assert.That(SchemaExtensions.Slug(result, AcpExtension.Slug)?.Fields["is_error"].BoolValue ?? false).IsEqualTo(failed);
+    }
+
+    /// <summary>A legacy result is text: Vibe tags a failed call, and a shell's exit code is its last <c>returncode</c> line,
+    /// since the command's own output can hold one too.</summary>
+    [Test]
+    [Arguments("bash", "<tool_error>bash failed: no such file</tool_error>", true)]
+    [Arguments("write_file", "<tool_error>write_file failed: read-only</tool_error>", true)]
+    [Arguments("bash", @"command: make\nstdout: \nstderr: no rule\nreturncode: 2", true)]
+    [Arguments("file_system.bash", @"command: make\nstdout: \nstderr: no rule\nreturncode: 2", true)]
+    [Arguments("bash", @"command: cat log\nstdout: building\nreturncode: 2\nstderr: \nreturncode: 0\nwas_truncated: false", false)]
+    [Arguments("read_file", @"content: \nreturncode: 2", false)]
+    [Arguments("bash", "<user_cancellation>Tool execution interrupted by user.</user_cancellation>", false)]
+    public async Task A_legacy_result_that_failed_is_marked_as_an_error(string tool, string content, bool failed) {
+        var result = (ToolResultReceived)E($$"""{"role":"tool","tool_call_id":"call_1","name":"{{tool}}","content":"{{content}}"}""")[0].Payload;
+
+        await Assert.That(SchemaExtensions.Slug(result, AcpExtension.Slug)?.Fields["is_error"].BoolValue ?? false).IsEqualTo(failed);
+    }
+
     [Test]
     public async Task A_running_effect_has_no_result_yet() {
         const string line = """{"type":"effect","id":"effect-r","createdAt":1,"generationStatus":"in_progress","detail":{"kind":"shell","toolName":"file_system.bash","input":{"command":"sleep 5"}},"state":{"status":"running","outputText":""}}""";

@@ -774,6 +774,7 @@ sealed class SetupCommand(
         var skipVibeFlag     = args.Contains("--skip-mistral-vibe-hooks");
         var skipVibeMcpFlag  = args.Contains("--skip-mistral-vibe-mcp");
         var skipGrokFlag     = args.Contains("--skip-grok-hooks");
+        var skipGrokMcpFlag  = args.Contains("--skip-grok-mcp");
         var skipMuseFlag     = args.Contains("--skip-muse-hooks");
         var skipMuseMcpFlag  = args.Contains("--skip-muse-mcp");
         var skipImport       = args.Contains("--skip-import") || museAssistant;
@@ -1031,6 +1032,7 @@ sealed class SetupCommand(
         var pi       = harnesses.Of<PiHarness>().Paths;
         var kiro     = harnesses.Of<KiroHarness>().Paths;
         var kiroCrew = harnesses.Of<KiroHarness>().Crew;
+        var hasCrew  = harnesses.Of<KiroHarness>().HasCrew(harnesses.Apps);
         var codex    = harnesses.Of<CodexHarness>().Paths;
         var opencode = harnesses.Of<OpenCodeHarness>().Paths;
         var cursor   = harnesses.Of<CursorHarness>().Paths;
@@ -1067,13 +1069,14 @@ sealed class SetupCommand(
             OpenCodeInstructionsPath: opencode.AgentsMd,
             KiroMcpPath:          kiro.SettingsMcpJson,
             KiroSkillsDir:        kiro.SkillsDir,
-            KiroCrewHookScript:   kiroCrew.SpawnHookScript,
-            KiroCrewSkillsDir:    kiroCrew.IsPresent() ? kiroCrew.SkillsDir : "",
+            KiroCrewHookScript:   kiroCrew.SpawnHook,
+            KiroCrewSkillsDir:    hasCrew ? kiroCrew.SkillsDir : "",
             PiMcpExtensionPath:   pi.KcapMcpExtension,
             PiAgentsMdPath:       pi.AgentsMd,
             VibeHooksPath:        vibe.HooksToml,
             VibeConfigPath:       vibe.ConfigToml,
             GrokHooksPath:        grok.KcapHooksJson,
+            GrokConfigPath:       grok.ConfigToml,
             MuseSettingsPath:     muse.SettingsJson);
 
         // The browser leg, where the tenant serves one. Unnumbered because it is not a step: the
@@ -1258,6 +1261,7 @@ sealed class SetupCommand(
             SkipMistralVibe: skipVibeFlag,
             SkipMistralVibeMcp: skipVibeMcpFlag,
             SkipGrok: skipGrokFlag,
+            SkipGrokMcp: skipGrokMcpFlag,
             SkipMuse: skipMuseFlag,
             SkipMuseMcp: skipMuseMcpFlag);
 
@@ -1314,9 +1318,9 @@ sealed class SetupCommand(
             InstallOpenCodeInstructions: () => AgentInstructionsWriter.Write(
                 opencode.AgentsMd, KcapAgentInstructions.Body),
             RegisterKiroMcp:          () => HarnessMcpProjections.Kiro.Register(kiro.SettingsMcpJson, home),
-            InstallKiroCrewHook:      kiroCrew.IsPresent()
+            InstallKiroCrewHook:      hasCrew
                 ? () => KiroCrewHookInstaller.Install(
-                    kiroCrew.SpawnHookScript, binaries.Resolve("kcap") is { } kcap ? Path.GetDirectoryName(kcap) : null)
+                    kiroCrew.SpawnHook, binaries.Resolve("kcap") is { } kcap ? Path.GetDirectoryName(kcap) : null)
                 : null,
             RegisterGeminiMcp:        () => HarnessMcpProjections.Gemini.Register(gemini.SettingsJson, home),
             InstallGeminiInstructions: () => AgentInstructionsWriter.Write(
@@ -1335,7 +1339,8 @@ sealed class SetupCommand(
                 _                                => SettingsEdit.Failed,
             },
             RegisterVibeMcp:          () => MistralVibeConfigToml.RegisterKcapMcpServers(vibe.ConfigToml),
-            InstallGrokHooks:         path => Edited(GrokHooksInstaller.Install(path)),
+            InstallGrokHooks:        path => Edited(GrokHooksInstaller.Install(path)),
+            RegisterGrokMcp:         () => GrokConfigToml.RegisterKcapMcpServers(grok),
             // Muse's hooks and MCP servers share one JSON settings.json; an unparseable file is a failure, not a success.
             InstallMuseHooks:         p => InstallMuseHooks(p, home, muse, WriteLine),
             RegisterMuseMcp:          () => MuseSettingsJson.RegisterKcapMcpServers(muse.SettingsJson, home),
@@ -1348,12 +1353,7 @@ sealed class SetupCommand(
             stepOptions, detected, stepPaths, stepInstallers, PromptYesNo, WriteLine);
 
         // Counted as soon as the step returns, so a run that exits early still reports it; a count, never names.
-        _agentsConfigured = new[] {
-            installResult.ClaudeInstalled, installResult.CodexHooksInstalled, installResult.CursorHooksInstalled,
-            installResult.CopilotHooksInstalled, installResult.GeminiHooksInstalled, installResult.KiroHooksInstalled,
-            installResult.PiExtensionInstalled, installResult.OpenCodeExtensionInstalled, installResult.AntigravityHooksInstalled,
-            installResult.VibeHooksInstalled, installResult.GrokHooksInstalled, installResult.MuseHooksInstalled,
-        }.Count(installed => installed);
+        _agentsConfigured = InstalledHarnesses(installResult).Count;
 
         new AccountSetupStep(accounts, pluginEnv, time).Run(
             stepOptions, AnsiConsole.Profile.Capabilities.Interactive, PromptYesNo, WriteLine);
@@ -2488,9 +2488,15 @@ sealed class SetupCommand(
         var codexRoots  = DistinctRoots(harnesses.Of<CodexHarness>().Paths.Sessions, accounts, home, HarnessId.Codex,
                                         dir => AccountLayouts.Codex(home!, dir).Sessions);
 
+        // An imported session is historical, so today's open pull request is not looked up for it.
+        Func<string, Task<RepositoryPayload?>> detectRepository =
+            cwd => RepositoryDetection.DetectRepositoryAsync(router, config, cwd, time, detectPullRequest: false);
+
         IReadOnlyList<IImportSource> all = [
             .. claudeRoots.Select(r => (IImportSource)new ClaudeImportSource(config, r, router, time)),
             .. codexRoots.Select(r => (IImportSource)new CodexImportSource(config, r, router, time)),
+            // Ahead of Cursor's own: of a session under both, the first source's copy is kept.
+            new CursorImportSource(config, cursor.DesktopProjectsDir, cursor.WorkspaceStorageDir, router, time, titlePaths: cursor, desktop: cursor),
             new CursorImportSource(config, cursor.ProjectsDir, cursor.WorkspaceStorageDir, router, time, titlePaths: cursor),
             new CopilotImportSource(config, harnesses.Of<CopilotHarness>().Paths, harnesses.Of<CopilotHarness>().Paths.VsCodeWorkspaceStorageDirs, router, time),
             new GeminiImportSource(harnesses.Of<GeminiHarness>().Paths.TmpDir, time),
@@ -2500,11 +2506,8 @@ sealed class SetupCommand(
                     Path.Combine(opencode.DataDir, "opencode.db"),
                     opencode.ImportLedgerJson, time),
             new AntigravityImportSource(harnesses.Of<AntigravityHarness>().Paths, time),
-            new MistralVibeImportSource(harnesses.Of<MistralVibeHarness>().Paths, time),
-            new GrokImportSource(
-                harnesses.Of<GrokHarness>().Paths,
-                cwd => RepositoryDetection.DetectRepositoryAsync(router, config, cwd, time, detectPullRequest: false),
-                time),
+            new MistralVibeImportSource(harnesses.Of<MistralVibeHarness>().Paths, detectRepository, time),
+            new GrokImportSource(harnesses.Of<GrokHarness>().Paths, detectRepository, time),
             new MuseImportSource(harnesses.Of<MuseHarness>().Paths, WatcherPaths.FromEnvironment(config), time)
         ];
 
@@ -2602,7 +2605,7 @@ sealed class SetupCommand(
             }
 
             if (poll % WorkspaceProgressEvery == 0)
-                await Console.Out.WriteLineAsync($"  Still waiting ({(time.GetUtcNow() - started):m\\:ss} of {budget:m\\:ss})…", CancellationToken.None);
+                await Console.Out.WriteLineAsync($@"  Still waiting ({(time.GetUtcNow() - started):m\:ss} of {budget:m\:ss})…", CancellationToken.None);
         }
 
         // Console rather than AnsiConsole so the command survives being copied: Spectre hard-wraps.
@@ -2684,7 +2687,7 @@ sealed class SetupCommand(
         (bool Installed, HarnessId Id)[] all = [
             (result.ClaudeInstalled, HarnessId.Claude), (result.CodexHooksInstalled, HarnessId.Codex),
             (result.CursorHooksInstalled, HarnessId.Cursor), (result.CopilotHooksInstalled, HarnessId.Copilot),
-            (result.GeminiHooksInstalled, HarnessId.Gemini), (result.KiroHooksInstalled, HarnessId.Kiro),
+            (result.GeminiHooksInstalled, HarnessId.Gemini), (result.KiroHooksInstalled || result.KiroCrewHookInstalled, HarnessId.Kiro),
             (result.PiExtensionInstalled, HarnessId.Pi), (result.OpenCodeExtensionInstalled, HarnessId.OpenCode),
             (result.AntigravityHooksInstalled, HarnessId.Antigravity), (result.VibeHooksInstalled, HarnessId.MistralVibe),
             (result.GrokHooksInstalled, HarnessId.Grok), (result.MuseHooksInstalled, HarnessId.Muse),
@@ -3429,57 +3432,7 @@ sealed class SetupCommand(
 
     internal static string? ResolvePluginPath(string? overrideDir = null) {
         overrideDir ??= Environment.GetEnvironmentVariable("KCAP_PLUGIN_DIR");
-        return ResolvePluginPathForExecutable(Environment.ProcessPath, overrideDir);
-    }
-
-    internal static string? ResolvePluginPathForExecutable(string? exePath, string? overrideDir = null) {
-        if (!string.IsNullOrWhiteSpace(overrideDir) && Directory.Exists(overrideDir)) {
-            return overrideDir;
-        }
-
-        if (exePath is null) return null;
-
-        // A snap's plugin is found through `current`, so the registration survives the snap's later refreshes.
-        exePath = SnapLayout.Stabilize(exePath, File.Exists);
-
-        // Through `current`, so the Claude plugin registration follows a script-install update.
-        if (ScriptInstallLayout.FromBinary(exePath, File.Exists) is { } script) {
-            var stablePlugin = Path.Combine(script.Current, "kcap");
-
-            if (Directory.Exists(stablePlugin))
-                return stablePlugin;
-        }
-
-        var exeDir = Path.GetDirectoryName(exePath);
-
-        if (exeDir is null) return null;
-
-        var bundlePluginPath = Path.GetFullPath(Path.Combine(exeDir, "..", "Resources", "kcap"));
-        if (Directory.Exists(bundlePluginPath)) return bundlePluginPath;
-
-        // The Windows app ships the plugin beside kcap.exe; on Unix this name is the binary itself.
-        var siblingPluginPath = Path.Combine(exeDir, "kcap");
-        if (Directory.Exists(siblingPluginPath)) return siblingPluginPath;
-
-        // npm optional dependencies: <wrapper>/node_modules/@kurrent/<platform>/bin/kcap.
-        var optDepsPluginPath = Path.GetFullPath(Path.Combine(exeDir, "..", "..", "..", "..", "kcap"));
-
-        if (Directory.Exists(optDepsPluginPath))
-            return optDepsPluginPath;
-
-        var npmPluginPath = Path.GetFullPath(Path.Combine(exeDir, "..", "..", "kcap", "kcap"));
-
-        if (Directory.Exists(npmPluginPath))
-            return npmPluginPath;
-
-        var wrapperPluginPath = Path.GetFullPath(Path.Combine(exeDir, "..", "kcap"));
-
-        if (Directory.Exists(wrapperPluginPath))
-            return wrapperPluginPath;
-
-        var repoPlugin = Path.GetFullPath(Path.Combine(exeDir, "..", "..", "kcap"));
-
-        return Directory.Exists(repoPlugin) ? repoPlugin : null;
+        return KcapPluginLocation.ForExecutable(Environment.ProcessPath, overrideDir);
     }
 
     // Best-effort: a failure must not fail setup. The lane cannot refresh, because a refresh honours

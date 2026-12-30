@@ -213,19 +213,17 @@ public class InlineDrainTests : IDisposable {
 
     [Test]
     public async Task A_claude_drain_from_line_40_sends_the_events_a_projection_from_line_zero_has() {
-        const string sessionId = ClaudeSession;
-
         var lines = ServeClaudeDrainFromLine40();
 
         using var tmp = new TempDir();
         var transcriptPath = tmp.CreateFile("transcript.jsonl", lines);
 
-        await Watchers.InlineDrainAsync(sessionId, transcriptPath, null);
+        await Watchers.InlineDrainAsync(ClaudeSession, transcriptPath, null);
 
-        var uninterrupted = CanonicalRoute.For("claude", sessionId, null, true)!;
-        uninterrupted.Encode(new() { SessionId = sessionId, Lines = lines[..40], LineNumbers = [.. Enumerable.Range(0, 40)] }, null, DateTimeOffset.UnixEpoch);
+        var uninterrupted = CanonicalRoute.For("claude", ClaudeSession, null, true)!;
+        uninterrupted.Encode(new() { SessionId = ClaudeSession, Lines = lines[..40], LineNumbers = [.. Enumerable.Range(0, 40)] }, null, DateTimeOffset.UnixEpoch);
         uninterrupted.Acknowledged();
-        var expected = uninterrupted.Encode(new() { SessionId = sessionId, Lines = lines[40..], LineNumbers = [.. Enumerable.Range(40, 5)] }, null, DateTimeOffset.UnixEpoch);
+        var expected = uninterrupted.Encode(new() { SessionId = ClaudeSession, Lines = lines[40..], LineNumbers = [.. Enumerable.Range(40, 5)] }, null, DateTimeOffset.UnixEpoch);
 
         await Assert.That(Posts()).IsEquivalentTo([CanonicalRoute.HttpPath]);
 

@@ -130,7 +130,15 @@ internal sealed class KiroImportSource : IImportSource {
         ) =>
         RoutedImportClassifier.ClassifyAsync(sessions, ctx, new RoutedClassifyOptions(Vendor, _time, IsImportRelevantLine, ImportPaths.TryGetLastWriteUtc) {
             RecordedEndedAt = s => s.SourceMeta.TryGetValue("LastTimestamp", out var lt) ? lt as DateTimeOffset? : null,
+            HostedSessionId = HostedSessionId,
         }, ct);
+
+    /// <summary>The token a server with ACP id encoding on may hold a daemon-hosted KAS session under, from a daemon
+    /// that sent its <c>sess_</c> id rather than its UUID; importing it by the UUID would store the session again.</summary>
+    static string? HostedSessionId(DiscoveredSession s) =>
+        KiroKasSessions.IsMessagesPath((string)s.SourceMeta["TranscriptPath"]!)
+            ? SessionIds.ServerToken(KiroSessionId.KasPrefix + (string)s.SourceMeta["DashedSessionId"]!)
+            : null;
 
     public async Task<ImportSessionResult> ImportSessionAsync(
             ImportCommand.SessionClassification classification,
@@ -138,10 +146,13 @@ internal sealed class KiroImportSource : IImportSource {
             CancellationToken                   ct
         ) {
         var transcriptPath = (string)classification.SourceMeta!["TranscriptPath"]!;
+        var dashed = classification.SourceMeta!.TryGetValue("DashedSessionId", out var d) ? d as string : null;
+
+        if (classification.DiscoveredSessionId is not null) return ImportOutcome.Skipped;
+
         if (!File.Exists(transcriptPath)) return ImportOutcome.Failed;
 
         var cwd    = classification.SourceMeta!.TryGetValue("Cwd", out var c) ? c as string : null;
-        var dashed = classification.SourceMeta!.TryGetValue("DashedSessionId", out var d) ? d as string : null;
         var model  = classification.SourceMeta!.TryGetValue("Model", out var m) ? m as string : null;
 
         // Lifecycle uses the dashed id (matches the live agentSpawn hook so a

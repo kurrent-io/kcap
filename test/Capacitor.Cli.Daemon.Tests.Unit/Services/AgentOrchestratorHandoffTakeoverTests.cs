@@ -149,28 +149,29 @@ public class AgentOrchestratorHandoffTakeoverTests : IDisposable {
         return JsonSerializer.Deserialize(frame.Text, HandoffIpcJsonContext.Default.HandoffOutcomeReplyDto)!.Outcome;
     }
 
-    static async Task<HandoffOutcomeDto> SettledAsync(Fixture f, TimeSpan? step = null) {
-        HandoffOutcomeDto? outcome = null;
-        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(30);
-        while (DateTime.UtcNow < deadline) {
-            outcome = await QueryAsync(f.Orch, Successor);
-            if (outcome is { State: not "running" }) return outcome;
+    /// <summary>Guards against a takeover that never moves. Counted in rounds, not seconds: a host that sleeps or starves
+    /// past any wall-clock deadline has still not given the code under test the clock steps it waits for.</summary>
+    const int PumpRounds = 1500;
+
+    static async Task<bool> PumpAsync(Fixture f, Func<Task<bool>> done, TimeSpan? step) {
+        for (var round = 0; round < PumpRounds; round++) {
+            if (await done()) return true;
             if (step is { } advance) f.Time.Advance(advance);
             await Task.Delay(20);
         }
 
-        throw new TimeoutException($"the takeover never settled: {outcome?.State ?? "none"}");
+        return await done();
     }
 
-    static async Task PumpUntilAsync(Fixture f, Func<bool> done, TimeSpan step) {
-        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(30);
-        while (!done() && DateTime.UtcNow < deadline) {
-            f.Time.Advance(step);
-            await Task.Delay(20);
-        }
+    static async Task<HandoffOutcomeDto> SettledAsync(Fixture f, TimeSpan? step = null) {
+        HandoffOutcomeDto? outcome = null;
+        var settled = await PumpAsync(f, async () => (outcome = await QueryAsync(f.Orch, Successor)) is { State: not "running" }, step);
 
-        await Assert.That(done()).IsTrue();
+        return settled ? outcome! : throw new TimeoutException($"the takeover never settled: {outcome?.State ?? "none"}");
     }
+
+    static async Task PumpUntilAsync(Fixture f, Func<bool> done, TimeSpan step) =>
+        await Assert.That(await PumpAsync(f, () => Task.FromResult(done()), step)).IsTrue();
 
     static async Task AssertStillRunningAsync(Fixture f) {
         var agent = f.Orch.GetAgentForTest(AgentId);

@@ -59,7 +59,7 @@ public sealed class CursorHookCommand(
 
     static readonly TimeSpan HookPostTimeout = TimeSpan.FromSeconds(1);
 
-    static readonly TimeSpan SubagentLookupBudget = TimeSpan.FromMilliseconds(300);
+    static readonly TimeSpan TranscriptLookupBudget = TimeSpan.FromMilliseconds(300);
 
     /// <summary>
     /// Production entry point. Delegates straight to <see cref="HandleInternal"/> with
@@ -337,18 +337,20 @@ public sealed class CursorHookCommand(
             var sessionId      = TryGetString(node, "session_id");
             var transcriptPath = TryGetString(node, "transcript_path");
 
-            // A subagent fires no sessionStart, and some of its hooks carry no transcript path. A scan that overruns
-            // its share of the budget leaves the path empty rather than costing the hook its delivery.
+            // Some of a subagent's hooks carry no transcript path, and Grok Build's desktop app sends none at all.
+            // A scan that overruns its share of the budget leaves the path empty rather than costing the hook its delivery.
             if (string.IsNullOrEmpty(transcriptPath) && sessionId is not null && eventName != "sessionStart" && !BudgetExpired()) {
-                var projects = harnesses.Of<CursorHarness>().Paths.ProjectsDir;
-                var find     = Task.Run(() => CursorSubagentTranscript.Find(projects, sessionId));
-                var wait     = budget.Remaining < SubagentLookupBudget ? budget.Remaining : SubagentLookupBudget;
+                var paths = harnesses.Of<CursorHarness>().Paths;
+                var find  = Task.Run(() => CursorDesktopTranscript.Find(paths, sessionId)
+                                        ?? CursorSubagentTranscript.Find(paths.ProjectsDir, sessionId)
+                                        ?? CursorSubagentTranscript.Find(paths.DesktopProjectsDir, sessionId));
+                var wait  = budget.Remaining < TranscriptLookupBudget ? budget.Remaining : TranscriptLookupBudget;
 
                 await ((Task)find).WaitAsync(wait, clock.Time).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
 
-                if (find.IsCompletedSuccessfully && find.Result is { } subagentTranscript) {
-                    transcriptPath          = subagentTranscript;
-                    node["transcript_path"] = subagentTranscript;
+                if (find.IsCompletedSuccessfully && find.Result is { } found) {
+                    transcriptPath          = found;
+                    node["transcript_path"] = found;
                 }
             }
 
@@ -464,6 +466,12 @@ public sealed class CursorHookCommand(
                 }
 
                 await new WorkspaceSpanHook(config, profiles, http, clock.Time).OpenAsync(sessionId, workspaceRoot, WorkspaceOpen.Turn, WorkspaceSpanHook.StartBudget, drain: false);
+
+                // The desktop app writes the transcript only when a turn ends, and a one-turn session may fire no hook after
+                // that, so the recorder starts here and waits for the file. Only a start can: a subagent fires none, and a
+                // guessed path would keep its real transcript from being read.
+                if (sessionId is not null && string.IsNullOrEmpty(transcriptPath))
+                    transcriptPath = CursorDesktopTranscript.Expected(harnesses.Of<CursorHarness>().Paths, sessionId, workspaceRoot);
 
                 // Spawn (or heal) this session's tailing Cursor watcher FIRST —
                 // live transcript capture must never be lost even if the repo-enrichment call

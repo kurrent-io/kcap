@@ -4,6 +4,7 @@ using System.Reactive.Subjects;
 using System.Reactive.Threading.Tasks;
 using Avalonia;
 using Avalonia.Automation;
+using Avalonia.Automation.Peers;
 using Avalonia.Controls;
 using Avalonia.Controls.Documents;
 using Avalonia.Controls.Presenters;
@@ -634,7 +635,7 @@ public class MainWindowSmokeTests {
             window.UpdateLayout();
             var mark = window.FindControl<Panel>("RailAttentionMark")!;
             var toggle = window.RailToggleButton;
-            var peer = Avalonia.Automation.Peers.ControlAutomationPeer.CreatePeerForElement(toggle);
+            var peer = ControlAutomationPeer.CreatePeerForElement(toggle);
             await Assert.That(rail.Groups).IsEmpty();
             await Assert.That(mark.IsEffectivelyVisible).IsTrue();
             await Assert.That(mark.GetVisualDescendants().OfType<TextBlock>().Single(t => t.IsEffectivelyVisible).Text).IsEqualTo("2");
@@ -686,7 +687,7 @@ public class MainWindowSmokeTests {
             window.UpdateLayout();
             var mark = window.FindControl<Panel>("RailAttentionMark")!;
             var toggle = window.RailToggleButton;
-            var peer = Avalonia.Automation.Peers.ControlAutomationPeer.CreatePeerForElement(toggle);
+            var peer = ControlAutomationPeer.CreatePeerForElement(toggle);
             await Assert.That(mark.IsEffectivelyVisible).IsTrue();
             await Assert.That(mark.GetVisualDescendants().OfType<TextBlock>().Any(t => t.IsEffectivelyVisible)).IsFalse();
             await Assert.That(peer.GetName()).Contains(MainWindowViewModel.BackgroundPriorityMessage);
@@ -782,7 +783,7 @@ public class MainWindowSmokeTests {
             permissions.Add(PermissionEntries.Entry(agentId: id));
             Settle();
             await Assert.That(chat.GetVisualDescendants().OfType<Button>()
-                .Any(b => b.IsEffectivelyVisible && b.Content is "Allow")).IsTrue();
+                .Any(b => b is { IsEffectivelyVisible: true, Content: "Allow" })).IsTrue();
 
             window.Width = 1200;
             window.Height = 560;
@@ -812,7 +813,7 @@ public class MainWindowSmokeTests {
             await Assert.That(window.IsInFocusMode).IsTrue();
             ToggleFromMenu();
             await Assert.That(window.IsInFocusMode).IsFalse();
-            await Assert.That(window.Panes.RailCollapsed && window.Panes.ContextCollapsed).IsTrue();
+            await Assert.That(window.Panes is { RailCollapsed: true, ContextCollapsed: true }).IsTrue();
             await Assert.That(composer.IsFocused).IsTrue();
         } finally {
             window.Close();
@@ -1026,7 +1027,7 @@ public class MainWindowSmokeTests {
             try {
                 window.Show();
                 Dispatcher.UIThread.RunJobs();
-                var peer = Avalonia.Automation.Peers.ControlAutomationPeer.CreatePeerForElement(window);
+                var peer = ControlAutomationPeer.CreatePeerForElement(window);
                 await Assert.That(window.Title).IsEqualTo(expected);
                 await Assert.That(peer.GetName()).IsEqualTo(expected);
             } finally {

@@ -22,11 +22,12 @@ internal sealed class SessionStartFlowsLane(Func<CancellationToken, Task<HttpCli
     public const string WakeUpNudge =
         "## Waiting\n" +
         "This session is a hosted agent: it keeps running between turns but acts only when input arrives. Whenever your " +
-        "next step waits on something that finishes later (CI or the reviewers' findings after a push, a deploy, a long " +
-        "build, a request to check back), call `schedule_wakeup` from kcap-flows, 1 minute to 7 days ahead, with a prompt " +
-        "naming what to check, then end your turn. Never wait with `sleep`, a background command or a polling loop, and " +
-        "never end a turn promising to check back: kcap cannot see those, they end with your process, and nothing brings " +
-        "you back unless you schedule it. When the wake-up fires and the thing is still not done, schedule another, unless " +
+        "next step waits on something that finishes later (CI, a review, a PR, a deploy, a long build, a request to check " +
+        "back), call `schedule_wakeup` from kcap-flows, 1 minute to 7 days ahead, with a prompt naming what to check, then " +
+        "end your turn. Never wait with `sleep`, a Monitor, a polling loop or a background job's completion notice: a job " +
+        "can hang and never finish, so schedule a wake-up even when you expect its notice. Never end a turn promising to " +
+        "check back: kcap cannot see any of these, they end with your process, and nothing brings you back unless you " +
+        "schedule it. When the wake-up fires and the thing is still not done, schedule another, unless " +
         "it is plainly stuck: then report it as the blocker instead. If " +
         "scheduling is refused for something you can correct, such as the time, correct it and retry; if the outcome is " +
         "unknown, check `list_wakeups` before scheduling again; only when it says this session cannot be woken, say what " +

@@ -189,8 +189,8 @@ static partial class DocsShotScenes {
         });
         scene.Settled = () => {
             if (reader!.UnifiedPage is { ShowContent: true } page) {
-                if (reader.CanReveal && !page.Checks.HasRows && !page.Checks.IsLoading) page.Checks.Reveal();
-                return page.Checks.HasRows && page.Checks.HasPassing && !reader.IsReading && reader.ShowsFix;
+                if (reader.CanReveal && page.Checks is { HasRows: false, IsLoading: false }) page.Checks.Reveal();
+                return page.Checks is { HasRows: true, HasPassing: true } && reader is { IsReading: false, ShowsFix: true };
             }
             if (reader.CanReveal && !reader.IsChecks) reader.SelectedTabIndex = 1;
             return reader.CheckRows.Count == 4 && !reader.IsReading && reader.ShowsFix;
@@ -314,7 +314,7 @@ static partial class DocsShotScenes {
             declined: () => FrozenSet<HarnessId>.Empty, stampOffered: _ => { }, config.Root, pathFix: null,
             providerKeys: _ => Task.FromResult<IReadOnlySet<string>?>(null), "maya-mbp", onLocalPath: () => localEdition);
         return WizardAsync(config, WizardStepId.Harnesses, harnesses, () => {
-            harnesses.Rows.Single(r => r.Label == "Cursor").Tools = false;
+            harnesses.Rows.Single(r => r.Label == "Cursor/Grok Build").Tools = false;
             harnesses.Visibility = "private";
             return Task.CompletedTask;
         });

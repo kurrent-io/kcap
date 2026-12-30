@@ -93,7 +93,7 @@ public class CanonicalPathTests {
     /// <summary>A relative path's <c>..</c> follows the link ahead of it too: rooting the path by
     /// normalizing it would fold that <c>..</c> before the walk sees the link.</summary>
     [Test]
-    [RunOn(OS.Linux | OS.MacOs)]
+    [RunOn(OS.Linux | OS.MacOS)]
     public async Task A_dot_dot_in_a_relative_path_is_resolved_not_folded() {
         var boundary = Tmp.CreateDir("repo");
         var outside  = Tmp.CreateDir("outside");

@@ -182,12 +182,12 @@ public class SessionRailViewModelTests {
             await Assert.That(session.Tooltip).Contains("2 subagents running");
             await Assert.That(session.Status.Kind).IsEqualTo(AgentStatusKind.Working);
             await Assert.That(session.IsSelected).IsTrue();
-            await Assert.That(session.PullRequestLabel).IsEqualTo("PR #42");
+            await Assert.That(session.PullRequest!.Subject!.Number).IsEqualTo(42);
             await session.OpenCommand.Execute();
             await Assert.That(opened).IsEquivalentTo(["a"]);
             directory.Rows.RemoveKey(row.Key);
             prs.OnNext(new Dictionary<string, RailPullRequestSummary>());
-            await Assert.That(session.PullRequestLabel).IsEqualTo("PR #42");
+            await Assert.That(session.PullRequest!.Subject!.Number).IsEqualTo(42);
         });
     }
 

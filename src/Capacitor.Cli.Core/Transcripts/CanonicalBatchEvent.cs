@@ -45,6 +45,10 @@ public sealed record CanonicalBatchEvent {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public long? CacheCreationTokens { get; init; }
 
+    /// Never sent: without it, two sightings of one event with different counts look like one and its repeat.
+    [JsonIgnore]
+    public RepeatedUsage? RepeatedUsage { get; init; }
+
     /// Metadata keys the vendor's stored events carry beside the common ones, each a string, a number or a boolean.
     [JsonPropertyName("vendor_metadata")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -58,4 +62,48 @@ public sealed record CanonicalBatchEvent {
     [JsonPropertyName("stamp")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public CanonicalBatchStamp? Stamp { get; init; }
+
+    public static CanonicalBatchEvent Of(CanonicalEvent e, int line, CanonicalBatchStamp? stamp = null) => new() {
+        Type                = e.EventType,
+        Payload             = Element(CanonicalEventJson.Write(e.Payload)),
+        EventId             = e.EventId,
+        Line                = line,
+        Timestamp           = e.Timestamp,
+        RecordTimestamp     = e.RecordTimestamp,
+        CausedBy            = e.CausedBy,
+        Usage               = e.Usage is { } usage ? Element(CanonicalEventJson.WriteUsage(usage)) : null,
+        UsageIsEcho         = e.UsageIsEcho,
+        CacheCreationTokens = e.CacheCreationTokens,
+        RepeatedUsage       = e.RepeatedUsage is { } repeated ? new(Element(CanonicalEventJson.WriteUsage(repeated)), e.RepeatedCacheCreationTokens) : null,
+        VendorMetadata      = Metadata(e),
+        Attachments = e.Attachments is { Count: > 0 } attachments
+            ? [.. attachments.Select(a => new CanonicalBatchAttachment(a.Id, a.MessageId, a.BlockIndex, a.FileName, a.ContentType, a.Data))]
+            : null,
+        Stamp = stamp,
+    };
+
+    static JsonElement Element(string json) {
+        using var document = JsonDocument.Parse(json);
+        return document.RootElement.Clone();
+    }
+
+    /// Both of the event's vendor maps in one; a key in both takes the typed value.
+    static Dictionary<string, JsonElement>? Metadata(CanonicalEvent e) {
+        Dictionary<string, JsonElement>? metadata = null;
+
+        if (e.VendorMetadata is { } strings)
+            foreach (var (key, value) in strings)
+                (metadata ??= new(StringComparer.Ordinal))[key] = JsonSerializer.SerializeToElement(value, CapacitorJsonContext.Default.String);
+
+        if (e.VendorMetadataValues is { } values)
+            foreach (var (key, value) in values) {
+                (metadata ??= new(StringComparer.Ordinal))[key] = value switch {
+                    long number => JsonSerializer.SerializeToElement(number, CapacitorJsonContext.Default.Int64),
+                    bool flag   => JsonSerializer.SerializeToElement(flag, CapacitorJsonContext.Default.Boolean),
+                    _           => throw new ArgumentException($"Vendor metadata {key} is a {value.GetType().Name}, not a long or a bool", nameof(e)),
+                };
+            }
+
+        return metadata;
+    }
 }

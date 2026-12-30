@@ -6,6 +6,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization.Metadata;
 using Capacitor.Client;
+using Capacitor.Remote.Models;
 using DynamicData;
 
 namespace Capacitor.Cli.Ide;
@@ -19,7 +20,7 @@ namespace Capacitor.Cli.Ide;
 /// </summary>
 internal sealed class IdeHost : IDisposable {
     const int ProtocolVersion = 1;
-    static readonly string[] Capabilities = ["sessions/1", "context/1", "agents/1", "interrupts/1", "start/1", "resume/1", "next_work/1", "next_work/2", "handoff/1", "control/1", "input/1"];
+    static readonly string[] Capabilities = ["sessions/1", "context/1", "agents/1", "interrupts/1", "start/1", "resume/1", "next_work/1", "next_work/2", "handoff/1", "control/1", "input/1", "queue/1", "message/1"];
     static readonly TimeSpan BatchWindow = TimeSpan.FromMilliseconds(100);
 
     readonly IDaemonClientService _daemon;
@@ -43,7 +44,7 @@ internal sealed class IdeHost : IDisposable {
     readonly CompositeDisposable _feeds = new();
     readonly Dictionary<string, PendingPermissionRequest> _pending = new(StringComparer.Ordinal);
     readonly Dictionary<string, FailedLaunch> _failedLaunches = new(StringComparer.Ordinal);
-    readonly BehaviorSubject<IReadOnlySet<string>> _watched = new(FrozenSet<string>.Empty);
+    readonly BehaviorSubject<IReadOnlyDictionary<string, AgentAccess>> _watched = new(FrozenDictionary<string, AgentAccess>.Empty);
     readonly Lock _publishLock = new();
     long _watchedVersion, _publishedVersion;
     IdeRpcLoop? _loop;
@@ -52,6 +53,9 @@ internal sealed class IdeHost : IDisposable {
     long _serverChanges, _toldChange = -1;
     IReadOnlySet<string> _viewerIds = FrozenSet<string>.Empty;
     IReadOnlyDictionary<string, SessionWakeUps> _wakeUps = FrozenDictionary<string, SessionWakeUps>.Empty;
+    AgentMessagesSnapshot _messages = AgentMessagesSnapshot.Empty;
+    AttachStatus? _daemonStatus;
+    IReadOnlyList<DaemonInfo> _remoteDaemons = [];
     bool _initialized, _announcing, _batchArmed, _changed, _disposed;
 
     public IdeHost(
@@ -80,7 +84,12 @@ internal sealed class IdeHost : IDisposable {
 
     /// <summary>The ids of the live agents some agents subscription shows: the agents whose interrupts are worth fetching.
     /// Published outside the lock, distinct, and completed when the host is disposed.</summary>
-    public IObservable<IReadOnlySet<string>> WatchedAgents => _watched.DistinctUntilChanged(SetEquality.Instance);
+    public IObservable<IReadOnlySet<string>> WatchedAgents =>
+        _watched.Select(IReadOnlySet<string> (watched) => watched.Keys.ToFrozenSet(StringComparer.Ordinal)).DistinctUntilChanged(SetEquality.Instance);
+
+    /// <summary>The same live agents, each with what the server says of the viewer's access to it, published with every
+    /// change to either.</summary>
+    public IObservable<IReadOnlyDictionary<string, AgentAccess>> WatchedAccess => _watched.AsObservable();
 
     public void ForgetFailedLaunches() {
         lock (_lock) {
@@ -154,6 +163,26 @@ internal sealed class IdeHost : IDisposable {
         lock (_lock) return _toldChange == change && _serverChanges == change;
     }
 
+    /// <summary>What waits to reach each agent, read with <see cref="WatchedAccess"/>, so it is set after the host is built
+    /// and before <see cref="Attach"/>.</summary>
+    public IObservable<AgentMessagesSnapshot> Messages { get; set; } = Observable.Never<AgentMessagesSnapshot>();
+
+    /// <summary>The viewer's own daemons on other machines; set before <see cref="Attach"/>.</summary>
+    public IObservable<IReadOnlyList<DaemonInfo>> RemoteDaemons { get; set; } = Observable.Never<IReadOnlyList<DaemonInfo>>();
+
+    /// <summary>Whether the viewer owns the agent an agents subscription would show: always for one on this machine, and
+    /// for a remote one the server's rights say, or failing those its listing.</summary>
+    public bool ViewerOwns(string agentId) {
+        if (AgentIds.Normalize(agentId) is not { } id) return false;
+
+        lock (_lock) {
+            var row = Ranked(AgentRows().Where(candidate => AgentEntryMapping.IsAgent(candidate) && SessionRowMapping.AgentId(candidate) == id))
+                .FirstOrDefault();
+            return row is not null
+                && (SessionRowMapping.IsLocal(row) || (row.ViewerRights?.IsOwner ?? SessionRowMapping.OwnerIsViewer(row, _viewerIds) == true));
+        }
+    }
+
     /// <summary>Whether the client has completed <c>initialize</c>. Read on the request loop, where it is set.</summary>
     public bool IsInitialized => _initialized;
 
@@ -174,6 +203,9 @@ internal sealed class IdeHost : IDisposable {
         _feeds.Add(_sessions.ViewerIds.Subscribe(OnViewerIds));
         _feeds.Add(_wakeUpFeed.Subscribe(OnWakeUps));
         _feeds.Add(_permissions.Pending.Subscribe(OnPending));
+        _feeds.Add(Messages.Subscribe(OnMessages));
+        _feeds.Add(_daemon.Status.Subscribe(status => OnTakesChanged(() => _daemonStatus = status)));
+        _feeds.Add(RemoteDaemons.Subscribe(daemons => OnTakesChanged(() => _remoteDaemons = daemons)));
         _feeds.Add(_daemon.Status
             .CombineLatest(_lane.Status, (daemon, lane) => ConnectionMapping.From(daemon, _daemon.DaemonName, lane, _serverUrl))
             .Subscribe(OnConnection));
@@ -369,6 +401,26 @@ internal sealed class IdeHost : IDisposable {
         }
     }
 
+    void OnMessages(AgentMessagesSnapshot messages) {
+        lock (_lock) {
+            if (_disposed) return;
+
+            _messages = messages;
+            _changed |= _agentSubscriptions.Count > 0;
+            Arm();
+        }
+    }
+
+    void OnTakesChanged(Action apply) {
+        lock (_lock) {
+            if (_disposed) return;
+
+            apply();
+            _changed |= _agentSubscriptions.Count > 0;
+            Arm();
+        }
+    }
+
     void OnPending(IChangeSet<PendingPermissionRequest, string> changes) {
         lock (_lock) {
             if (_disposed) return;
@@ -465,7 +517,8 @@ internal sealed class IdeHost : IDisposable {
             .Where(row => AgentEntryMapping.IsAgent(row) && subscription.Selects(row))
             .GroupBy(SessionRowMapping.AgentId, StringComparer.Ordinal)
             .Select(claims => Ranked(claims).First())
-            .Select(row => AgentEntryMapping.From(row, _localMachineId, _daemon.DaemonName, _viewerIds, _wakeUps, interrupts))
+            .Select(row => AgentEntryMapping.From(row, _localMachineId, _daemon.DaemonName, _viewerIds, _wakeUps, interrupts, _messages,
+                AgentTakesMapping.From(row, _daemonStatus, _remoteDaemons)))
             .Select(agent => agent.Status == "failed" && _failedLaunches.TryGetValue(agent.Id, out var launch)
                 ? agent with { LaunchFailure = launch.Failure }
                 : agent)
@@ -505,7 +558,7 @@ internal sealed class IdeHost : IDisposable {
     /// set is numbered as it is computed, and one computed before a set already published is dropped: the timer and a request
     /// can publish at once, and the joins follow whichever set comes last.</summary>
     void PublishWatched() {
-        IReadOnlySet<string> watched;
+        IReadOnlyDictionary<string, AgentAccess> watched;
         long version;
         lock (_lock) {
             if (_disposed) return;
@@ -513,8 +566,9 @@ internal sealed class IdeHost : IDisposable {
             watched = _agentSubscriptions.Values
                 .SelectMany(ShownAgents)
                 .Where(shown => Liveness(shown.Agent.Status) == 0)
-                .Select(shown => shown.Agent.Id)
-                .ToFrozenSet(StringComparer.Ordinal);
+                .Select(shown => shown.Agent)
+                .DistinctBy(agent => agent.Id, StringComparer.Ordinal)
+                .ToFrozenDictionary(agent => agent.Id, agent => new AgentAccess(agent.OwnerIsViewer, agent.ViewerRights), StringComparer.Ordinal);
             version = ++_watchedVersion;
         }
 

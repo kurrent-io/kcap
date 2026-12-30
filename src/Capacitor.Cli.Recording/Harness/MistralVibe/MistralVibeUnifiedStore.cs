@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
 using Capacitor.Cli.Core;
@@ -41,18 +42,65 @@ public static class MistralVibeUnifiedStore {
         return new(
             [.. fold.Entries.Where(e => e is { IsTranscript: true, Completed: true }).Select(e => e.Raw)],
             fold.Usage,
-            [.. fold.Entries.Select(e => e.Subagent).OfType<MistralVibeSubagent>().DistinctBy(s => s.ChildSessionId)]);
+            [.. fold.Entries.Select(e => e.Subagent).OfType<MistralVibeSubagent>().DistinctBy(s => s.ChildSessionId)],
+            fold.FinishedTurn,
+            fold.Partial);
+    }
+
+    /// <summary>How much of a journal's end <see cref="LatestEntry"/> reads: several times the longest entry, since Vibe
+    /// moves a tool result past 16,000 characters out of the entry.</summary>
+    const int EntrySearchBytes = 1 << 20;
+
+    /// <summary>The newest version of one entry, as JSON, from the end of the two newest journal segments: Vibe writes an
+    /// entry there as it changes, and starts an empty segment each time it publishes. Null when it is not there.</summary>
+    public static string? LatestEntry(string sessionDir, string entryId) {
+        var journalDir = Path.Combine(sessionDir, "journal");
+
+        try {
+            if (entryId.Length == 0 || !Directory.Exists(journalDir)) return null;
+
+            foreach (var segment in Directory.GetFiles(journalDir, "*.jsonl").OrderByDescending(JournalSeq).Take(2))
+                if (LatestEntryIn(segment, entryId) is { } entry) return entry;
+        } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+
+        return null;
+    }
+
+    static string? LatestEntryIn(string segment, string entryId) {
+        using var file = new FileStream(segment, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        file.Seek(Math.Max(0, file.Length - EntrySearchBytes), SeekOrigin.Begin);
+        using var reader = new StreamReader(file, Encoding.UTF8);
+
+        foreach (var line in reader.ReadToEnd().Split('\n').Reverse()) {
+            if (!line.Contains(entryId, StringComparison.Ordinal)) continue;
+
+            // The first line read may start mid-record, and Vibe may still be writing the last.
+            JsonDocument record;
+            try { record = JsonDocument.Parse(line); } catch (JsonException) { continue; }
+
+            using (record) {
+                if (!record.RootElement.IsObject || record.RootElement.Obj("payload")?.Arr("delta") is not { } delta) continue;
+
+                foreach (var op in delta.EnumerateArray().Reverse())
+                    if (op.IsObject && op.Obj("entry") is { } entry && entry.Str("id") == entryId) return entry.GetRawText();
+            }
+        }
+
+        return null;
     }
 
     readonly record struct HistoryEntry(string? Id, string Raw, bool IsTranscript, bool Completed, MistralVibeSubagent? Subagent);
 
-    /// <summary>The history being folded, and the running token total from the session envelope.</summary>
+    /// <summary>The history being folded, and what the session envelope says of its tokens and latest turn.</summary>
     sealed class FoldState {
         public List<HistoryEntry>     Entries { get; } = [];
         public MistralVibeTokenUsage? Usage   { get; private set; }
+        public string?                FinishedTurn { get; private set; }
+        public bool                   Partial { get; set; }
 
         public void TakeEnvelope(JsonElement? state) {
             if (MistralVibeTokenUsage.From(state?.Obj("session")?.Obj("tokenUsage")) is { } usage) Usage = usage;
+            if (state?.Obj("latestTurn") is { } turn) FinishedTurn = turn.Str("status") is null or "in_progress" ? null : turn.Str("id");
         }
     }
 
@@ -77,20 +125,24 @@ public static class MistralVibeUnifiedStore {
     }
 
     static FoldState Fold(string sessionDir) {
-        var (state, segments) = Snapshot(sessionDir);
+        var unread = false;
+        var (state, segments) = Snapshot(sessionDir, ref unread);
+        state.Partial = unread;
         foreach (var (path, firstSequence) in segments) Replay(path, firstSequence, state);
         return state;
     }
 
     /// <summary>The published generation's history and the journal segment that continues it. A
     /// session with no readable generation yet replays every segment from an empty history.</summary>
-    static (FoldState State, IReadOnlyList<(string Path, long FirstSequence)> Segments) Snapshot(string sessionDir) {
-        if (ReadJson(Path.Combine(sessionDir, "CURRENT")) is { } current) {
-            using (current) {
-                if (current.RootElement.Str("generation") is { Length: > 0 } generation && generation.All(char.IsAsciiDigit)
-                 && Generation(sessionDir, Path.Combine(sessionDir, "generations", generation)) is { } published)
-                    return published;
-            }
+    static (FoldState State, IReadOnlyList<(string Path, long FirstSequence)> Segments) Snapshot(string sessionDir, ref bool unread) {
+        using (var current = ReadJson(Path.Combine(sessionDir, "CURRENT"), ref unread)) {
+            if (current?.RootElement.Str("generation") is { Length: > 0 } generation && generation.All(char.IsAsciiDigit)
+             && Generation(sessionDir, Path.Combine(sessionDir, "generations", generation)) is { } published)
+                return published;
+
+            // Vibe may have replaced the generation meanwhile, or changed its shape. The journal does not repeat the
+            // history it held, so what follows is not the whole session.
+            unread |= current is not null;
         }
 
         var journalDir = Path.Combine(sessionDir, "journal");
@@ -100,8 +152,10 @@ public static class MistralVibeUnifiedStore {
         return (new FoldState(), segments);
     }
 
+    /// <returns>Null unless every part the generation names is there in a shape this reader knows.</returns>
     static (FoldState, IReadOnlyList<(string, long)>)? Generation(string sessionDir, string generationDir) {
-        using var manifest = ReadJson(Path.Combine(generationDir, "manifest.json"));
+        var unread = false;
+        using var manifest = ReadJson(Path.Combine(generationDir, "manifest.json"), ref unread);
         if (manifest?.RootElement.Obj("projection_state") is not { } projection) return null;
         if (FileName(projection.Str("path")) is not { } projectionFile) return null;
 
@@ -109,37 +163,44 @@ public static class MistralVibeUnifiedStore {
         var entries = state.Entries;
 
         // The envelope rides the projection document whether its history is inline or pooled.
-        using var document = ReadJson(Path.Combine(generationDir, projectionFile));
-        var snapshot = document?.RootElement.Obj("snapshot");
+        using var document = ReadJson(Path.Combine(generationDir, projectionFile), ref unread);
+        if (document?.RootElement.Obj("snapshot") is not { } snapshot) return null;
         state.TakeEnvelope(snapshot);
 
         if (projection.Arr("chunks") is { } chunks) {
             foreach (var digest in chunks.EnumerateArray()) {
                 if (!digest.IsString || FileName(digest.GetString()) is not { } name) return null;
-                using var chunk = ReadJson(Path.Combine(sessionDir, "chunks", name + ".json"));
+                // Vibe stores a chunk plain or compressed, and the manifest does not say which.
+                var chunkFile = Path.Combine(sessionDir, "chunks", name + ".json");
+                using var chunk = ReadJson(chunkFile, ref unread) ?? ReadJson(chunkFile + ".gz", ref unread);
                 if (chunk?.RootElement is not { IsArray: true } items) return null;
                 entries.AddRange(items.EnumerateArray().Where(i => i.IsObject).Select(Capture));
             }
-        } else if (snapshot?.Obj("history")?.Arr("entries") is { } inline) {
+        } else if (snapshot.Obj("history")?.Arr("entries") is { } inline) {
             entries.AddRange(inline.EnumerateArray().Where(i => i.IsObject).Select(Capture));
+        } else {
+            return null;
         }
 
-        var segment = manifest.RootElement.Obj("recovery_journal_segment");
-        var segments = new List<(string, long)>();
-        if (segment?.Str("path") is { } relative && relative.StartsWith("journal/", StringComparison.Ordinal)
-         && FileName(relative["journal/".Length..]) is { } journalFile) {
-            var first = segment.Value.TryGetProperty("first_sequence", out var f) && f.TryGetInt64(out var n) ? n : 0;
-            segments.Add((Path.Combine(sessionDir, "journal", journalFile), first));
-        }
+        if (manifest.RootElement.Obj("recovery_journal_segment") is not { } segment
+         || segment.Str("path") is not { } relative || !relative.StartsWith("journal/", StringComparison.Ordinal)
+         || FileName(relative["journal/".Length..]) is not { } journalFile) return null;
 
-        return (state, segments);
+        var first = segment.TryGetProperty("first_sequence", out var f) && f.TryGetInt64(out var n) ? n : 0;
+
+        return (state, [(Path.Combine(sessionDir, "journal", journalFile), first)]);
     }
 
     /// <summary>Applies one segment's <c>projection_delta</c> ops. A torn final line (Vibe still
     /// appending) or an op naming an absent entry is skipped rather than failing the read.</summary>
     static void Replay(string segmentPath, long firstSequence, FoldState state) {
         IEnumerable<string> lines;
-        try { lines = File.ReadLinesShared(segmentPath).ToList(); } catch (IOException) { return; } catch (UnauthorizedAccessException) { return; }
+        try {
+            lines = File.ReadLinesShared(segmentPath).ToList();
+        } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
+            state.Partial = true;
+            return;
+        }
 
         foreach (var line in lines) {
             if (string.IsNullOrWhiteSpace(line)) continue;
@@ -184,15 +245,27 @@ public static class MistralVibeUnifiedStore {
     /// under <c>environment.working_directory</c>, with <c>origin_directory</c> as the fallback. Null
     /// when the file is missing/unreadable or names none.</summary>
     public static string? ReadCwd(string sessionDir) {
-        using var meta = ReadJson(Path.Combine(sessionDir, "meta.json"));
+        var unread = false;
+        using var meta = ReadJson(Path.Combine(sessionDir, "meta.json"), ref unread);
         return meta?.RootElement is { IsObject: true } root
             ? root.Obj("environment")?.Str("working_directory") ?? root.Str("origin_directory")
             : null;
     }
 
-    static JsonDocument? ReadJson(string path) {
-        try { return File.Exists(path) ? JsonDocument.Parse(File.ReadAllTextShared(path)) : null; }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { return null; }
+    /// <param name="unread">Set when the file is there and cannot be read.
+    /// <c>File.Exists</c> cannot tell: it is false under a folder that cannot be entered.</param>
+    static JsonDocument? ReadJson(string path, ref bool unread) {
+        try {
+            if (!path.EndsWith(".gz", StringComparison.Ordinal)) return JsonDocument.Parse(File.ReadAllTextShared(path));
+
+            using var gzip = new GZipStream(new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete), CompressionMode.Decompress);
+            return JsonDocument.Parse(gzip);
+        } catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException) {
+            return null;
+        } catch (Exception ex) when (ex is JsonException or InvalidDataException or IOException or UnauthorizedAccessException) {
+            unread = true;
+            return null;
+        }
     }
 
     /// <summary>A store-relative name is trusted only as a single path segment.</summary>

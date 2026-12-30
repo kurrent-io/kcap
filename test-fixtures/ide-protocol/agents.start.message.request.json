@@ -1,0 +1,19 @@
+{
+  "jsonrpc": "2.0",
+  "id": 43,
+  "method": "agents/start",
+  "params": {
+    "runner": "laptop",
+    "local": true,
+    "repository": "/home/dev/src/app",
+    "vendor": "codex",
+    "message": [
+      {
+        "command": "review"
+      },
+      {
+        "text": " the last commit"
+      }
+    ]
+  }
+}

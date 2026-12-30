@@ -43,9 +43,9 @@ public class AgentOrchestratorClaudeCommandGateTests {
         try {
             var gate = orch.GetAgentForTest("gated")!.TerminalOnlyCommands;
             await Assert.That(gate).IsNotNull();
-            await Assert.That(await gate!.IsTerminalOnlyAsync("/model opus", CancellationToken.None)).IsTrue();
-            await Assert.That(await gate.IsTerminalOnlyAsync("/kcap:recap", CancellationToken.None)).IsFalse();
-            await Assert.That(orch.GetAgentForTest("gated")!.Commands!.Select(c => c.Name)).IsEquivalentTo(["model", "kcap:recap"]);
+            await Assert.That(await gate!.RefusalAsync("/model opus", CancellationToken.None)).IsEqualTo(ITerminalOnlyCommands.Refusal);
+            await Assert.That(await gate.RefusalAsync("/kcap:recap", CancellationToken.None)).IsNull();
+            await Assert.That(orch.GetAgentForTest("gated")!.Commands!.Select(c => c.Name)).IsEquivalentTo(["kcap:recap"]);
             int reported;
             lock (server.CommandReports) reported = server.CommandReports.Count;
             await Assert.That(reported).IsEqualTo(0);

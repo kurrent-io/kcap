@@ -415,6 +415,10 @@
     <Style Selector="RadioButton.onboardingOption:disabled">
         <Setter Property="Opacity" Value="0.5" />
     </Style>
+    <!-- An unavailable search mode explains itself in the row. Fading that row hides the explanation. -->
+    <Style Selector="views|SearchChoiceView.setupChoice RadioButton.onboardingOption:disabled">
+        <Setter Property="Opacity" Value="1" />
+    </Style>
 
     <!-- A segment of a picker row (the history window): dim border, accent when chosen. -->
     <Style Selector="RadioButton.onboardingSegment">

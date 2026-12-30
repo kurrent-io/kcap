@@ -34,7 +34,7 @@ public sealed class WorkspaceViewModel : ReactiveObject, ISessionWorkspace {
             this.RaisePropertyChanged(nameof(HasConnectionNotice));
             this.RaisePropertyChanged(nameof(ShowsStartingNotice));
             RaiseConnectionPresentation();
-            if (Chat is not null) Chat.WorkspaceNotice = ConnectionNotice;
+            Chat?.WorkspaceNotice = ConnectionNotice;
             if (WorkContext is not null) WorkContext.HasWorkspaceNotice = HasConnectionNotice || IsStarting;
         }
     }
@@ -271,14 +271,15 @@ public sealed class WorkspaceViewModel : ReactiveObject, ISessionWorkspace {
             IPlanSource? plans = null, IPlanArtifactSource? planArtifacts = null, SessionRunActivity? commands = null,
             ComposerDrafts? drafts = null, ChatFindMemory? finds = null, Func<string, Action>? inputSending = null,
             Func<string, ResumeLedgerEntry?>? resumeLedger = null, LastReads<PullRequestSnapshot>? pullRequestSnapshots = null,
-            LocalTranscripts? transcripts = null, Action<string>? pullRequestLinksChanged = null, AccountReadings? readings = null,
+            LocalTranscripts? transcripts = null, Action<string>? pullRequestLinksChanged = null,
+            Action<PullRequestSubjectDto, PullRequestOverviewDto>? pullRequestRevealed = null, AccountReadings? readings = null,
             IMessageSenderSource? senders = null,
             IObservable<string?>? appSubject = null, IAppNotifier? notifier = null,
             IObservable<ServerLaneStatus>? serverLane = null, WorkContextLayout? workContextLayout = null,
             HandoffOutcomeReader? handoffOutcomes = null,
             IPageContentSource? pageContent = null, PageLinkRouter? pageLinks = null, IWebViewAvailability? webView = null,
             ComposerPickers? pickers = null,
-            Func<bool>? inAppPages = null, IWorkItemPageApi? workItems = null, Action<string>? openWorkItem = null,
+            IWorkItemPageApi? workItems = null, Action<string>? openWorkItem = null,
             IObservable<SessionModelCatalog>? models = null,
             PendingWakeUps? wakeUps = null, ChatMarks? chatMarks = null, ChatReadingPositions? readingPositions = null,
             DesktopUsage? usage = null) {
@@ -354,7 +355,7 @@ public sealed class WorkspaceViewModel : ReactiveObject, ISessionWorkspace {
         commands?.Track($"local:{agentId}", runs, () => Chat?.ReleaseFeed()).DisposeWith(_disposables);
         var planActivity = new PlanActivity();
         Artefacts = new ArtefactsTabViewModel(planArtifacts, planActivity, time, opener: opener,
-            pageContent: pageContent, pageLinks: pageLinks, webView: webView, inAppPages: inAppPages);
+            pageContent: pageContent, pageLinks: pageLinks, webView: webView);
         Artefacts.OpenRequested += ShowArtefacts;
         _disposables.Add(Disposable.Create(() => Artefacts.OpenRequested -= ShowArtefacts));
         // Keep the tab while a visible session's read is in flight; do not force it on for a
@@ -384,7 +385,7 @@ public sealed class WorkspaceViewModel : ReactiveObject, ISessionWorkspace {
             .Subscribe(_ => CloseSubagent()).DisposeWith(_disposables);
         PullRequests = pullRequests is null ? null : new PullRequestContextViewModel(presence.Select(p => p.Dto), pullRequests, time, opener,
             () => ActiveTab = WorkspaceTab.PullRequest, requestSignIn, linkGitHub, signInCompleted, () => WorkContext.PrimaryRepository,
-            snapshots: pullRequestSnapshots, linksChanged: pullRequestLinksChanged, requestFix: PrefillComposer, canRequestFix: () => Chat is { ShowsComposer: true });
+            snapshots: pullRequestSnapshots, linksChanged: pullRequestLinksChanged, overviewRevealed: pullRequestRevealed, requestFix: PrefillComposer, canRequestFix: () => Chat is { ShowsComposer: true });
         WorkContext.PullRequests = PullRequests;
         if (PullRequests is { } context)
             context.HasPullRequestChanges.CombineLatest(context.WhenAnyValueUnsafe(pr => pr.HasListed), (has, listed) => (has, listed))
@@ -402,8 +403,7 @@ public sealed class WorkspaceViewModel : ReactiveObject, ISessionWorkspace {
 
         presence.Select(p => p.Dto).Subscribe(dto => {
             _latestDto = dto;
-            // Only Claude Code files a subagent's transcript beside its parent's, so only its rows open here.
-            runs.OpensSubagents = dto is not null && FilesSubagentsBesideItself(dto);
+            runs.OpensSubagents = dto is not null && (JournalsSubagents(dto) || FilesSubagentsBesideItself(dto));
         }).DisposeWith(_disposables);
 
         // Replays through presence, which the cards pipeline relies on: its filter admits nothing
@@ -620,12 +620,8 @@ public sealed class WorkspaceViewModel : ReactiveObject, ISessionWorkspace {
         _drafts.Return(origin, AgentId, sends, inComposer);
     }
 
-    /// A subagent's transcript sits beside its parent's on this machine, written as it runs.
     void OpenSubagent(RunRow row) {
-        // Only Claude Code files a subagent's transcript beside its parent's.
-        if (row.AgentId is not { } subagentId || _latestDto is not { TranscriptPath: { } parentPath } dto || !FilesSubagentsBesideItself(dto)
-            || TranscriptChat.ForSubagent(dto.Vendor) is not { } projection) return;
-        var path   = ClaudeSubagentFiles.TranscriptPath(parentPath, subagentId);
+        if (row.AgentId is not { } subagentId || _latestDto is not { } dto || SubagentTranscript(dto, subagentId) is not var (path, projection)) return;
         var logged = new System.Collections.Concurrent.ConcurrentDictionary<string, byte>(StringComparer.Ordinal);
         ReplaceSubagent(new SubagentPaneViewModel(
             _runs, row, Title, AgentOrigin.Local, AgentId, dto.Vendor, path,
@@ -634,6 +630,16 @@ public sealed class WorkspaceViewModel : ReactiveObject, ISessionWorkspace {
             _opener, _time, _permissions, CloseSubagent, _usage, Chat?.ReadingPositions));
         ActiveTab = WorkspaceTab.Chat;
     }
+
+    /// The daemon's journal holds a session's subagents in the session's own file; Claude Code files each beside its
+    /// parent's. Null where neither holds, so the row does not open.
+    static (string Path, IChatTranscriptProjection Projection)? SubagentTranscript(AgentStatusDto dto, string subagentId) =>
+        JournalsSubagents(dto) ? (dto.TranscriptPath!, TranscriptChat.SubagentJournal(subagentId))
+        : FilesSubagentsBesideItself(dto) && TranscriptChat.ForSubagent(dto.Vendor) is { } projection
+            ? (ClaudeSubagentFiles.TranscriptPath(dto.TranscriptPath!, subagentId), projection)
+            : null;
+
+    static bool JournalsSubagents(AgentStatusDto dto) => dto is { TranscriptFormat: TranscriptFormats.Envelopes, TranscriptPath: not null };
 
     /// Claude Code's own transcript, known and not a journal the daemon writes for it.
     static bool FilesSubagentsBesideItself(AgentStatusDto dto) =>

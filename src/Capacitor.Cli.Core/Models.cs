@@ -1176,6 +1176,10 @@ public sealed record CurationApplyResponse {
 [JsonSerializable(typeof(LaunchKind))]
 [JsonSerializable(typeof(FindRepoForRemoteRequest))]
 [JsonSerializable(typeof(BorrowProbeResult))]
+[JsonSerializable(typeof(LocalIpc.CommandsQueryDto))]
+[JsonSerializable(typeof(LocalIpc.CommandsQueryReplyDto))]
+[JsonSerializable(typeof(LocalIpc.FilesQueryDto))]
+[JsonSerializable(typeof(Files.FileSearchResult))]
 [JsonSerializable(typeof(SendInputCommand))]
 [JsonSerializable(typeof(SendInputAcked))]
 [JsonSerializable(typeof(SendRawInputCommand))]
@@ -1245,6 +1249,7 @@ public sealed record CurationApplyResponse {
 [JsonSerializable(typeof(ReportInputUnconfirmedRequest))]
 [JsonSerializable(typeof(bool))]
 [JsonSerializable(typeof(AgentStatusChanged))]
+[JsonSerializable(typeof(ReportAgentCommandsArgs))]
 [JsonSerializable(typeof(ReportAgentTerminalDialogArgs))]
 [JsonSerializable(typeof(AgentUnregistered))]
 [JsonSerializable(typeof(LaunchFailed))]
@@ -1542,6 +1547,11 @@ public static class AcpEventKind {
     /// older server treats it as an unrecognised Kind (dropped, cursor still advances).</summary>
     public const string TokenUsage         = "token_usage";
 
+    /// <summary>What one finished turn was billed, from a vendor that bills in credits and reports no tokens
+    /// (Kiro), with its context fill. An older server treats it as an unrecognised Kind (dropped, cursor still
+    /// advances).</summary>
+    public const string CreditUsage        = "credit_usage";
+
     /// <summary>A subagent the hosted agent started: <see cref="AcpEventEnvelope.AgentId"/> names it,
     /// <see cref="AcpEventEnvelope.AgentType"/> its role. Its own events then carry that
     /// <see cref="AcpEventEnvelope.AgentId"/>. An older server treats it as an unrecognised Kind.</summary>
@@ -1600,7 +1610,7 @@ public readonly record struct AcpEventEnvelope(
         string? RawSessionId      = null,
         string? SessionMode       = null, // ACP session/new mode (agent|plan|ask)
 
-        // session_ended
+        // session_ended; subagent_completed, as one of SubagentEndReason's tokens
         string? EndReason         = null,
 
         // usage — context occupancy from the ACP Session Usage RFD. Additive and nullable, so
@@ -1650,6 +1660,12 @@ public readonly record struct AcpEventEnvelope(
         string? AgentId   = null,
         string? AgentType = null,
 
+        // credit_usage
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        double? Credits = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        double? ContextUsedPercent = null,
+
         // user_message — the vendor turn it opens. Sent only when set, so a server that predates it sees the
         // shape it always has.
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -1667,7 +1683,18 @@ public readonly record struct AcpEventEnvelope(
 
         // user_message — the images it carried. Local to the desktop chat, never serialized.
         [property: JsonIgnore]
-        IReadOnlyList<PromptImage>? Images = null
+        IReadOnlyList<PromptImage>? Images = null,
+
+        // session_started — the machine, daemon, account and store the hosted agent ran in, which its owner's app
+        // needs to resume it there. Sent only when set, so a server that predates them sees the shape it always has.
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        string? RecordingMachineId = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        string? RecordingDaemonName = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        string? RecordingAccountId = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        string? RecordingConfigDir = null
     );
 
 /// An image a prompt carried: its bytes when read from a local transcript, or the server stream that
@@ -1867,7 +1894,10 @@ public readonly record struct LaunchAgentCommand(
         Resume.ResumeInPlaceLaunch? ResumeInPlace = null,
         // The kcap session id: minted for a launch that starts a session, the session's own for a resume. Null from an
         // older server, where the daemon mints one for a fresh session itself.
-        string?           KcapSessionId = null
+        string?           KcapSessionId = null,
+        // True only when the daemon's owner started this agent themselves. Null from an older server, and for an agent
+        // that another agent, a flow or another user started.
+        bool?             StartedByOwner = null
     );
 
 /// <summary>Caller-selected Codex launch posture. Valid ONLY for interactive, daemon-owned-worktree
@@ -2012,6 +2042,7 @@ public readonly record struct LiveAgentInfo(
         ulong?         IdleForMs    = null,
         bool?          TurnInFlight = null,
         string?        LaunchStage  = null,
+        bool?          TurnEndedQuietly = null,
         string?        AccountDirectory = null,
         string?        AccountId        = null,
         string?        AccountLabel     = null
@@ -2540,7 +2571,14 @@ public readonly record struct AgentStatusChanged(
 /// <summary>One slash command a hosted agent's harness offers, for the composer's `/` picker. JSON
 /// mirror of the server's <c>Capacitor.Api.Public.Abstractions.Agents.AgentSlashCommand</c> — the
 /// property names must keep matching that record.</summary>
-public record HostedAgentCommand(string Name, string? Description, string? ArgumentHint);
+/// <param name="BuiltIn">Whether it is the harness's own command, which runs only as the start of a message, rather than a
+/// skill or a custom one; null where the harness does not say.</param>
+public record HostedAgentCommand(
+        string  Name,
+        string? Description,
+        string? ArgumentHint,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? BuiltIn = null
+    );
 
 /// <summary>The daemon's post-launch report of a hosted agent's slash commands (an ACP
 /// available_commands_update, a Codex skills/list, a Claude probe). Single-record payload so the wire

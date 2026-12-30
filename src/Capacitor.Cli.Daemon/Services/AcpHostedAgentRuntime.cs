@@ -188,6 +188,9 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
     readonly string        _agentId;
     readonly bool          _debugFrames;
     readonly IAcpModelSelector _modelSelector;
+
+    /// <summary>This Kiro runs on Kiro Crew's engine, not <c>kiro-cli</c>.</summary>
+    readonly bool _onCrewEngine;
     readonly AcpInteractionBridge? _interactionBridge;
     readonly CancellationTokenSource _cts = new();
     // Raw reduced-update surface, used only for test/live-inspection — the production transcript
@@ -234,7 +237,7 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
     /// <c>DropOldest</c> forecloses that class of bug entirely: a stalled forwarder degrades to
     /// "lost some trailing transcript", never a blocked connection or unbounded memory growth.
     /// </summary>
-    readonly Channel<AcpEventEnvelope> _transcript;
+    readonly TranscriptChannel _transcript;
 
     /// <summary>
     /// FIFO queue of pending prompt-turn texts. Public entry points (<see cref="StartAsync"/>'s
@@ -279,10 +282,11 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
     /// Serializes <see cref="EnqueueTurn"/> so a turn's user-message emit, its capacity check, and its
     /// write to <see cref="_pendingTurns"/> are one atomic step: concurrent senders cannot both pass a
     /// stale count and have one write silently dropped, and the emit always precedes the write.
-    readonly object _enqueueLock = new();
+    readonly Lock _enqueueLock = new();
 
     AcpUpdateKind?  _openRunKind;
     StringBuilder?  _openRunText;
+    double?         _contextPercent; // the fill last reported, which a turn's credits are sent with
     string?         _openRunAgent; // the subagent the open run belongs to; null for the hosted agent
 
     // Pending tool calls announced before their input was known (OpenCode sends one while the model streams the
@@ -308,14 +312,17 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
     /// successful review's home would otherwise sit on disk until a later daemon epoch swept it.</summary>
     readonly Action? _onDisposed;
 
-    /// <summary>Recorded from <see cref="EmitEnvelope"/>, opened by the factory before construction. Null
-    /// for every launch/test that carries no journal.</summary>
-    readonly TranscriptJournal? _journal;
     readonly Func<bool, JsonObject>? _sessionNewMeta;
     readonly Func<AcpNotification, IReadOnlyList<AcpEventEnvelope>>? _turnUsageReader;
+    readonly AcpRunningUsageTotal? _runningUsageTotal;
     readonly Func<AcpNotification, AcpSubagentSignal?>? _subagentReader;
     readonly AcpQuestionProtocol? _questionProtocol;
+
+    readonly AcpFailedCommandReader? _failedCommandReader;
     readonly AcpAnnouncedToolCalls? _announcedToolCalls;
+    readonly string? _requiredSessionMode;
+
+    readonly Func<AcpConnection, string, string, CancellationToken, Task>? _applyReviewerProfile;
 
     // A subagent's ACP sessionId → the agent id its events carry. Entries stay after it finishes, so a
     // straggling update is still not mistaken for the hosted agent's own.
@@ -395,12 +402,6 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
     /// early cancellation phase faulted (parked read/finalizer waiters must not be stranded). Never
     /// touched by production code.</summary>
     internal Task RuntimeTerminalForTest => _runtimeTerminal.Task;
-
-    /// <summary>Text buffered in the open chunk run, so a test can see a chunk the journal has not
-    /// flushed yet.</summary>
-    internal string? OpenRunTextForTest {
-        get { lock (_aggregationLock) return _openRunText?.ToString(); }
-    }
 
     /// <summary>Test-only: the turn-worker task, so a test can assert DisposeAsync always SIGNALS the
     /// worker to exit (channels completed / token cancelled) even when the early cancellation phase
@@ -519,21 +520,29 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
             PolicySnapshot?                                                                 policySnapshot = null,
             Action<PolicyDecisionEventV1>?                                                  notifyPolicyDecision = null,
             string?                                                                         policyCwd = null,
-            TranscriptJournal?                                                              journal = null,
             PolicyJudgeGateway?                                                             policyJudge = null,
             Func<bool, JsonObject>?                                                         sessionNewMeta = null,
             Func<JsonElement, IReadOnlySet<string>, bool>?                                  admissionMatcher = null,
             Func<AcpNotification, IReadOnlyList<AcpEventEnvelope>>?                         turnUsageReader = null,
+            bool                                                                            promptUsageIsRunningTotal = false,
             Func<AcpNotification, AcpSubagentSignal?>?                                      subagentReader = null,
             bool                                                                            completesPermissionToolCall = false,
-            AcpQuestionProtocol?                                                            questionProtocol = null
+            AcpQuestionProtocol?                                                            questionProtocol = null,
+            AcpFailedCommandReader?                                                         failedCommandReader = null,
+            string?                                                                         requiredSessionMode = null,
+            Func<AcpConnection, string, string, CancellationToken, Task>?                   applyReviewerProfile = null,
+            bool                                                                            onCrewEngine = false
         ) {
+        _onCrewEngine = onCrewEngine;
         _sessionNewMeta = sessionNewMeta;
         _turnUsageReader = turnUsageReader;
+        _runningUsageTotal = promptUsageIsRunningTotal ? new AcpRunningUsageTotal() : null;
         _subagentReader  = subagentReader;
         _questionProtocol = questionProtocol;
+        _failedCommandReader = failedCommandReader;
+        _requiredSessionMode = requiredSessionMode;
+        _applyReviewerProfile = applyReviewerProfile;
         _announcedToolCalls = completesPermissionToolCall ? new AcpAnnouncedToolCalls() : null;
-        _journal = journal;
         _policySnapshot = policySnapshot;
         _firstOutputDeadline = firstOutputDeadline;
         _isReviewFlow        = isReviewFlow;
@@ -559,8 +568,7 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
         _transcriptCapacity  = transcriptCapacity ?? DefaultTranscriptCapacity;
         _pendingTurnsCapacity = pendingTurnsCapacity ?? DefaultPendingTurnsCapacity;
 
-        _transcript = Channel.CreateBounded<AcpEventEnvelope>(
-            new BoundedChannelOptions(_transcriptCapacity) { SingleReader = true, SingleWriter = false, FullMode = BoundedChannelFullMode.DropOldest });
+        _transcript = new TranscriptChannel(_transcriptCapacity);
 
         _pendingTurns = Channel.CreateBounded<PendingTurn>(
             new BoundedChannelOptions(_pendingTurnsCapacity) { SingleReader = true, SingleWriter = false, FullMode = BoundedChannelFullMode.DropWrite });
@@ -584,7 +592,8 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
                 policyCwd,
                 policyJudge,
                 admissionMatcher: admissionMatcher,
-                questionProtocol: questionProtocol);
+                questionProtocol: questionProtocol,
+                announcedToolName: _announcedToolCalls is { } announced ? announced.ToolNameOf : null);
         }
 
         // The original launch's incarnation. Every later candidate goes through the same wiring
@@ -691,6 +700,7 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
     // launch-failure path this diagnostic exists to serve.
     string DiagnosticBinary =>
         Vendor == AcpVendorDescriptors.Cursor.Vendor ? "cursor-agent"
+            : _onCrewEngine ? "Kiro Crew's engine"
             : Vendor == AcpVendorDescriptors.Kiro.Vendor ? "kiro-cli"
             : Vendor == AcpVendorDescriptors.MistralVibe.Vendor ? "vibe-acp"
             : Vendor;
@@ -706,6 +716,7 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
             ? "run `cursor-agent login` and verify a Team-tier subscription"
             : Vendor == AcpVendorDescriptors.Copilot.Vendor
                 ? "run `copilot login` and verify GitHub Copilot access for your enterprise"
+                : _onCrewEngine ? KiroCrewEngineLaunch.SignInHint
                 : Vendor == AcpVendorDescriptors.Kiro.Vendor
                     ? "verify Kiro CLI is signed in and your subscription/entitlement is active"
                     : Vendor == AcpVendorDescriptors.Gemini.Vendor
@@ -826,6 +837,7 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
 
     /// <inheritdoc cref="IAcpTranscriptSource.Envelopes"/>
     public ChannelReader<AcpEventEnvelope> Envelopes => _transcript.Reader;
+    public int DroppedCanonicalEnvelopes => _transcript.DroppedCanonical;
 
     /// <summary>
     /// Performs the ACP handshake: starts the connection's read loop, then
@@ -989,6 +1001,21 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
                 SanitizeForForward(ex.Message), DiagnosticAuthHint, ex);
         }
 
+        // Outside the handshake's catch, whose sign-in hint would be wrong for this.
+        if (_requiredSessionMode is { } requiredMode
+         && sessionNewResult.Obj("modes")?.Str("currentModeId") is var mode
+         && mode != requiredMode) {
+            AcpMetrics.RecordFailure("handshake");
+            throw new InvalidOperationException(
+                $"acp_session_mode_mismatch: this launch needs {DiagnosticBinary} to start in '{requiredMode}', but it "
+              + $"reported '{SanitizeForForward(mode ?? "none")}'. An organization's policy or an older build can do that.");
+        }
+
+        var modelSource = sessionNewResult;
+        if (_modelSelector.CanSelectModel && !string.IsNullOrWhiteSpace(requestedModel)
+         && AcpSessionModelList.Extract(modelSource).Count == 0)
+            modelSource = await WaitForLateModelListAsync(ct).ConfigureAwait(false) ?? modelSource;
+
         // Select the requested model (if any) BEFORE the first prompt fires. Awaited, but never
         // fatal for a resolution failure — see IAcpModelSelector's cancellation-contract remarks
         // for why a canceled ct is the one exception to that (it propagates, aborting StartAsync).
@@ -998,9 +1025,20 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
         // WAITS when a model was requested and the vendor's selector RPC hangs.
         ResolvedModel = await RunHandshakeStageAsync(
                 "model_set",
-                stageCt => _modelSelector.TrySelectAsync(connection, _sessionId!, sessionNewResult, requestedModel, _logger, stageCt),
+                async stageCt => {
+                    var model = await _modelSelector.TrySelectAsync(connection, _sessionId!, modelSource, requestedModel, _logger, stageCt).ConfigureAwait(false);
+
+                    // Last before the first prompt, so nothing can loosen the session after its limits are confirmed.
+                    if (_applyReviewerProfile is { } apply)
+                        await apply(connection, _sessionId!, cwd, stageCt).ConfigureAwait(false);
+
+                    return model;
+                },
                 ct)
             .ConfigureAwait(false);
+
+        if (_applyReviewerProfile is not null && _mcpSurfaceMonitor is { } surface)
+            await surface.WaitForResultChannelAsync(_timeProvider, ct).ConfigureAwait(false);
 
         // Default launch (nothing requested): no selection ran, so report the vendor's CURRENT model
         // from the handshake — the same "show the running model" the desktop rail gets from Pi. Only
@@ -1009,7 +1047,7 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
         if (ResolvedModel is null && string.IsNullOrWhiteSpace(requestedModel))
             ResolvedModel = AcpSessionModelList.ExtractCurrentModel(sessionNewResult);
 
-        AvailableModels = AcpSessionModelList.Extract(sessionNewResult);
+        AvailableModels = AcpSessionModelList.Extract(modelSource);
 
         // Some vendors carry availableCommands on the session/new result; a later
         // available_commands_update supersedes it. Only publish a non-empty handshake snapshot — a
@@ -1042,7 +1080,7 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
             // The note is the event whose acceptance proves the server records this session. Every turn,
             // the nudge first, queues behind the hold, so a session nothing would record never acts.
             EmitEnvelope(new AcpEventEnvelope(
-                Seq: 0, Kind: AcpEventKind.SystemNote, Text: "Session reopened after a kcap daemon restart.", TimestampIso: NowIso()));
+                Seq: 0, Kind: AcpEventKind.SystemNote, Text: "Session reopened.", TimestampIso: NowIso()));
 
             if (!string.IsNullOrEmpty(initialPrompt)) {
                 try { _ = EnqueueTurn(initialPrompt, acknowledgeWrite: false); }
@@ -1104,6 +1142,20 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
         ActivityClock?.SetLaunchStage(stage);
 
         return result;
+    }
+
+    static readonly TimeSpan LateModelListBound = TimeSpan.FromSeconds(3);
+
+    readonly TaskCompletionSource<JsonElement> _lateModelList = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    /// <summary>Kiro Crew's engine can answer <c>session/new</c> before it has fetched its models and list them in a
+    /// <c>config_option_update</c> moments later. Null when none comes, as from a signed-out engine.</summary>
+    async Task<JsonElement?> WaitForLateModelListAsync(CancellationToken ct) {
+        try {
+            return await _lateModelList.Task.WaitAsync(LateModelListBound, _timeProvider, ct).ConfigureAwait(false);
+        } catch (TimeoutException) {
+            return null;
+        }
     }
 
     TaskCompletionSource? _turnsHeld;
@@ -1379,7 +1431,14 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
                 turn.Written?.TrySetException(ex);
                 _logger.LogDebug(ex, "ACP: session/prompt turn faulted; flushing this turn's partial buffer.");
 
-                if (ex is AcpRpcException rpc) promptError = rpc.Message;
+                if (ex is AcpRpcException rpc) {
+                    var signIn = _onCrewEngine ? KiroCrewEngineLaunch.SignInMessage(rpc) : null;
+                    promptError = signIn ?? rpc.Message;
+
+                    // Nobody reads a reviewer's chat, and no later turn can succeed.
+                    if (_isReviewFlow && signIn is not null)
+                        HandleMcpSurfaceViolation($"kiro_reviewer_not_signed_in: {signIn}");
+                }
             } finally {
                 // The flush is KEPT on the crash path — under
                 // skip-whole-replay nothing is ever re-emitted from replay, so the flushed partial
@@ -1547,8 +1606,10 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
             }).ConfigureAwait(false);
 
         // A vendor with its own reader reports the turn there; reading the response too would count it twice.
-        if (_turnUsageReader is null)
-            EmitTurnUsage(AcpPromptUsage.Read(result, ResolvedModel));
+        if (_turnUsageReader is null) {
+            var usage = AcpPromptUsage.Read(result, ResolvedModel);
+            EmitTurnUsage(_runningUsageTotal is null ? usage : [.. usage.Select(u => _runningUsageTotal.TakeTurn(connection, u))]);
+        }
     }
 
     sealed record PendingTurn(string Text, TaskCompletionSource? Written);
@@ -1697,9 +1758,17 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
             return;
         }
 
+        if (agentId is null && updateElement.Str("sessionUpdate") == "config_option_update" && AcpSessionModelList.Extract(updateElement).Count > 0)
+            _lateModelList.TrySetResult(updateElement.Clone());
+
         _announcedToolCalls?.Observe(updateElement);
 
         var reduced = Reduce(updateElement.Clone());
+
+        if (_failedCommandReader is { } commandFailed
+         && reduced is { Kind: AcpUpdateKind.ToolCallUpdate, ToolStatus: "completed", ToolIsError: false, ToolCallId: { } callId }
+         && updateElement.Str("kind") == "execute" && _sessionId is { } sessionId && commandFailed(sessionId, callId))
+            reduced = reduced with { ToolIsError = true };
 
         // The command list is not transcript content (the translator still drops it), so capture it
         // here and hand it to the picker path rather than emitting an envelope. A subagent's own list
@@ -1811,6 +1880,8 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
             "session_info_update" => new AcpSessionUpdate(
                 AcpUpdateKind.SessionInfo,
                 Title: GetStringOrNull(update, "title"),
+                Credits: KiroAcpUsage.TurnCredits(update),
+                ContextUsedPercent: KiroAcpUsage.ContextPercent(update),
                 Raw: update),
 
             // The ACP spec's Session Usage RFD, which drives the context chip. Both fields or nothing:
@@ -1926,6 +1997,10 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
                         resolvedModel: ResolvedModel);
                     if (metaEnvelope is { } m)
                         EmitEnvelope(m);
+                    _contextPercent = update.ContextUsedPercent ?? _contextPercent;
+                    if (update.Credits is { } credits)
+                        EmitEnvelope(new AcpEventEnvelope(
+                            Kind: AcpEventKind.CreditUsage, Credits: credits, ContextUsedPercent: _contextPercent, TimestampIso: NowIso()));
                     break;
 
                 // A usage reading with nothing to show (Vibe sends used: 0 between thought chunks) is
@@ -2077,14 +2152,12 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
             if (_transcript.Reader.Count >= _transcriptCapacity) {
                 var dropped = Interlocked.Increment(ref _droppedTranscriptEnvelopes);
                 _logger.LogWarning(
-                    "ACP: transcript channel full (capacity={Capacity}) — dropping the oldest buffered envelope to make room for Kind={Kind}; {DroppedCount} dropped this session so far (the forwarder is likely stalled).",
+                    "ACP: transcript channel full (capacity={Capacity}) — dropping the oldest buffered envelope to make room for Kind={Kind}; {DroppedCount} dropped this session so far (redaction is likely holding an envelope).",
                     _transcriptCapacity, envelope.Kind, dropped);
             }
 
             if (!_transcript.Writer.TryWrite(envelope))
                 _logger.LogDebug("ACP: dropped an ACP transcript envelope (Kind={Kind}) — transcript channel already completed.", envelope.Kind);
-            else
-                _journal?.Record(envelope);
         }
     }
 
@@ -2726,9 +2799,8 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
         try {
             _lastLoadResult = await candidate.Connection.RequestAsync("session/load", loadParams, ct).ConfigureAwait(false);
         } catch (AcpRpcException ex) {
-            // A JSON-RPC refusal is terminal for the incident: both measured refusal classes
-            // (Kiro's durable stale-owner lock, Gemini's unpersisted session) do not clear with
-            // retries — a session the vendor refuses to load will not become loadable seconds later.
+            // A JSON-RPC refusal is terminal for the incident: the previous owner's tree is confirmed dead
+            // by now, so a session the vendor still refuses to load will not become loadable seconds later.
             throw new AcpReconnectTerminalException("load_refused",
                 SanitizeForForward($"session/load refused: {ex.Message}"));
         }

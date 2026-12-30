@@ -204,7 +204,7 @@ public class GeminiSessionStartMemoryTests {
     [Test]
     [Arguments("startup", "EligibleOneShot")]      // the positive control: this MUST be eligible, or
     [Arguments("resume",  "EligibleOneShot")]      // "suppressed" below would prove nothing
-    [Arguments("compact", "IneligibleNoCommit")]
+    [Arguments("compact", "EligibleEveryStart")]
     [Arguments("clear",   "RetryLaterNoCommit")]   // unknown reason ⇒ suppressed, lease NOT spent
     [Arguments("wat",     "RetryLaterNoCommit")]
     public async Task the_adapters_lifecycle_produces_the_expected_policy_decision(string source, string expected) {

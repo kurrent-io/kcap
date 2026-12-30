@@ -106,7 +106,7 @@ public sealed class ChatReadingColumn {
 
     void Apply() {
         var column = Math.Max(0, Math.Min(Measure, _items.Bounds.Width - 2 * Gutter));
-        if (_tail is not null) _tail.ColumnWidth = column;
+        _tail?.ColumnWidth = column;
         _composerContent.MaxWidth = column;
     }
 }

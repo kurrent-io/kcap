@@ -18,6 +18,7 @@
             <RowDefinition Height="Auto" SharedSizeGroup="PaneHeader" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
         <!-- Header: title over checkout · Chat/Terminal switch · actions.
              Harness/transport live in the work-context pane; leaving is the rail's job. -->
@@ -71,7 +72,7 @@
                         <views:AppIcon Kind="ExternalLink" Size="14" Foreground="{StaticResource KcapMutedBrush}" />
                     </Button>
                     <Button x:Name="StopButton" Content="{Binding StopLabel}" Command="{Binding StopCommand}" Classes="kcapDanger"
-                            IsVisible="{Binding ShowsStop}" Padding="10,5" FontSize="{StaticResource KcapFontSizeBody}" />
+                            IsVisible="{Binding ShowsStop}" Padding="10,5" />
                     <Button x:Name="ContextShowButton" Classes="kcapGhost kcapIcon" IsVisible="False"
                             ToolTip.Tip="Show details" AutomationProperties.Name="Show details">
                         <views:AppIcon Kind="PanelRightOpen" Size="14" Foreground="{StaticResource KcapMutedBrush}" />
@@ -126,6 +127,9 @@
             <views:SessionConnectionNotice x:Name="StartingPanel" DataContext="{Binding StartingNotice}"
                     IsVisible="{Binding $parent[views:WorkspaceView].((vm:WorkspaceViewModel)DataContext).ShowsStartingNotice}" />
         </Grid>
+        <views:SessionLimitsBar x:Name="LimitsBar" Grid.Row="3" DataContext="{Binding Chat}"
+                                IsVisible="{Binding ShowsLimitsBar, FallbackValue=False}"
+                                OverNativeContent="{Binding $parent[views:WorkspaceView].((vm:WorkspaceViewModel)DataContext).IsArtefactsActive}" />
     </Grid>
     </Border>
     </Border>

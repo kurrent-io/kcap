@@ -564,11 +564,11 @@ internal partial class AgentOrchestrator {
         }
     }
 
-    /// The entry an admitted server launch records before its runtime starts, from the command and
+    /// The entry an admitted launch records before its runtime starts, from the command and
     /// the resolved worktree; no <see cref="AgentInstance"/> exists yet.
     ResumeLedgerEntry BuildPreStartLedgerEntry(
             LaunchAgentCommand cmd, string? prompt, string? model, string? effort, WorktreeInfo worktree,
-            WorkLocation work, LaunchConsentOutcome consent, string? pinnedSessionId, string? kcapSessionId, ResolvedAccount? account) {
+            WorkLocation work, string origin, LaunchConsentOutcome? consent, string? pinnedSessionId, string? kcapSessionId, ResolvedAccount? account) {
         var launch = new ResumeLaunchDescriptor(
             Prompt:           prompt,
             Model:            model,
@@ -584,11 +584,11 @@ internal partial class AgentOrchestrator {
             Title:            StartTitleOf(cmd)?.Text ?? AgentStartTitle.Shorten(prompt),
             TitleDerived:     StartTitleOf(cmd)?.Derived ?? true,
             IsPrivate:        false,
-            Origin:           "server",
+            Origin:           origin,
             RequesterUserId:  cmd.RequesterUserId,
             RequesterDisplay: cmd.RequesterDisplay,
-            ConsentSource:    consent.Source,
-            ConsentAt:        _time.GetUtcNow().ToString("O"),
+            ConsentSource:    consent?.Source,
+            ConsentAt:        consent is null ? null : _time.GetUtcNow().ToString("O"),
             FlowRunId:        cmd.FlowRunId,
             FlowRole:         cmd.FlowRole,
             WorktreeBranch:       worktree.Branch,
@@ -655,13 +655,13 @@ internal partial class AgentOrchestrator {
 
     void WritePreStartLedger(
             LaunchAgentCommand cmd, string? prompt, string? model, string? effort, WorktreeInfo worktree,
-            WorkLocation work, LaunchConsentOutcome consent, string? pinnedSessionId, string? kcapSessionId, ResolvedAccount? account) {
+            WorkLocation work, string origin, LaunchConsentOutcome? consent, string? pinnedSessionId, string? kcapSessionId, ResolvedAccount? account) {
         if (ResumeLedger is null || cmd.Kind != LaunchKind.Default) return;
 
         lock (_ledgerLock) {
             // A live agent under this id owns the entry; a colliding launch must not overwrite it.
             if (_agents.ContainsKey(cmd.AgentId)) return;
-            TryWriteLedger(cmd.AgentId, () => BuildPreStartLedgerEntry(cmd, prompt, model, effort, worktree, work, consent, pinnedSessionId, kcapSessionId, account));
+            TryWriteLedger(cmd.AgentId, () => BuildPreStartLedgerEntry(cmd, prompt, model, effort, worktree, work, origin, consent, pinnedSessionId, kcapSessionId, account));
         }
     }
 
@@ -1296,7 +1296,7 @@ internal partial class AgentOrchestrator {
         }
 
         agent.ReadCts.Dispose();
-        await DiscardFailedLaunchJournalAsync(journal, agent.Id);
+        await DiscardFailedLaunchJournalAsync(journal, agent.Id, agent.TranscriptStage);
     }
 
     /// <summary>Every directory the startup sweep must keep for the ledger, interrupted entries included: a later
@@ -1310,6 +1310,8 @@ internal partial class AgentOrchestrator {
     /// <summary>The boot resume lane: reports the entries interrupted at boot, then resumes the
     /// candidates at most <see cref="DaemonConfig.ResumeConcurrency"/> at a time. Never throws.</summary>
     internal async Task ResumeOnBootAsync(CancellationToken ct) {
+        _ = FinishHistoryDeletionsAsync();
+
         // Ahead of the resumes, whose launches claim these same sources.
         await RestoreRecordingAsync(ct);
 
@@ -1365,8 +1367,15 @@ internal partial class AgentOrchestrator {
                 // A stop while the entry waited for the lane withdrew it.
                 if (!_resumeCandidates.ContainsKey(entry.AgentId)) return;
 
-                attempt = new ResumeAttempt(ct);
-                _resumeAttempts[entry.AgentId] = attempt;
+                // The stop that killed the predecessor can mark the entry after this daemon has read it.
+                if (TryReadLedger(entry.AgentId) is not { State: ResumeState.Interrupted, LastError: ResumeLedgerStore.StoppedByOperatorReason })
+                    _resumeAttempts[entry.AgentId] = attempt = new ResumeAttempt(ct);
+            }
+
+            if (attempt is null) {
+                LogResumeOutcome(entry.AgentId, DescribeResume(ResumeOutcome.Interrupted, ResumeLedgerStore.StoppedByOperatorReason));
+                if (!entry.Launch.IsPrivate) await ReportResumeFailedAsync(entry, ResumeLedgerStore.StoppedByOperatorReason, null, ct);
+                return;
             }
 
             var outcome = await ResumeEntryAsync(entry, attempt.Token);

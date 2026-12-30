@@ -18,6 +18,7 @@
             <RowDefinition Height="Auto" SharedSizeGroup="PaneHeader" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
         <Panel x:Name="HeaderOverlay" Grid.Row="0" ZIndex="5" Classes.terminalActive="{Binding IsTerminalActive}">
             <views:BackdropBlur Kind="TopEdge" Margin="0,0,0,-28" TintOpacity="0.64" />
@@ -69,7 +70,7 @@
                         <views:AppIcon Kind="ExternalLink" Size="14" Foreground="{StaticResource KcapMutedBrush}" />
                     </Button>
                     <Button x:Name="StopButton" Content="{Binding StopLabel}" Command="{Binding StopCommand}" Classes="kcapDanger"
-                            Padding="10,5" FontSize="{StaticResource KcapFontSizeBody}" IsVisible="{Binding ShowsStop}"
+                            Padding="10,5" IsVisible="{Binding ShowsStop}"
                             ToolTip.Tip="{Binding StopRefusal}" ToolTip.ShowOnDisabled="True" />
                     <Button x:Name="ContextShowButton" Classes="kcapGhost kcapIcon" IsVisible="False"
                             ToolTip.Tip="Show details" AutomationProperties.Name="Show details">
@@ -178,6 +179,15 @@
             <views:PullRequestReaderHost x:Name="PullRequestPane" IsVisible="{Binding ShowsPullRequestPane}" />
             <ContentControl x:Name="ArtefactsPane" IsVisible="{Binding ShowsArtefactsPane}" />
         </Grid>
+        <views:SessionLimitsBar x:Name="LimitsBar" Grid.Row="3" DataContext="{Binding Chat}"
+                                OverNativeContent="{Binding $parent[views:RemoteSessionView].((vm:RemoteSessionViewModel)DataContext).IsArtefactsActive}">
+            <views:SessionLimitsBar.IsVisible>
+                <MultiBinding Converter="{x:Static BoolConverters.And}">
+                    <Binding Path="ShowsLimitsBar" />
+                    <Binding Path="$parent[views:RemoteSessionView].((vm:RemoteSessionViewModel)DataContext).ShowsPanes" />
+                </MultiBinding>
+            </views:SessionLimitsBar.IsVisible>
+        </views:SessionLimitsBar>
     </Grid>
     </Border>
     </Border>

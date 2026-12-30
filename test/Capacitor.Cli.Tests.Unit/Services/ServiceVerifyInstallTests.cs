@@ -28,7 +28,8 @@ public class ServiceVerifyInstallTests {
         public readonly List<string> Calls = [];
         public LabelProbe InitialProbe = LabelProbe.Absent;
         public bool InitialUnitPresent;
-        public bool Bootstrapped, Uninstalled;
+        public bool Bootstrapped;
+        bool Uninstalled;
         public bool StayUnknownAfterUninstall;
         public int? RunningPid = 4242;
         const string PlistPath = "/fake/agents/io.kurrent.kcap.daemon.svc-verify-install.plist";
@@ -800,12 +801,14 @@ public class ServiceVerifyInstallTests {
         // The observed job pid IS this test process's own pid, matching what BootRefusal.TryWrite
         // (the daemon's real writer) stamps onto the marker — planted from OnWriteAndBootstrap,
         // simulating the daemon starting (and refusing) right after this transaction spawns it.
-        var manager = new FakeServiceManager(Home) { RunningPid = Environment.ProcessId };
-        manager.OnWriteAndBootstrap = id => {
-            Directory.CreateDirectory(Daemons.Store.StateDirectory(id));
-            BootRefusalMarker.TryWrite(
-                Daemons.Store, id, "server_expectation_mismatch",
-                "https://s.example", "https://resolved.example", "inst-1", attemptId: null, time: TimeProvider.System);
+        var manager = new FakeServiceManager(Home) {
+            RunningPid = Environment.ProcessId,
+            OnWriteAndBootstrap = id => {
+                Directory.CreateDirectory(Daemons.Store.StateDirectory(id));
+                BootRefusalMarker.TryWrite(
+                    Daemons.Store, id, "server_expectation_mismatch",
+                    "https://s.example", "https://resolved.example", "inst-1", attemptId: null, time: TimeProvider.System);
+            },
         };
 
         static Task<HelloProbeResult> Hello(string _, TimeSpan __) =>
@@ -841,13 +844,15 @@ public class ServiceVerifyInstallTests {
 
         // Same shape as the matching-marker test, but the marker names a DIFFERENT daemon —
         // residue from an unrelated service. Attributable must reject it on name alone.
-        var manager = new FakeServiceManager(Home) { RunningPid = Environment.ProcessId };
-        manager.OnWriteAndBootstrap = id => {
-            Directory.CreateDirectory(Daemons.Store.StateDirectory(id));
-            // Planted rather than written through the marker: it has to land in THIS daemon's
-            // directory while naming another, which the writer alone cannot express.
-            File.WriteAllText(Daemons.Store.BootRefusalPath(id),
-                $$"""{"schema":1,"daemon_name":"some-other-daemon","token":"server_expectation_mismatch","expectation":"https://s.example","resolved":"https://resolved.example","pid":{{Environment.ProcessId}},"instance_id":"inst-1","attempt_id":null}""");
+        var manager = new FakeServiceManager(Home) {
+            RunningPid = Environment.ProcessId,
+            OnWriteAndBootstrap = id => {
+                Directory.CreateDirectory(Daemons.Store.StateDirectory(id));
+                // Planted rather than written through the marker: it has to land in THIS daemon's
+                // directory while naming another, which the writer alone cannot express.
+                File.WriteAllText(Daemons.Store.BootRefusalPath(id),
+                    $$"""{"schema":1,"daemon_name":"some-other-daemon","token":"server_expectation_mismatch","expectation":"https://s.example","resolved":"https://resolved.example","pid":{{Environment.ProcessId}},"instance_id":"inst-1","attempt_id":null}""");
+            },
         };
 
         static Task<HelloProbeResult> Hello(string _, TimeSpan __) =>

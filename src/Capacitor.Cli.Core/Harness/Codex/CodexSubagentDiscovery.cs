@@ -1,4 +1,5 @@
 using System.Collections.Frozen;
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 
@@ -396,9 +397,12 @@ public static class CodexSubagentDiscovery {
             && int.TryParse(Path.GetFileName(month), out var m)
             && int.TryParse(Path.GetFileName(year), out var y)
             && y is >= 1 and <= 9999 && m is >= 1 and <= 12 && d is >= 1 and <= 31
-                ? DateOnly.TryParse($"{y:D4}-{m:D2}-{d:D2}", out var date) ? date : null
+                ? DateOnly.TryParse($"{y:D4}-{m:D2}-{d:D2}", CultureInfo.InvariantCulture, out var date) ? date : null
                 : null;
     }
+
+    /// <summary>A subagent's agent id: its own thread id, dashless. Null for anything that is not a thread id.</summary>
+    public static string? AgentIdOf(string threadId) => Dashless(threadId);
 
     /// <summary>Normalizes a dashed or dashless GUID string to dashless lowercase; null in → null out.</summary>
     static string? Dashless(string? id) =>

@@ -41,6 +41,7 @@ public class UpdateNoticeIsHumanFacingTests {
     public async Task Watch_IsSuppressed() {
         await Assert.That(UpdateNotice.IsHumanFacing("watch", ["watch", "sid", "/tmp/t.jsonl"])).IsFalse();
         await Assert.That(UpdateNotice.IsHumanFacing("muse-assistant", ["muse-assistant", "ingest", "/tmp/w"])).IsFalse();
+        await Assert.That(UpdateNotice.IsHumanFacing("vibe-subagents", ["vibe-subagents", "sid"])).IsFalse();
     }
 
     [Test]

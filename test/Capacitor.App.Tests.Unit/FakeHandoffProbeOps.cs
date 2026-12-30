@@ -1,4 +1,5 @@
 using Capacitor.Cli.Core;
+using Capacitor.Cli.Core.Files;
 using Capacitor.Cli.Core.Handoff;
 using Capacitor.Cli.Core.LocalIpc;
 
@@ -12,19 +13,17 @@ sealed class FakeHandoffProbeOps : ILocalControlOps {
         "", Sha, nameof(HandoffCheckout.CheckoutBranch), "feature/x", null, nameof(HandoffSource.Branch),
         nameof(HandoffDetachReason.None), null, false, null, null);
 
-    public static HandoffProbeReplyDto Reply(HandoffLaunchStart start, string completeness = "Unconfirmed", IReadOnlyList<string>? missing = null) =>
-        new(null, null, start, completeness, missing ?? []);
+    public static HandoffProbeReplyDto Reply(HandoffLaunchStart start) =>
+        new(null, null, start, nameof(HandoffCompleteness.Unconfirmed), []);
 
     public List<HandoffProbeRequestDto> Probes { get; } = [];
     public HandoffProbeReplyDto? Next = Reply(AttachedStart);
-    /// When set, a probe answers once the test completes it rather than with Next.
-    public TaskCompletionSource<HandoffProbeReplyDto?>? Gate;
     /// When set, answers each probe by its request instead of with Next.
     public Func<HandoffProbeRequestDto, HandoffProbeReplyDto?>? Answer;
 
     public Task<HandoffProbeReplyDto?> ProbeHandoffAsync(HandoffProbeRequestDto request, CancellationToken ct) {
         Probes.Add(request);
-        return Gate is { } gate ? gate.Task : Task.FromResult(Answer is { } answer ? answer(request) : Next);
+        return Task.FromResult(Answer is { } answer ? answer(request) : Next);
     }
 
     public Task<StopAgentResult> StopAgentAsync(string agentId, bool force, CancellationToken ct) => throw new NotSupportedException();
@@ -49,4 +48,6 @@ sealed class FakeHandoffProbeOps : ILocalControlOps {
     }
 
     public Task<IReadOnlyList<HostedAgentCommand>> ListCommandsAsync(string agentId, CancellationToken ct) => throw new NotSupportedException();
+    public Task<CommandsQueryReplyDto> QueryCommandsAsync(CommandsQueryDto query, CancellationToken ct) => throw new NotSupportedException();
+    public Task<FileSearchResult> QueryFilesAsync(FilesQueryDto query, CancellationToken ct) => throw new NotSupportedException();
 }

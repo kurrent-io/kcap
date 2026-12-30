@@ -121,9 +121,9 @@ public class WorkspaceMcpNeutralizationLiveCertTests {
     static async Task DriveKiroSessionAsync(string cwd) {
         var psi = new ProcessStartInfo("kiro-cli", ["acp"]) {
             WorkingDirectory = cwd, RedirectStandardInput = true, RedirectStandardOutput = true,
-            RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true
+            RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true,
+            Environment           = { ["KCAP_DISABLE"] = "1" },
         };
-        psi.Environment["KCAP_DISABLE"] = "1";
 
         using var proc = Process.Start(psi) ?? throw new InvalidOperationException("kiro-cli did not start");
         // Both streams drained: an undrained stderr can fill its pipe and wedge the child mid-handshake,

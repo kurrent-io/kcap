@@ -136,11 +136,11 @@ public sealed class HeldLineRedaction(HeldLineStore store, TimeProvider time, Ti
     /// <summary>A line's redaction before any hold, which a replay also tries first.</summary>
     internal static RedactionOutcome FirstTry(string raw, TimeProvider redactionClock) => SecretRedactor.RedactLineWithOutcome(raw, redactionClock);
 
-    internal static TimeSpan BudgetFor(int attempt) => Doubling(attempt, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(60));
+    public static TimeSpan BudgetFor(int attempt) => Doubling(attempt, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(60));
 
     internal static TimeSpan DelayAfter(int attempt) => Doubling(attempt, TimeSpan.FromSeconds(5), TimeSpan.FromMinutes(5));
 
-    static TimeSpan Doubling(int attempt, TimeSpan first, TimeSpan cap) =>
+    public static TimeSpan Doubling(int attempt, TimeSpan first, TimeSpan cap) =>
         TimeSpan.FromSeconds(Math.Min(first.TotalSeconds * Math.Pow(2, Math.Max(0, attempt - 1)), cap.TotalSeconds));
 
     void Load() {

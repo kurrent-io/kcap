@@ -14,6 +14,11 @@ public static class CanonicalEventTime {
         SubagentCompleted p           => p.Timestamp?.ToDateTimeOffset(),
         SubagentStarted p             => p.Timestamp?.ToDateTimeOffset(),
         SessionStarted p              => p.Timestamp?.ToDateTimeOffset(),
+        ToolProgressReported p        => p.Timestamp?.ToDateTimeOffset(),
+        ToolResultAmended p           => p.Timestamp?.ToDateTimeOffset(),
+        InterruptIssued p             => p.Timestamp?.ToDateTimeOffset(),
+        InterruptResolved p           => p.Timestamp?.ToDateTimeOffset(),
+        Kurrent.Agent.Schema.Events.UsageApplied p => p.Timestamp?.ToDateTimeOffset(),
         _                             => null,
     };
 }

@@ -1,6 +1,7 @@
 using System.Collections.Specialized;
 using System.Globalization;
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Collections;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -40,6 +41,9 @@ internal sealed partial class ChatTurnNavigator : UserControl {
     bool _pressedOnPill;
     bool _rebuild;
     bool _hasEarlier;
+    bool _showNumberColumn;
+    bool _omitsPartial;
+    bool _readingPartial;
     int _outlineStarts;
 
     public ChatTurnNavigator() {
@@ -73,6 +77,10 @@ internal sealed partial class ChatTurnNavigator : UserControl {
         TurnList.AddHandler(TextInputEvent, OnOutlineTyping, RoutingStrategies.Tunnel);
         OutlineFilter.AddHandler(KeyDownEvent, OnFilterKey, RoutingStrategies.Tunnel);
         OutlineFilter.TextChanged += (_, _) => OnFilterChanged();
+        ClearFilterButton.Click += (_, _) => ClearFilter();
+        LoadEarlierButton.Click += (_, _) => RequestEarlierHistory();
+        LoadEarlierButton.AddHandler(KeyDownEvent, OnLoadEarlierKey, RoutingStrategies.Tunnel);
+        LoadEarlierButton.AddHandler(TextInputEvent, OnOutlineTyping, RoutingStrategies.Tunnel);
         TurnList.AddHandler(KeyDownEvent, OnOutlineKey, RoutingStrategies.Tunnel);
         TurnList.Activate = Activate;
         TurnList.AddHandler(TappedEvent, OnOutlineTap, RoutingStrategies.Bubble, handledEventsToo: true);
@@ -349,7 +357,9 @@ internal sealed partial class ChatTurnNavigator : UserControl {
         TurnMap.Frozen = true;
         TurnMap.Hovered = -1;
         TurnMap.InvalidateVisual();
-        _readingRow = ReadingDestination()?.Row;
+        var reading = ReadingDestination();
+        _readingRow = reading?.Row;
+        _readingPartial = reading?.Partial == true;
         TurnOutline.IsVisible = true;
         _view?.LiftNavigator(true);
         OutlineToggle.SetOutlineOpen(true);
@@ -359,14 +369,20 @@ internal sealed partial class ChatTurnNavigator : UserControl {
         OutlineToggle.IsTabStop = false;
         UpdateOutline(rebuild: true);
         PlaceOutline(anchor ?? PillCentre());
-        TurnList.Focus(InputModality.Method());
-        Select(ReadingIndex());
+        if (_shown.Count > 0) {
+            TurnList.Focus(InputModality.Method());
+            Select(ReadingIndex());
+        } else if (LoadEarlierBar.IsVisible && LoadEarlierButton.IsEnabled) {
+            LoadEarlierButton.Focus(InputModality.Method());
+        } else {
+            OutlineFilter.Focus(InputModality.Method());
+        }
     }
 
     int ReadingIndex() {
         for (var i = 0; i < _shown.Count; i++)
             if (_shown[i].IsCurrent) return i;
-        return _shown.Count - 1;
+        return _readingPartial ? 0 : _shown.Count - 1;
     }
 
     double PillCentre() => TurnMap.Viewport() is { } pill && TurnMap.TranslatePoint(new Point(0, pill.Top + pill.Height / 2), this) is { } centre
@@ -389,27 +405,74 @@ internal sealed partial class ChatTurnNavigator : UserControl {
 
     void UpdateOutline(bool rebuild) {
         var selected = TurnList.SelectedItem as ChatTurnOutlineEntry;
-        var refocus = TurnList.IsKeyboardFocusWithin;
+        var refocusList = TurnList.IsKeyboardFocusWithin;
+        var hadEarlierFocus = LoadEarlierButton.IsKeyboardFocusWithin;
+        var showNumberColumn = !_hasEarlier
+            && _index.Starts.Any(start => start is { Row: UserTurnItem { IsUndelivered: false }, Number: > 0, Numbered: true });
+        var omitsPartial = _index.Starts.Any(start => !start.Partial);
+        if (showNumberColumn != _showNumberColumn || omitsPartial != _omitsPartial) {
+            _showNumberColumn = showNumberColumn;
+            _omitsPartial = omitsPartial;
+            rebuild = true;
+        }
         if (rebuild) {
             _outline.Clear();
-            if (_hasEarlier) _outline.Add(new(null));
             _outlineStarts = 0;
         }
         var added = _index.Starts.Skip(_outlineStarts)
-            .Select(destination => new ChatTurnOutlineEntry(destination, ReferenceEquals(destination.Row, _readingRow))).ToList();
+            .Where(destination => !omitsPartial || !destination.Partial)
+            .Select(destination => new ChatTurnOutlineEntry(destination, ReferenceEquals(destination.Row, _readingRow),
+                ShowNumberColumn: showNumberColumn))
+            .ToList();
         _outline.AddRange(added);
         _outlineStarts = _index.Starts.Count;
-        var status = Status(_index.Prompts, _hasEarlier, _chat?.IsLoadingEarlierTurns == true);
-        if (HistoryStatus.Text != status) HistoryStatus.Text = status;
+        UpdateEarlierBar();
+        if (hadEarlierFocus && (!LoadEarlierBar.IsVisible || !LoadEarlierButton.IsEnabled)) refocusList = true;
         if (!rebuild && Filter.Length == 0) {
             AddShown(added);
+            UpdateHeaderAndEmptyState();
+            if (refocusList && !TurnList.IsKeyboardFocusWithin) {
+                if (_shown.Count > 0) Select(Math.Max(0, TurnList.SelectedIndex), focus: true);
+                else OutlineFilter.Focus(InputModality.Method());
+            }
             return;
         }
         ShowOutline();
+        UpdateHeaderAndEmptyState();
         // Refreshing the filtered rows drops the selection, which Enter in the filter still needs.
-        if (selected is null && !refocus) return;
-        var index = selected?.Destination is { } destination ? IndexOfRow(destination.Row) : 0;
-        Select(Math.Max(0, index), focus: refocus);
+        if (selected is null && !refocusList) return;
+        if (_shown.Count == 0) {
+            if (refocusList) OutlineFilter.Focus(InputModality.Method());
+            return;
+        }
+        var index = selected is not null ? IndexOfRow(selected.Destination.Row) : 0;
+        Select(Math.Max(0, index), focus: refocusList);
+    }
+
+    void UpdateEarlierBar() {
+        var loading = _chat?.IsLoadingEarlierTurns == true;
+        LoadEarlierBar.IsVisible = _hasEarlier;
+        LoadEarlierButton.IsEnabled = !loading;
+        var label = loading ? "Loading earlier turns…" : "Load earlier history";
+        if (LoadEarlierLabel.Text != label) LoadEarlierLabel.Text = label;
+        AutomationProperties.SetName(LoadEarlierButton, label);
+    }
+
+    void UpdateHeaderAndEmptyState() {
+        ClearFilterButton.IsVisible = (OutlineFilter.Text?.Length ?? 0) > 0;
+        var status = Status(_index.Prompts, _shown.Count, _outline.Count, Filter.Length > 0, _hasEarlier, _chat?.IsLoadingEarlierTurns == true);
+        if (HistoryStatus.Text != status) HistoryStatus.Text = status;
+        if (_shown.Count > 0) {
+            EmptyOutlineText.IsVisible = false;
+        } else if (Filter.Length > 0) {
+            EmptyOutlineText.Text = "No matching turns";
+            EmptyOutlineText.IsVisible = true;
+        } else if (!_hasEarlier) {
+            EmptyOutlineText.Text = "No turns yet";
+            EmptyOutlineText.IsVisible = true;
+        } else {
+            EmptyOutlineText.IsVisible = false;
+        }
     }
 
     string Filter => OutlineFilter.Text?.Trim() ?? "";
@@ -419,15 +482,15 @@ internal sealed partial class ChatTurnNavigator : UserControl {
         var filter = Filter;
         _shown.Clear();
         AddShown(filter.Length == 0 ? _outline
-            : _outline.Where(entry => !entry.LoadsEarlier && (entry.Summary.Contains(filter, StringComparison.CurrentCultureIgnoreCase)
-                || entry.Number == filter)));
+            : _outline.Where(entry => entry.Summary.Contains(filter, StringComparison.CurrentCultureIgnoreCase)
+                || entry.Number == filter));
     }
 
     void AddShown(IEnumerable<ChatTurnOutlineEntry> entries) {
-        var day = _shown.LastOrDefault(entry => entry.Destination?.Timestamp is not null)?.Destination?.Timestamp?.Day;
+        var day = _shown.LastOrDefault(entry => entry.Destination.Timestamp is not null)?.Destination.Timestamp?.Day;
         var shown = new List<ChatTurnOutlineEntry>();
         foreach (var entry in entries) {
-            var next = entry.Destination?.Timestamp?.Day;
+            var next = entry.Destination.Timestamp?.Day;
             shown.Add(entry with { StartsDay = next is not null && next != day });
             day = next ?? day;
         }
@@ -436,8 +499,8 @@ internal sealed partial class ChatTurnNavigator : UserControl {
 
     int IndexOfRow(ChatItemViewModel row) {
         for (var i = 0; i < _shown.Count; i++) {
-            if (ReferenceEquals(_shown[i].Destination?.Row, row)
-                || row.SelectionKey is { } key && _shown[i].Destination?.Row.SelectionKey == key) return i;
+            if (ReferenceEquals(_shown[i].Destination.Row, row)
+                || row.SelectionKey is { } key && _shown[i].Destination.Row.SelectionKey == key) return i;
         }
         return -1;
     }
@@ -445,9 +508,13 @@ internal sealed partial class ChatTurnNavigator : UserControl {
     void OnFilterChanged() {
         if (!TurnOutline.IsVisible) return;
         ShowOutline();
-        var first = 0;
-        while (first < _shown.Count && _shown[first].LoadsEarlier) first++;
-        Select(Filter.Length == 0 ? ReadingIndex() : first, focus: TurnList.IsKeyboardFocusWithin);
+        UpdateHeaderAndEmptyState();
+        Select(Filter.Length == 0 ? ReadingIndex() : 0, focus: TurnList.IsKeyboardFocusWithin);
+    }
+
+    void ClearFilter() {
+        OutlineFilter.Text = "";
+        OutlineFilter.Focus(InputModality.Method());
     }
 
     // Typing in the list filters it, as it would in a command palette.
@@ -477,15 +544,20 @@ internal sealed partial class ChatTurnNavigator : UserControl {
         e.Handled = true;
     }
 
-    static string Status(int prompts, bool earlier, bool loading) {
+    static string Status(int prompts, int shown, int total, bool filtered, bool earlier, bool loading) {
+        if (filtered) {
+            return shown == 0 ? "0 matches" : string.Create(CultureInfo.CurrentCulture, $"{shown:N0} of {total:N0}");
+        }
         var turns = prompts switch {
             0 => "",
             1 => "1 turn",
             _ => string.Create(CultureInfo.CurrentCulture, $"{prompts:N0} turns"),
         };
-        if (earlier) turns = turns.Length == 0 ? "" : $"Latest {turns} · ";
-        else return turns.Length == 0 ? "No prompts yet" : turns;
-        return turns + (loading ? "Loading earlier turns…" : "Earlier turns not loaded");
+        if (earlier) {
+            if (turns.Length > 0) return $"Latest {turns}";
+            return loading ? "Loading…" : "Earlier turns";
+        }
+        return turns.Length == 0 ? "No prompts yet" : turns;
     }
 
     void Select(int index, bool focus = true) {
@@ -502,10 +574,15 @@ internal sealed partial class ChatTurnNavigator : UserControl {
     void OnOutlineKey(object? sender, KeyEventArgs e) {
         if (e.KeyModifiers != KeyModifiers.None) return;
         var index = TurnList.SelectedIndex;
+        // ReSharper disable once SwitchStatementHandlesSomeKnownEnumValuesWithDefault
         switch (e.Key) {
-            case Key.Up: Select(index - 1); break;
+            case Key.Up:
+                if (index <= 0 && LoadEarlierBar.IsVisible && LoadEarlierButton.IsEnabled)
+                    LoadEarlierButton.Focus(InputModality.Method(NavigationMethod.Directional));
+                else Select(index - 1);
+                break;
             case Key.Down: Select(index + 1); break;
-            case Key.Home: Select(_shown.Count > 0 && _shown[0].LoadsEarlier ? 1 : 0); break;
+            case Key.Home: Select(0); break;
             case Key.End: Select(_shown.Count - 1); break;
             case Key.Escape:
                 if (Filter.Length > 0) OutlineFilter.Text = "";
@@ -520,6 +597,25 @@ internal sealed partial class ChatTurnNavigator : UserControl {
         e.Handled = true;
     }
 
+    void OnLoadEarlierKey(object? sender, KeyEventArgs e) {
+        if (e.KeyModifiers != KeyModifiers.None) return;
+        switch (e.Key) {
+            case Key.Down:
+            case Key.Home:
+                if (_shown.Count > 0) Select(0);
+                break;
+            case Key.End:
+                if (_shown.Count > 0) Select(_shown.Count - 1);
+                break;
+            case Key.Escape:
+                if (Filter.Length > 0) OutlineFilter.Text = "";
+                else CloseOutline(restoreFocus: true);
+                break;
+            default: return;
+        }
+        e.Handled = true;
+    }
+
     void OnOutlineTap(object? sender, TappedEventArgs e) {
         if (e.Source is not Visual source
             || source.GetSelfAndVisualAncestors().OfType<ListBoxItem>().FirstOrDefault() is not { DataContext: ChatTurnOutlineEntry entry }) return;
@@ -527,17 +623,21 @@ internal sealed partial class ChatTurnNavigator : UserControl {
         e.Handled = true;
     }
 
+    void RequestEarlierHistory() {
+        if (!TurnOutline.IsVisible || _chat is not { CanNavigateTranscript: true } chat) return;
+        if (!chat.HasEarlierTurns || !chat.RequestOlder()) return;
+        if (LoadEarlierButton.IsKeyboardFocusWithin) {
+            if (_shown.Count > 0) Select(Math.Max(0, TurnList.SelectedIndex), focus: true);
+            else OutlineFilter.Focus(InputModality.Method());
+        }
+        UpdateOutline(rebuild: false);
+        LiveAnnouncer.Polite(this, "Loading earlier history");
+    }
+
     void Activate(ChatTurnOutlineEntry entry) {
         if (!TurnOutline.IsVisible || _chat is not { CanNavigateTranscript: true } chat) return;
-        if (entry.Destination is not { } destination) {
-            if (chat.HasEarlierTurns && chat.RequestOlder()) {
-                UpdateOutline(rebuild: false);
-                LiveAnnouncer.Polite(this, "Loading earlier history");
-            }
-            return;
-        }
         CloseOutline(restoreFocus: true);
-        _view?.JumpFromNavigator(chat, destination.Row, focusRow: true);
+        _view?.JumpFromNavigator(chat, entry.Destination.Row, focusRow: true);
     }
 
     void OnLostFocus(object? sender, FocusChangedEventArgs e) {
@@ -570,9 +670,15 @@ internal sealed partial class ChatTurnNavigator : UserControl {
         _view?.LiftNavigator(false);
         ReleaseMap();
         OutlineFilter.Text = "";
+        ClearFilterButton.IsVisible = false;
+        LoadEarlierBar.IsVisible = false;
+        EmptyOutlineText.IsVisible = false;
         _outline.Clear();
         _shown.Clear();
         _outlineStarts = 0;
+        _showNumberColumn = false;
+        _omitsPartial = false;
+        _readingPartial = false;
         _readingRow = null;
     }
 }

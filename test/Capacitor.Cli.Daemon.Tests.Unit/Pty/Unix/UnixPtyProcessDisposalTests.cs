@@ -143,7 +143,7 @@ public class UnixPtyProcessDisposalTests {
     /// zombie would hold its pid for the daemon's lifetime. On macOS a session leader's exit waits for its terminal's
     /// output to drain, so stopping that output (^S) holds the exit past any terminate, and closing the master at the
     /// end of the disposal releases it.</summary>
-    [Test, RunOn(OS.MacOs)]
+    [Test, RunOn(OS.MacOS)]
     public async Task A_leader_that_outlives_its_disposal_is_reaped_once_it_exits() {
         var       time    = new FakeTimeProvider();
         using var spawner = new UnixSpawnerThread();
@@ -153,14 +153,16 @@ public class UnixPtyProcessDisposalTests {
             AppContext.BaseDirectory, time);
         var pid = proc.Pid;
 
+        // A thread of its own: the disposal's terminate owes about a hundred clock steps, and each delay it waits on
+        // completes inside Advance and runs on there, so a starved pool cannot stretch them past the bound.
         using var stopClock = new CancellationTokenSource();
-        var clock = Task.Run(async () => {
-                while (!stopClock.IsCancellationRequested) {
-                    time.Advance(TimeSpan.FromMilliseconds(100));
-                    await Task.Delay(1);
-                }
+        var clock = new Thread(() => {
+            while (!stopClock.IsCancellationRequested) {
+                time.Advance(TimeSpan.FromMilliseconds(100));
+                Thread.Sleep(1);
             }
-        );
+        }) { IsBackground = true, Name = "fake-clock" };
+        clock.Start();
         try {
             await ReadUntilAsync(proc, $"CHILD:{pid}:DONE");
             await proc.WriteAsync("\u0013");
@@ -177,7 +179,7 @@ public class UnixPtyProcessDisposalTests {
         } finally {
             await proc.DisposeAsync();
             await stopClock.CancelAsync();
-            await clock;
+            clock.Join();
         }
     }
 

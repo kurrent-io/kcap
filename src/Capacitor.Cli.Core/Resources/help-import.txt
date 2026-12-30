@@ -1,12 +1,13 @@
 kcap import — Import local sessions from every detected coding agent
 
 Discovers Claude, Codex, Cursor, Copilot, Gemini, Kiro, Pi, OpenCode, Antigravity,
-Mistral Vibe, Grok, and Muse Code sessions on this machine and imports them in a single run. Most agents
+Mistral Vibe, Grok Build, and Muse Code sessions on this machine and imports them in a single run. Most agents
 ship a per-session .jsonl transcript (OpenCode is a SQLite db):
   Claude   — ~/.claude/projects/<encoded-cwd>/<sid>.jsonl
   Codex    — ~/.codex/sessions/.../rollout-<sid>.jsonl
   Cursor   — ~/.cursor/projects/<sanitized-workspace>/agent-transcripts/<sid>/<sid>.jsonl
-             (+ subagents/<id>.jsonl beside it, stored under that session)
+             (+ subagents/<id>.jsonl beside it, stored under that session), and the same
+             layout under ~/.grok/agent-host-daemon/projects for Grok Build's desktop app
   Copilot  — ~/.copilot/session-state/<sid>/events.jsonl (plus the pre-GA
              history-session-state/ root; dirs without events.jsonl are skipped)
   Gemini   — ~/.gemini/tmp/<project>/chats/session-<ISO>-<shortId>.jsonl
@@ -17,7 +18,7 @@ ship a per-session .jsonl transcript (OpenCode is a SQLite db):
   Antigravity — ~/.gemini/antigravity/brain/<id>/.system_generated/logs/transcript_full.jsonl
   Vibe     — ~/.vibe/logs/session/unified/<id>/ (current store) and the legacy
              ~/.vibe/logs/session/session_<ts>/messages.jsonl (honours $VIBE_HOME)
-  Grok     — ~/.grok/sessions/<encoded-cwd>/<sid>/updates.jsonl (honours $GROK_HOME)
+  Grok Build — ~/.grok/sessions/<encoded-cwd>/<sid>/updates.jsonl (honours $GROK_HOME)
   Muse     — ~/.local/share/muse/sessions/YYYY/MM/DD/<id>/session.jsonl (+ subagent/<id>/
              child logs; honours $XDG_DATA_HOME)
 kcap walks all twelve the same way.

@@ -128,7 +128,7 @@ public class CodexHookTrustTests {
     public async Task Seed_key_and_hash_are_toml_escaped() {
         var hooks = TrustedSet();
         hooks[0] = hooks[0] with { TrustStatus = "untrusted",
-                                   Key = "C:\\codex\\hooks.json:s:0:0", CurrentHash = "sha256:q\"x" };
+                                   Key = @"C:\codex\hooks.json:s:0:0", CurrentHash = "sha256:q\"x" };
         var d = CodexHookTrust.Classify(hooks);
         var ov = ((CodexHookTrustDecision.SeedAndRestart) d).StateOverride;
         await Assert.That(ov).Contains("\"C:\\\\codex\\\\hooks.json:s:0:0\"");

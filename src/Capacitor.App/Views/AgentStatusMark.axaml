@@ -11,7 +11,7 @@
         <views:WorkingDots Foreground="{StaticResource KcapActivityBrush}" IsVisible="{Binding ShowsWorkingDots}" />
         <views:AppIcon Kind="CircleQuestionMark" Size="12" Foreground="{StaticResource KcapWarningBrush}" HorizontalAlignment="Center"
                        VerticalAlignment="Center" IsVisible="{Binding ShowsAsk}" />
-        <views:AppIcon Kind="CircleAlert" Size="12" Foreground="{StaticResource KcapWarningBrush}" HorizontalAlignment="Center"
+        <views:AppIcon Kind="CircleExclamationPoint" Size="12" Foreground="{StaticResource KcapWarningBrush}" HorizontalAlignment="Center"
                        VerticalAlignment="Center" IsVisible="{Binding ShowsBang}" />
         <views:AppIcon Kind="CirclePause" Size="12" Foreground="{StaticResource KcapWarningBrush}" HorizontalAlignment="Center"
                        VerticalAlignment="Center" IsVisible="{Binding ShowsPause}" />

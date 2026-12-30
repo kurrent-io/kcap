@@ -53,5 +53,7 @@ internal sealed record AcpSessionUpdate(
     bool          ToolIsError    = false,
     long?         ContextUsedTokens   = null, // usage_update's `used` (context occupancy)
     long?         ContextWindowTokens = null, // usage_update's `size` (window capacity)
+    double?       Credits             = null, // what a finished turn was billed, where the vendor reports credits
+    double?       ContextUsedPercent  = null, // context fill, from a vendor that reports no token counts
     JsonElement?  Raw            = null
 );

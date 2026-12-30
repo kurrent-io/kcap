@@ -6,6 +6,7 @@ using Capacitor.Cli.Core.Accounts;
 using Capacitor.Cli.Core.Auth;
 using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Core.Eval.Contracts;
+using Capacitor.Cli.Core.Files;
 using Capacitor.Cli.Core.Handoff;
 using Capacitor.Cli.Core.Resume;
 using Capacitor.Cli.Core.Http;
@@ -128,6 +129,12 @@ internal partial class ServerConnection : IAsyncDisposable, IDaemonHeartbeatPort
     /// startup; when null, returns <c>BorrowProbeResult(false, null, null, "no handler")</c>.
     /// </summary>
     public Func<string, Task<BorrowProbeResult>>? ProbeBorrowSourceHandler { get; set; }
+
+    /// <summary>Answers the server's <c>QueryCommands</c>, a question about an agent's commands it passes on.</summary>
+    public Func<CommandsQueryDto, Task<CommandsQueryReplyDto>>? QueryCommandsHandler { get; set; }
+
+    /// <summary>Answers the server's <c>QueryFiles</c>, a file search it passes on.</summary>
+    public Func<FilesQueryDto, Task<FileSearchResult>>? QueryFilesHandler { get; set; }
 
     /// <summary>
     /// Callback invoked at <see cref="RegisterDaemonAsync"/> time to snapshot the
@@ -414,6 +421,11 @@ internal partial class ServerConnection : IAsyncDisposable, IDaemonHeartbeatPort
         // Client-result invocation: "can you borrow this path?". Lets the
         // server prove co-location before offering a borrow-cwd launch target. "no handler" is
         // returned when the orchestrator hasn't wired the handler yet (e.g. early startup).
+        _hub.On<CommandsQueryDto, CommandsQueryReplyDto>("QueryCommands",
+            query => QueryCommandsHandler?.Invoke(query) ?? Task.FromResult(new CommandsQueryReplyDto([], AgentLookupIpc.NotReported)));
+        _hub.On<FilesQueryDto, FileSearchResult>("QueryFiles",
+            query => QueryFilesHandler?.Invoke(query) ?? Task.FromResult(new FileSearchResult([], AgentLookupIpc.NotReported)));
+
         _hub.On<string, BorrowProbeResult>("ProbeBorrowSource",
             path => ProbeBorrowSourceHandler?.Invoke(path)
                 ?? Task.FromResult(new BorrowProbeResult(false, null, null, "no handler")));
@@ -1088,7 +1100,7 @@ internal partial class ServerConnection : IAsyncDisposable, IDaemonHeartbeatPort
 
     /// <summary>How every hub payload to and from the server is serialized.</summary>
     internal static void ConfigureHubPayload(JsonSerializerOptions options) {
-        options.TypeInfoResolverChain.Insert(0, CapacitorJsonContext.Default);
+        options.TypeInfoResolver     = CapacitorJsonContext.Default;
         options.PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower;
     }
 
@@ -1106,7 +1118,7 @@ internal partial class ServerConnection : IAsyncDisposable, IDaemonHeartbeatPort
         var registration = new AgentRegistered(
             agentId, prompt, model, effort, repoPath, sandboxPolicy, approvalPolicy, permissionPreset, runtimeTransport,
             title?.Text, title?.Derived ?? false, activeCount?.Count, activeCount?.Version, vendor, continuesAgentId, accountDirectory, accountId, accountLabel,
-            resumedSessionId, resumeFirstAnnounce, KcapSessionId: kcapSessionId);
+            resumedSessionId is null ? null : SessionIds.ForServer(resumedSessionId), resumeFirstAnnounce, KcapSessionId: kcapSessionId);
         var connection = CurrentConnectionId ?? "";
 
         if (!string.Equals(Volatile.Read(ref _registrationAckMissingOn), connection, StringComparison.Ordinal)) {
@@ -1612,7 +1624,7 @@ internal partial class ServerConnection : IAsyncDisposable, IDaemonHeartbeatPort
     /// landed wins; best-effort, a fault is classified rather than thrown.</summary>
     public virtual async Task<RespondOutcome> ResolveAcpInteractionAsync(string sessionId, string serverRequestId, AcpInteractionDecision decision) {
         try {
-            await _hub.InvokeAsync("RespondToPermission", sessionId, serverRequestId, decision.Outcome,
+            await _hub.InvokeAsync("RespondToPermission", SessionIds.ForServer(sessionId), serverRequestId, decision.Outcome,
                 null, null, decision.SelectedOptionId, decision.SelectedOptionLabel, _ct);
             return new RespondOutcome(RespondOutcomeKind.Applied, null);
         } catch (Exception ex) {
@@ -1628,7 +1640,7 @@ internal partial class ServerConnection : IAsyncDisposable, IDaemonHeartbeatPort
     public virtual async Task<TerminalAnswerOutcome> PermissionAnsweredAtTerminalAsync(string sessionId, string serverRequestId, string behavior) {
         try {
             return await _hub.InvokeAsync<bool>(PermissionAnsweredAtTerminalMethod,
-                    new PermissionAnsweredAtTerminalRequest(sessionId, serverRequestId, behavior), _ct)
+                    new PermissionAnsweredAtTerminalRequest(SessionIds.ForServer(sessionId), serverRequestId, behavior), _ct)
                 ? TerminalAnswerOutcome.Settled
                 : TerminalAnswerOutcome.NotSettled;
         } catch (Exception ex) when (IsUnknownHubMethod(ex, PermissionAnsweredAtTerminalMethod)) {
@@ -1687,7 +1699,7 @@ internal partial class ServerConnection : IAsyncDisposable, IDaemonHeartbeatPort
             CancellationToken     deadline
         ) {
         var requestId = await ConnectionRetry.InvokeWithConnectionRetryAsync(
-            () => _hub.InvokeAsync<string>("AcpRequestInteraction", request, ct),
+            () => _hub.InvokeAsync<string>("AcpRequestInteraction", request with { AcpSessionId = SessionIds.ForServer(request.AcpSessionId) }, ct),
             () => IsReady,
             PermissionRetryPollInterval,
             _time,
@@ -1851,7 +1863,7 @@ internal partial class ServerConnection : IAsyncDisposable, IDaemonHeartbeatPort
 
             for (var attempt = 1; attempt <= AcpRebindMaxAttempts; attempt++) {
                 try {
-                    var outcome = await InvokeAcpSessionStartedRawAsync(agentId, bind.Vendor, bind.AcpSessionId, bind.Cwd, bind.Model, bind.Metadata, _ct);
+                    var outcome = await InvokeAcpSessionStartedRawAsync(agentId, bind.Vendor, SessionIds.ForServer(bind.AcpSessionId), bind.Cwd, bind.Model, bind.Metadata, _ct);
 
                     // a Rejected outcome is a terminal stand-down, not a transient failure —
                     // the server declined a stale/foreign/conflicting binding. Drop the binding (so a
@@ -1905,7 +1917,7 @@ internal partial class ServerConnection : IAsyncDisposable, IDaemonHeartbeatPort
             CancellationToken                    ct = default
         ) {
         var outcome = await ConnectionRetry.InvokeWithConnectionRetryAsync(
-            () => InvokeAcpSessionStartedRawAsync(agentId, vendor, acpSessionId, cwd, model, metadata, ct),
+            () => InvokeAcpSessionStartedRawAsync(agentId, vendor, SessionIds.ForServer(acpSessionId), cwd, model, metadata, ct),
             () => IsReady,
             AcpRetryPollInterval,
             _time,
@@ -1936,7 +1948,7 @@ internal partial class ServerConnection : IAsyncDisposable, IDaemonHeartbeatPort
             AcpEventEnvelope[] envelopes,
             CancellationToken  ct = default
         ) => ConnectionRetry.InvokeWithConnectionRetryAsync(
-            () => InvokeAcpSessionEventsRawAsync(agentId, acpSessionId, envelopes, ct),
+            () => InvokeAcpSessionEventsRawAsync(agentId, SessionIds.ForServer(acpSessionId), envelopes, ct),
             () => IsReady,
             AcpRetryPollInterval,
             _time,
@@ -1987,7 +1999,7 @@ internal partial class ServerConnection : IAsyncDisposable, IDaemonHeartbeatPort
     public virtual Task<AcpSourceClaimOutcome> AcpSessionSourceClaimAsync(
             string agentId, string acpSessionId, CancellationToken ct = default
         ) => ConnectionRetry.InvokeWithConnectionRetryAsync(
-            () => InvokeAcpSessionSourceClaimRawAsync(agentId, acpSessionId, ct),
+            () => InvokeAcpSessionSourceClaimRawAsync(agentId, SessionIds.ForServer(acpSessionId), ct),
             () => IsReady,
             AcpRetryPollInterval,
             _time,
@@ -2006,7 +2018,7 @@ internal partial class ServerConnection : IAsyncDisposable, IDaemonHeartbeatPort
     public virtual Task<AcpLaunchConfirmOutcome> ConfirmSessionLaunchAsync(
             string acpSessionId, long ownershipToken, CancellationToken ct = default
         ) => ConnectionRetry.InvokeWithConnectionRetryAsync(
-            () => InvokeConfirmSessionLaunchRawAsync(acpSessionId, ownershipToken, ct),
+            () => InvokeConfirmSessionLaunchRawAsync(SessionIds.ForServer(acpSessionId), ownershipToken, ct),
             () => IsReady,
             AcpRetryPollInterval,
             _time,

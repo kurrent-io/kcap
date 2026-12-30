@@ -97,7 +97,7 @@ public class NpmRegistryClientTests : IDisposable {
     [Test]
     public async Task A_registry_that_never_answers_gives_up_at_the_connect_bound() {
         using var host = new SilentHost();
-        using var sp   = new ServiceCollection()
+        await using var sp   = new ServiceCollection()
             .AddCapacitorForeignClients()
             .AddHttpClient<NpmRegistryClient>(c => c.BaseAddress = new Uri(host.HttpsUrl + "/"))
             .Services.BuildServiceProvider();
@@ -117,7 +117,7 @@ public class NpmRegistryClientTests : IDisposable {
             .RespondWith(Response.Create().WithStatusCode(200).WithBody("""{"version":"7.7.7"}"""));
 
         var profile = new Profile { Hosts = new HostsSettings { NpmRegistry = _server.Url + "/mirror" } };
-        using var sp = new ServiceCollection()
+        await using var sp = new ServiceCollection()
             .AddSingleton(Resolutions.Of(profile))
             .AddCapacitorForeignClients()
             .BuildServiceProvider();
@@ -141,7 +141,7 @@ public class NpmRegistryClientTests : IDisposable {
 
         var registry = new RecordingRegistry();
         var profile  = new Profile { Hosts = new HostsSettings { NpmRegistry = "https://npm.example.com/mirror" } };
-        using var sp = new ServiceCollection()
+        await using var sp = new ServiceCollection()
             .AddSingleton(Resolutions.Of(profile))
             .AddSingleton(new UserHome(tmp.Path))
             .AddCapacitorForeignClients()

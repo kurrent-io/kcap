@@ -260,7 +260,7 @@ internal static class LocalAgentClient {
 
             exitCode = 1;
 
-            if (reconnect is null || reconnect.Ledger() is null) {
+            if (reconnect?.Ledger() is null) {
                 await Console.Error.WriteLineAsync("\r\nkcap: lost connection to the daemon", CancellationToken.None);
 
                 break;

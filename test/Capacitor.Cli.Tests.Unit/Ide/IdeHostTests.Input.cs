@@ -87,6 +87,19 @@ public partial class IdeHostTests {
         await Assert.That(host.Ops.SendTextCalls).IsEqualTo(0);
     }
 
+    [Test]
+    public async Task A_remote_message_the_server_accepted_is_named() {
+        using var host = new Host();
+        host.Directory.Rows.AddOrUpdate(RemoteAgent("r1"));
+        host.Lane.Receipt = _ => new SendUserInputReceiptDto { Outcome = "accepted", DispatchId = HeldId };
+        await host.InitializeAsync();
+
+        var reply = await host.CallAsync("agents/send", Send("r1", "go"));
+
+        await Assert.That(Outcome(reply)).IsEqualTo("accepted");
+        await Assert.That(reply["result"]!["dispatch_id"]?.GetValue<Guid>()).IsEqualTo(HeldId);
+    }
+
     /// <summary>A server without the receipted method sends the same way and does not say whether it held the text.</summary>
     [Test]
     [Arguments(true)]

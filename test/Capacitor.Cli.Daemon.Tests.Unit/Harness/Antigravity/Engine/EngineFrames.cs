@@ -29,6 +29,6 @@ internal static class EngineFrames {
         Steps("RUNNING", index, """{"type":"CORTEX_STEP_TYPE_GENERIC","status":"CORTEX_STEP_STATUS_CANCELED"}""");
 
     static JsonElement Steps(string status, uint index, string step) =>
-        Json($$$"""{"update":{"status":"CASCADE_RUN_STATUS_{{{status}}}","mainTrajectoryUpdate":{"stepsUpdate":{"indices":[{{{index}}}],"steps":[{{{step}}}]"""
+        Json($$"""{"update":{"status":"CASCADE_RUN_STATUS_{{status}}","mainTrajectoryUpdate":{"stepsUpdate":{"indices":[{{index}}],"steps":[{{step}}]"""
           + "}}}}");
 }

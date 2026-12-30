@@ -3,8 +3,7 @@ using Microsoft.Data.Sqlite;
 namespace Capacitor.Tests.Helpers;
 
 /// <summary>A Cursor <c>state.vscdb</c> shaped as the IDE writes it: a BLOB-declared <c>cursorDiskKV</c> holding JSON
-/// text, one row per composer. The suite needs a SQLite provider set before the first build: <c>kcap</c>'s bundle sets
-/// one, and a suite without it calls <c>SqliteEngine.TryUsePlatformLibrary</c> first.</summary>
+/// text, one row per composer. The suite calls <c>SqliteEngine.Use</c> before the first build.</summary>
 public static class CursorStateDb {
     /// <summary>Writes the store at <paramref name="path"/>, in WAL mode when <paramref name="wal"/>, with one composer
     /// record named <paramref name="name"/> (none when null).</summary>

@@ -5,6 +5,7 @@ using Avalonia.Threading;
 using Capacitor.App.Services;
 using Capacitor.App.ViewModels;
 using Capacitor.Cli.Core.Http;
+using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Core.Pages;
 using Capacitor.Cli.Core.Plans;
@@ -34,12 +35,12 @@ public class WorkspaceViewModelTests {
             FakeTimeProvider time, string agentId = "a1", IPermissionService? permissions = null,
             SessionAccessService? access = null, IPlanArtifactSource? planArtifacts = null, IUrlOpener? opener = null, IPlanSource? plans = null,
             SessionRunActivity? commands = null, IPageContentSource? pageContent = null, bool? webView = null,
-            bool inAppPages = true, DesktopUsage? usage = null) =>
+            DesktopUsage? usage = null) =>
         new(agentId, daemon, actions, factory.Factory, () => new FakeTerminalSurface(), time, opener ?? new RecordingOpener(),
             permissions ?? new FakePermissionService(), new FakeWorkContextSource(), new ScriptedLocalControlOps(),
             new NoAttachmentUploader(), access: access, plans: plans, planArtifacts: planArtifacts, commands: commands,
             pageContent: pageContent, pageLinks: webView is null ? null : new PageLinkRouter(() => "https://a.kcap.ai"),
-            webView: webView is { } available ? new FixedWebViewAvailability(available) : null, inAppPages: () => inAppPages,
+            webView: webView is { } available ? new FixedWebViewAvailability(available) : null,
             usage: usage);
 
     const string Session = "0123456789abcdef0123456789abcdef";
@@ -380,36 +381,13 @@ public class WorkspaceViewModelTests {
 
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public async Task Without_a_webview_a_chat_page_link_opens_the_browser_and_reads_nothing() {
+    public async Task Without_a_webview_chat_and_card_page_links_open_the_browser_and_read_nothing() {
         await RunOnUiAsync(async () => {
             var daemon = new FakeDaemonClientService();
             var opener = new RecordingOpener();
             var content = new FakePageContentSource();
             var vm = Build(daemon, NewActions(new ScriptedLocalControlOps(), new RecordingNotifier(), opener), new FakeTerminalAttachClientFactory(),
                 new FakeTimeProvider(), planArtifacts: new FakePlanArtifactSource(), opener: opener, pageContent: content, webView: false);
-            daemon.Agents.AddOrUpdate(Agent("a1", "cursor", hasTerminal: false, sessionId: Session) with { TranscriptFormat = TranscriptFormats.Envelopes });
-            await (vm.Terminal.PendingResolveWorkForTesting ?? Task.CompletedTask);
-            await ArtefactReadsSettledAsync(vm);
-
-            await vm.Chat!.OpenLinkCommand.Execute("https://a.kcap.ai/pages/pg-chat");
-
-            await Assert.That(opener.Opened).IsEquivalentTo(new[] { "https://a.kcap.ai/pages/pg-chat" });
-            await Assert.That(vm.Artefacts.PageViewer).IsNull();
-            await Assert.That(content.ContentRequested).IsEmpty();
-            await vm.TeardownAsync();
-        });
-    }
-
-    [Test]
-    [NotInParallel("AvaloniaSession")]
-    public async Task With_the_switch_off_chat_and_card_page_links_open_the_browser_and_read_nothing() {
-        await RunOnUiAsync(async () => {
-            var daemon = new FakeDaemonClientService();
-            var opener = new RecordingOpener();
-            var content = new FakePageContentSource();
-            var vm = Build(daemon, NewActions(new ScriptedLocalControlOps(), new RecordingNotifier(), opener), new FakeTerminalAttachClientFactory(),
-                new FakeTimeProvider(), planArtifacts: new FakePlanArtifactSource(), opener: opener, pageContent: content, webView: true,
-                inAppPages: false);
             daemon.Agents.AddOrUpdate(Agent("a1", "cursor", hasTerminal: false, sessionId: Session) with { TranscriptFormat = TranscriptFormats.Envelopes });
             await (vm.Terminal.PendingResolveWorkForTesting ?? Task.CompletedTask);
             await ArtefactReadsSettledAsync(vm);
@@ -848,6 +826,63 @@ public class WorkspaceViewModelTests {
 
             await vm.TeardownAsync();
             await Assert.That(chat.PendingReadForTesting!).IsNull();
+        });
+    }
+
+    /// The daemon's journal holds a session's agents together, so a subagent's chat is read out of its parent's file.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_subagent_in_the_daemons_journal_has_a_row_and_opens_on_what_it_did() {
+        await RunOnUiAsync(async () => {
+            var path = Tmp.CreateFile("j.jsonl", [
+                EnvelopeJournalFormat.Write(new AcpEventEnvelope(Kind: AcpEventKind.UserMessage, Text: "count the files")),
+                EnvelopeJournalFormat.Write(new AcpEventEnvelope(Kind: AcpEventKind.SubagentStarted, AgentId: "s1", AgentType: "counter", TimestampIso: "2026-10-21T09:00:00Z")),
+                EnvelopeJournalFormat.Write(new AcpEventEnvelope(Kind: AcpEventKind.AssistantText, Text: "three files", AgentId: "s1")),
+                EnvelopeJournalFormat.Write(new AcpEventEnvelope(Kind: AcpEventKind.AssistantText, Text: "it found three")),
+                EnvelopeJournalFormat.Write(new AcpEventEnvelope(Kind: AcpEventKind.SubagentCompleted, AgentId: "s1", TimestampIso: "2026-10-21T09:00:05Z")),
+            ]);
+            var daemon = new FakeDaemonClientService();
+            var time = new FakeTimeProvider();
+            var vm = Build(daemon, NewActions(new ScriptedLocalControlOps(), new RecordingNotifier(), new RecordingOpener()), new FakeTerminalAttachClientFactory(), time);
+            daemon.Agents.AddOrUpdate(Agent("a1", "codex", hasTerminal: false, sessionId: Session) with { TranscriptPath = path, TranscriptFormat = TranscriptFormats.Envelopes });
+            await (vm.Terminal.PendingResolveWorkForTesting ?? Task.CompletedTask);
+            await (vm.Chat!.PendingReadForTesting ?? Task.CompletedTask);
+
+            await Assert.That(vm.Chat.Items.OfType<AssistantTextItem>().Select(i => i.Text)).IsEquivalentTo(["it found three"]);
+            var row = vm.WorkContext.Subagents.Single();
+            await Assert.That(row.Name).IsEqualTo("counter");
+            await Assert.That(row.State).IsEqualTo(RunState.Done);
+
+            vm.WorkContext.OpenRunCommand.Execute(row).Subscribe();
+            await Assert.That(vm.Subagent).IsNotNull();
+            time.Advance(ChatTabViewModel.PollInterval);
+            await (vm.Subagent!.Chat.PendingReadForTesting ?? Task.CompletedTask);
+
+            await Assert.That(vm.Subagent.Chat.Items.OfType<AssistantTextItem>().Select(i => i.Text)).IsEquivalentTo(["three files"]);
+            await Assert.That(vm.Subagent.Chat.Items.OfType<UserTurnItem>()).IsEmpty();
+            await vm.TeardownAsync();
+        });
+    }
+
+    /// The daemon heads the journal again for each vendor process, and a subagent goes with the process it ran in.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_subagent_left_running_by_a_process_that_was_replaced_reads_as_stopped() {
+        await RunOnUiAsync(async () => {
+            var path = Tmp.CreateFile("j.jsonl", [
+                EnvelopeJournalFormat.Write(new AcpEventEnvelope(Kind: AcpEventKind.SessionStarted, TimestampIso: "2026-10-21T08:59:00Z")),
+                EnvelopeJournalFormat.Write(new AcpEventEnvelope(Kind: AcpEventKind.SubagentStarted, AgentId: "s1", AgentType: "first", TimestampIso: "2026-10-21T09:00:00Z")),
+                EnvelopeJournalFormat.Write(new AcpEventEnvelope(Kind: AcpEventKind.SessionStarted, TimestampIso: "2026-10-21T10:00:00Z")),
+                EnvelopeJournalFormat.Write(new AcpEventEnvelope(Kind: AcpEventKind.SubagentStarted, AgentId: "s2", AgentType: "second", TimestampIso: "2026-10-21T10:01:00Z")),
+            ]);
+            var daemon = new FakeDaemonClientService();
+            var vm = Build(daemon, NewActions(new ScriptedLocalControlOps(), new RecordingNotifier(), new RecordingOpener()), new FakeTerminalAttachClientFactory(), new FakeTimeProvider());
+            daemon.Agents.AddOrUpdate(Agent("a1", "codex", hasTerminal: false, sessionId: Session) with { TranscriptPath = path, TranscriptFormat = TranscriptFormats.Envelopes });
+            await (vm.Terminal.PendingResolveWorkForTesting ?? Task.CompletedTask);
+            await (vm.Chat!.PendingReadForTesting ?? Task.CompletedTask);
+
+            await Assert.That(vm.WorkContext.Subagents.Select(r => $"{r.Name} {r.State}")).IsEquivalentTo(["first Stopped", "second Running"]);
+            await vm.TeardownAsync();
         });
     }
 

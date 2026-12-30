@@ -1,0 +1,22 @@
+{
+  "jsonrpc": "2.0",
+  "id": 44,
+  "result": {
+    "commands": [
+      {
+        "name": "board",
+        "description": "Keep a live board of a set of tickets",
+        "built_in": false
+      },
+      {
+        "name": "compact",
+        "description": "Compact the conversation",
+        "argument_hint": "[instructions]",
+        "built_in": true
+      },
+      {
+        "name": "plan"
+      }
+    ]
+  }
+}

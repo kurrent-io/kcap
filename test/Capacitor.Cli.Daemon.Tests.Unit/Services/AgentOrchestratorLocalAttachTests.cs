@@ -522,9 +522,9 @@ public class AgentOrchestratorLocalAttachTests {
             ActivityClock = new AgentActivityClock(TimeProvider.System),
             CreatedAt     = DateTime.UtcNow,
             LastOutputAt  = DateTime.UtcNow,
-            IsPrivate = false, Status = "Running", CurrentCols = 200, CurrentRows = 50
+            IsPrivate = false, Status = "Running", CurrentCols = 200, CurrentRows = 50,
+            ClientDims    = { [new FakeTerminalSink()] = new AgentInstance.Dim(200, 50) },
         };
-        agent.ClientDims[new FakeTerminalSink()] = new AgentInstance.Dim(200, 50);
         orch.RegisterAgentForTest(agent);
 
         orch.HandleResizeTerminalForTest(new ResizeTerminalCommand("reg-4", 100, 30));
@@ -544,9 +544,9 @@ public class AgentOrchestratorLocalAttachTests {
             ActivityClock = new AgentActivityClock(TimeProvider.System),
             CreatedAt     = DateTime.UtcNow,
             LastOutputAt  = DateTime.UtcNow,
-            IsPrivate = false, Status = "Running", CurrentCols = 150, CurrentRows = 40
+            IsPrivate = false, Status = "Running", CurrentCols = 150, CurrentRows = 40,
+            ClientDims    = { [new FakeTerminalSink()] = new AgentInstance.Dim(150, 40) },
         };
-        agent.ClientDims[new FakeTerminalSink()] = new AgentInstance.Dim(150, 40);
         orch.RegisterAgentForTest(agent);
 
         // A small web viewer attaches and clamps the PTY down.
@@ -571,9 +571,9 @@ public class AgentOrchestratorLocalAttachTests {
             ActivityClock = new AgentActivityClock(TimeProvider.System),
             CreatedAt     = DateTime.UtcNow,
             LastOutputAt  = DateTime.UtcNow,
-            IsPrivate = false, Status = "Running", CurrentCols = 120, CurrentRows = 40
+            IsPrivate = false, Status = "Running", CurrentCols = 120, CurrentRows = 40,
+            ClientDims    = { [new FakeTerminalSink()] = new AgentInstance.Dim(120, 40) },
         };
-        agent.ClientDims[new FakeTerminalSink()] = new AgentInstance.Dim(120, 40);
         orch.RegisterAgentForTest(agent);
 
         // 70000 > ushort.MaxValue — would wrap to 4464 on a raw (ushort) cast. The guard ignores it
@@ -848,16 +848,12 @@ public class AgentOrchestratorLocalAttachTests {
             });
 
             var config = new DaemonConfig { Store = daemons.Store, Name = "test", ServerUrl = "http://127.0.0.1:1" };
-            listener = new LocalControlServer(config, orch, TestCoordinator(daemons.Store), TestConsentIpc(config, daemons.CreateDir("consent")), TestPermissionIpc(), TestStatusIpc(config, orch, server), TestSettingsIpc(config, orch), TestFences.Ipc(config, orch), TestShutdown.Ipc(orch, TestCoordinator(daemons.Store)), TestAccountsIpc.Inert(), TestSteering.Switch(config), NullLogger<LocalControlServer>.Instance);
+            var socket = ControlSocket.Listening(config);
+            listener = new LocalControlServer(config, orch, TestCoordinator(daemons.Store), TestConsentIpc(config, daemons.CreateDir("consent")), TestPermissionIpc(), TestStatusIpc(config, orch, server), TestSettingsIpc(config, orch), TestFences.Ipc(config, orch), TestShutdown.Ipc(orch, TestCoordinator(daemons.Store)), TestAccountsIpc.Inert(), TestSteering.Switch(config), NullLogger<LocalControlServer>.Instance, socket);
             await listener.StartAsync(cts.Token);
 
-            var sockPath = daemons.Store.SocketPath("test");
-            var deadline = DateTime.UtcNow + WaitHarness.Bounded;
-            while (!File.Exists(sockPath) && DateTime.UtcNow < deadline) await Task.Delay(20, cts.Token);
-            await Assert.That(File.Exists(sockPath)).IsTrue();
-
             using var sock = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
-            await sock.ConnectAsync(new UnixDomainSocketEndPoint(sockPath), cts.Token);
+            await sock.ConnectAsync(new UnixDomainSocketEndPoint(socket.Path), cts.Token);
             await using var stream = new NetworkStream(sock, ownsSocket: false);
 
             await FrameCodec.WriteAsync(stream, new LocalFrame(FrameType.Attach) { Text = "agy-xyz" }, cts.Token);
@@ -897,16 +893,12 @@ public class AgentOrchestratorLocalAttachTests {
             });
 
             var config = new DaemonConfig { Store = daemons.Store, Name = "test", ServerUrl = "http://127.0.0.1:1" };
-            listener = new LocalControlServer(config, orch, TestCoordinator(daemons.Store), TestConsentIpc(config, daemons.CreateDir("consent")), TestPermissionIpc(), TestStatusIpc(config, orch, server), TestSettingsIpc(config, orch), TestFences.Ipc(config, orch), TestShutdown.Ipc(orch, TestCoordinator(daemons.Store)), TestAccountsIpc.Inert(), TestSteering.Switch(config), NullLogger<LocalControlServer>.Instance);
+            var socket = ControlSocket.Listening(config);
+            listener = new LocalControlServer(config, orch, TestCoordinator(daemons.Store), TestConsentIpc(config, daemons.CreateDir("consent")), TestPermissionIpc(), TestStatusIpc(config, orch, server), TestSettingsIpc(config, orch), TestFences.Ipc(config, orch), TestShutdown.Ipc(orch, TestCoordinator(daemons.Store)), TestAccountsIpc.Inert(), TestSteering.Switch(config), NullLogger<LocalControlServer>.Instance, socket);
             await listener.StartAsync(cts.Token);
 
-            var sockPath = daemons.Store.SocketPath("test");
-            var deadline = DateTime.UtcNow + WaitHarness.Bounded;
-            while (!File.Exists(sockPath) && DateTime.UtcNow < deadline) await Task.Delay(20, cts.Token);
-            await Assert.That(File.Exists(sockPath)).IsTrue();
-
             using var sock = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
-            await sock.ConnectAsync(new UnixDomainSocketEndPoint(sockPath), cts.Token);
+            await sock.ConnectAsync(new UnixDomainSocketEndPoint(socket.Path), cts.Token);
             await using var stream = new NetworkStream(sock, ownsSocket: false);
 
             await FrameCodec.WriteAsync(stream, LocalFrame.ListWithTitles(), cts.Token);
@@ -935,16 +927,12 @@ public class AgentOrchestratorLocalAttachTests {
             orch.SeedAgentForTest("flow-1", kind: LaunchKind.ReviewFlow, flowRunId: "flow-7f3a", flowRole: "reviewer");
 
             var config = new DaemonConfig { Store = daemons.Store, Name = daemonName, ServerUrl = "http://127.0.0.1:1" };
-            listener = new LocalControlServer(config, orch, TestCoordinator(daemons.Store), TestConsentIpc(config, daemons.CreateDir("consent")), TestPermissionIpc(), TestStatusIpc(config, orch, server), TestSettingsIpc(config, orch), TestFences.Ipc(config, orch), TestShutdown.Ipc(orch, TestCoordinator(daemons.Store)), TestAccountsIpc.Inert(), TestSteering.Switch(config), NullLogger<LocalControlServer>.Instance);
+            var socket = ControlSocket.Listening(config);
+            listener = new LocalControlServer(config, orch, TestCoordinator(daemons.Store), TestConsentIpc(config, daemons.CreateDir("consent")), TestPermissionIpc(), TestStatusIpc(config, orch, server), TestSettingsIpc(config, orch), TestFences.Ipc(config, orch), TestShutdown.Ipc(orch, TestCoordinator(daemons.Store)), TestAccountsIpc.Inert(), TestSteering.Switch(config), NullLogger<LocalControlServer>.Instance, socket);
             await listener.StartAsync(cts.Token);
 
-            var sockPath = daemons.Store.SocketPath(daemonName);
-            var deadline = DateTime.UtcNow + WaitHarness.Bounded;
-            while (!File.Exists(sockPath) && DateTime.UtcNow < deadline) await Task.Delay(20, cts.Token);
-            await Assert.That(File.Exists(sockPath)).IsTrue();
-
             using var sock = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
-            await sock.ConnectAsync(new UnixDomainSocketEndPoint(sockPath), cts.Token);
+            await sock.ConnectAsync(new UnixDomainSocketEndPoint(socket.Path), cts.Token);
             await using var stream = new NetworkStream(sock, ownsSocket: false);
 
             await FrameCodec.WriteAsync(stream, request, cts.Token);

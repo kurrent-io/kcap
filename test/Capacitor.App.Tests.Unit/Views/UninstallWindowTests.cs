@@ -115,10 +115,12 @@ public class UninstallWindowTests {
                 await Assert.That(run.IsFinished).IsFalse();
                 await Assert.That(window.Topmost).IsFalse();
                 await Assert.That(window.Title).IsEqualTo("kcap was not fully uninstalled");
+                await Assert.That(window.FindControl<ProgressBar>("Progress")!.IsVisible).IsFalse();
                 await Assert.That(window.FindControl<TextBlock>("RestartAdvice")!.IsVisible).IsFalse();
                 await Assert.That(window.FindControl<Control>("HistoryPanel")!.IsVisible).IsTrue();
                 await Assert.That(window.FindControl<Control>("LinesScroll")!.IsVisible).IsTrue();
                 await Assert.That(window.FindControl<Control>("ReceiptList")!.IsVisible).IsFalse();
+                await Assert.That(run.Lines).Contains("Could not stop the daemon.");
                 var close = window.FindControl<Button>("CloseButton")!;
                 await Assert.That(close.Content).IsEqualTo("Close");
                 await Assert.That(close.IsEnabled).IsTrue();

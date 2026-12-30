@@ -260,9 +260,8 @@ public class RemoteSubagentFeedTests {
 
             account = 2;
             await Assert.That(pane.Chat.Selection.CopyText()).IsNull();
-            var before = reply;
             time.Advance(RemoteSubagentFeed.PollInterval);
-            await WorkspaceFixtures.WaitUntilAsync(() => pane.Chat.Items.OfType<AssistantTextItem>().Any(item => !ReferenceEquals(item, before)),
+            await WorkspaceFixtures.WaitUntilAsync(() => pane.Chat.Items.OfType<AssistantTextItem>().Any(item => !ReferenceEquals(item, reply)),
                 what: "the child's rows read again under the new account");
             var replayed = pane.Chat.Items.OfType<AssistantTextItem>().Single();
             await Assert.That(pane.Chat.Selection.CopyText()).IsNull();

@@ -123,6 +123,7 @@ sealed class MuseHookCommand(
 
         if (source is not ("startup" or "fork")) {
             await Rearm(session, cwd, activeProfile, budget, today);
+            if (source == "compact") await SendContextAgain(session.ToString("N"), cwd, activeProfile, stdout, source, budget);
             return;
         }
 
@@ -155,31 +156,54 @@ sealed class MuseHookCommand(
 
         if (log is not null) forwarded["transcript_path"] = log;
         if (cwd is not null && GitRepository.FindRoot(cwd) is { } workspaceRoot) forwarded["workspace_root"] = workspaceRoot;
-        var marker      = MuseHostedSessionMarker.TryRead(home, sessionId);
-        var agentHostId = hosted.AgentId ?? marker?.AgentId;
-        var markerKind  = HostedSessionKinds.Parse(marker?.SessionKind);
-        var audience    = SessionStartAudience.From(hosted with {
-            AgentId = agentHostId,
-            Kind    = markerKind == HostedSessionKind.None ? hosted.Kind : markerKind
-        });
-        if (agentHostId is not null) forwarded["agent_host_id"] = agentHostId;
+        var agent    = HostedAgentFor(sessionId);
+        var audience = SessionStartAudience.From(agent);
+        if (agent.AgentId is not null) forwarded["agent_host_id"] = agent.AgentId;
         if (activeProfile?.DefaultVisibility is { } visibility) forwarded["default_visibility"] = visibility;
 
         SessionStartInventory.Stamp(forwarded, config, harnesses, HarnessId.Muse, clock.Time);
         var enriched = await RepositoryDetection.EnrichWithRepositoryInfo(
             router, config, forwarded.ToJsonString(), clock.Time, budget.Remaining, detectPullRequest: false);
 
-        var memoryTask = StartMemoryIndexTask(sessionId, ScopeRootFrom(enriched, cwd),
-            disabled: activeProfile?.DisableMemoryIndex is true || !audience.GetsDriverGuidance,
-            guidelinesDisabled: activeProfile?.DisableSessionGuidelines is true,
-            flowsDisabled: SessionStartMemoryHookSupport.FlowsLaneDisabled(HarnessId.Muse, harnesses, audience: audience),
-            source,
-            wakeUpsWanted: audience.GetsWakeUps,
-            budget.Remaining);
+        var memoryTask = StartMemoryIndexTask(sessionId, ScopeRootFrom(enriched, cwd), activeProfile, audience, source, budget.Remaining);
 
         // Posted with or without a log: Stop starts a missing watcher but never posts the start.
         await PostInOrderAsync("session-start/muse", enriched, sessionId, budget);
 
+        await WriteContext(memoryTask, sessionId, cwd, activeProfile, audience, stdout, budget);
+    }
+
+    /// <summary>The same session carries on after a compaction, so it gets its context back and no second start. A
+    /// repository now out of scope withholds the context only: a watcher may already be capturing the session.</summary>
+    async Task SendContextAgain(string sessionId, string? cwd, Profile? activeProfile, TextWriter stdout, string source, HookBudget budget) {
+        if (DisabledSessions.IsDisabled(sessionId, config) || await IsRepoOutOfScopeAsync(cwd, activeProfile, budget)) return;
+
+        var audience   = SessionStartAudience.From(HostedAgentFor(sessionId));
+        var scopeRoot  = cwd is null ? null : GitRepository.FindRoot(cwd) ?? cwd;
+        var memoryTask = StartMemoryIndexTask(sessionId, scopeRoot, activeProfile, audience, source, budget.Remaining);
+
+        await WriteContext(memoryTask, sessionId, cwd, activeProfile, audience, stdout, budget);
+    }
+
+    /// <summary>Muse clears a hook's environment, so the daemon's marker file can be all that says the session is hosted.</summary>
+    HostedAgent HostedAgentFor(string sessionId) {
+        var marker     = MuseHostedSessionMarker.TryRead(home, sessionId);
+        var markerKind = HostedSessionKinds.Parse(marker?.SessionKind);
+
+        return hosted with {
+            AgentId = hosted.AgentId ?? marker?.AgentId,
+            Kind    = markerKind == HostedSessionKind.None ? hosted.Kind : markerKind
+        };
+    }
+
+    async Task WriteContext(
+            Task<string?>        memoryTask,
+            string               sessionId,
+            string?              cwd,
+            Profile?             activeProfile,
+            SessionStartAudience audience,
+            TextWriter           stdout,
+            HookBudget           budget) {
         var fragment = await SessionStartMemoryHookSupport.AwaitBounded(memoryTask, budget);
         var nudge = HarnessNudgeEmitter.Combine(
             SessionNudges.Resolve(HarnessId.Muse, sessionId, activeProfile, harnesses, PlanEntitlementStore.Get(Url, config, clock.Time.GetUtcNow()), audience, cwd, home),
@@ -212,14 +236,15 @@ sealed class MuseHookCommand(
     /// <summary>An out-of-scope repository disables the session, so its later hooks stop at the
     /// disabled check.</summary>
     async Task<bool> IsRepoExcludedAsync(string sessionId, string? cwd, Profile? activeProfile, HookBudget budget) {
-        var body = new JsonObject { ["cwd"] = cwd }.ToJsonString();
-        if (!await RepoExclusion.IsOutOfScopeAsync(router, config, body,
-                activeProfile?.AllowedRepos, activeProfile?.ExcludedRepos, clock.Time, budget.Remaining))
-            return false;
+        if (!await IsRepoOutOfScopeAsync(cwd, activeProfile, budget)) return false;
 
         DisabledSessions.Exclude(sessionId, config);
         return true;
     }
+
+    Task<bool> IsRepoOutOfScopeAsync(string? cwd, Profile? activeProfile, HookBudget budget) =>
+        RepoExclusion.IsOutOfScopeAsync(router, config, new JsonObject { ["cwd"] = cwd }.ToJsonString(),
+            activeProfile?.AllowedRepos, activeProfile?.ExcludedRepos, clock.Time, budget.Remaining);
 
     /// <summary>Muse documents 15 s for SessionEnd but <c>muse exec</c> kills the hook inside a second, so
     /// a session with a log never has its end posted from here: the hook writes the request it would have
@@ -352,14 +377,16 @@ sealed class MuseHookCommand(
             SessionStartMemoryHookSupport.ReasonFor(source), CallbackMayRepeat: false);
 
     async Task<string?> StartMemoryIndexTask(
-            string   sessionId,
-            string?  scopeRoot,
-            bool     disabled,
-            bool     guidelinesDisabled,
-            bool     flowsDisabled,
-            string?  source,
-            bool     wakeUpsWanted,
-            TimeSpan budget) {
+            string               sessionId,
+            string?              scopeRoot,
+            Profile?             activeProfile,
+            SessionStartAudience audience,
+            string?              source,
+            TimeSpan             budget) {
+        var disabled           = activeProfile?.DisableMemoryIndex is true || !audience.GetsDriverGuidance;
+        var guidelinesDisabled = activeProfile?.DisableSessionGuidelines is true;
+        var flowsDisabled      = SessionStartMemoryHookSupport.FlowsLaneDisabled(HarnessId.Muse, harnesses, audience: audience);
+
         if ((disabled && guidelinesDisabled && flowsDisabled) || string.IsNullOrWhiteSpace(scopeRoot)
          || budget <= TimeSpan.Zero || !HookHttp.IsPostable(Url))
             return null;
@@ -371,7 +398,7 @@ sealed class MuseHookCommand(
             return await new SessionStartMemoryOrchestrator(store, provider, clock.Time).GetFragmentAsync(
                 LifecycleFor(sessionId, source),
                 new SessionStartMemoryContextRequest(Url!, scopeRoot, disabled, budget, CancellationToken.None,
-                    GuidelinesDisabled: guidelinesDisabled, Vendor: HarnessId.Muse.VendorId, WakeUpsWanted: wakeUpsWanted, FlowsDisabled: flowsDisabled));
+                    GuidelinesDisabled: guidelinesDisabled, Vendor: HarnessId.Muse.VendorId, WakeUpsWanted: audience.GetsWakeUps, FlowsDisabled: flowsDisabled));
         } catch (Exception ex) when (ex is not OutOfMemoryException and not StackOverflowException) {
             return null;
         }

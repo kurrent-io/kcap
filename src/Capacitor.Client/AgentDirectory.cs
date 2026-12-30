@@ -77,7 +77,7 @@ public sealed class AgentDirectory : IAgentDirectory, IDisposable {
     public static readonly TimeSpan FinishedHold = TimeSpan.FromSeconds(90);
     readonly ITimer _graceExpiry;
     readonly IServerSessionsService? _sessions;
-    readonly object _lock = new();
+    readonly Lock _lock = new();
     readonly BehaviorSubject<bool> _onAppServer = new(false);
 
     IReadOnlyList<DaemonInfo> _daemons = [];
@@ -272,7 +272,7 @@ public sealed class AgentDirectory : IAgentDirectory, IDisposable {
     public (string Id, AgentOrigin Origin)? RowForSession(string sessionId) {
         var rows = _rows.Items.ToList();
         var daemon = ServerSessionRows(rows, _onAppServer.Value)
-            .Where(r => SessionIds.Canonical(r.SessionId) is { } own && (own == sessionId || SessionIds.ServerToken(own) == sessionId))
+            .Where(r => SessionIds.Listings(r.SessionId).Contains(sessionId))
             .OrderBy(r => r.Origin)
             .FirstOrDefault();
         if (daemon is not null) return (daemon.Id, daemon.Origin);
@@ -287,9 +287,8 @@ public sealed class AgentDirectory : IAgentDirectory, IDisposable {
     }
 
     void MarkFinished(string? sessionId) {
-        if (SessionIds.Canonical(sessionId) is not { } own) return;
         var now = _time.GetUtcNow().UtcDateTime;
-        foreach (var id in new[] { own, SessionIds.ServerToken(own) }) {
+        foreach (var id in SessionIds.Listings(sessionId)) {
             var (state, _) = StateFor(id).Transition([], null, false, false, now, observedFinished: true);
             StoreState(id, state);
         }
@@ -363,10 +362,10 @@ public sealed class AgentDirectory : IAgentDirectory, IDisposable {
     readonly Dictionary<string, RepoIdentity> _repoByPath = new(StringComparer.Ordinal);
 
     RepoIdentity RepoFor(string? repoPath) {
-        if (repoPath is not { Length: > 0 } path) return RepoIdentity.NoRepository;
-        if (_repoByPath.TryGetValue(path, out var cached)) return cached;
-        var resolved = _repoIdentity.ForLocalRoot(PlatformPaths.Normalize(_resolveLocalRepoRoot(path)));
-        _repoByPath[path] = resolved;
+        if (repoPath is not { Length: > 0 }) return RepoIdentity.NoRepository;
+        if (_repoByPath.TryGetValue(repoPath, out var cached)) return cached;
+        var resolved = _repoIdentity.ForLocalRoot(PlatformPaths.Normalize(_resolveLocalRepoRoot(repoPath)));
+        _repoByPath[repoPath] = resolved;
         return resolved;
     }
 
@@ -519,12 +518,7 @@ public sealed class AgentDirectory : IAgentDirectory, IDisposable {
         bool? Ownership(RepoSessionDto dto, string sid) =>
             unpaged.Contains(sid) && !mine.Contains(sid) ? ViewerOwns(dto) : OwnerIsViewer(dto, mine.Contains(sid));
         bool Matchable(AgentRow row) => row.Origin == AgentOrigin.Local ? localMatchable : registryMatchable;
-        string? ListedId(AgentRow row) {
-            if (SessionIds.Canonical(row.SessionId) is not { } own) return null;
-            if (listed.ContainsKey(own)) return own;
-            var token = SessionIds.ServerToken(own);
-            return listed.ContainsKey(token) ? token : null;
-        }
+        string? ListedId(AgentRow row) => SessionIds.Listings(row.SessionId).FirstOrDefault(listed.ContainsKey);
         var listedIdOf = new Dictionary<string, string?>(StringComparer.Ordinal);
         foreach (var row in next) if (row.Origin is AgentOrigin.Local or AgentOrigin.Remote) listedIdOf[row.Key] = ListedId(row);
         if (localMatchable)
@@ -539,7 +533,7 @@ public sealed class AgentDirectory : IAgentDirectory, IDisposable {
             var metadata = listedIdOf.GetValueOrDefault(row.Key) is { } listedSid ? listed.GetValueOrDefault(listedSid) : null;
             var daemonBranch = row.Origin == AgentOrigin.Local ? _localAgents.FirstOrDefault(a => a.Id == row.Id)?.Branch : null;
             var checkout = HostedSessionCheckout.Capture(StateFor(own).Checkout, row, daemonBranch, metadata?.Branch);
-            foreach (var id in new[] { own, SessionIds.ServerToken(own) })
+            foreach (var id in SessionIds.Listings(row.SessionId))
                 StoreState(id, StateFor(id) with { Checkout = checkout });
         }
 

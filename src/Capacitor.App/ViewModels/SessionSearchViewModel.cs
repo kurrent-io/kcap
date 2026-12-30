@@ -207,7 +207,7 @@ public sealed class SessionSearchViewModel : ReactiveObject, IDisposable {
         var hit = _intentHit;
         _intent = null;
         _intentHit = null;
-        if (hit is not null) hit.IsOpening = false;
+        hit?.IsOpening = false;
         cts?.Cancel();
     }
 
@@ -315,8 +315,7 @@ public sealed class SessionSearchViewModel : ReactiveObject, IDisposable {
         var cts = _inFlight;
         _inFlight = null;
         IsLoading = false;
-        if (cts is null) return;
-        cts.Cancel();
+        cts?.Cancel();
     }
 
     void SetState(SearchListState state, string? message = null) {

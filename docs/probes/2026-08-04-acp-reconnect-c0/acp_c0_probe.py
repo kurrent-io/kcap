@@ -100,7 +100,9 @@ class AcpClient:
         self.proc = await asyncio.create_subprocess_exec(
             *self.argv, cwd=self.cwd, env=env,
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
-            stderr=stderr_f, start_new_session=True)
+            stderr=stderr_f, start_new_session=True,
+            # Kiro's v3 engine sends frames past asyncio's 64 KiB default, which ends the reader.
+            limit=64 * 1024 * 1024)
         self.reader_task = asyncio.create_task(self._read_loop())
         self.record("mark", {"event": "spawned", "pid": self.proc.pid, "argv": self.argv})
 

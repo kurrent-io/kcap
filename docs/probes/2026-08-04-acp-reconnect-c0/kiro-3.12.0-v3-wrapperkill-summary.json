@@ -1,0 +1,186 @@
+{
+  "vendor": "kiro",
+  "argv": [
+    "kiro-cli",
+    "acp"
+  ],
+  "started": "2026-12-17T21:08:25.080893+00:00",
+  "notes": [
+    "initialize ok; loadSession=True",
+    "session/new ok; sessionId=sess_4f24cded-7615-4eba-9e01-a22fca62875c",
+    "turns A/B/C stopReasons: end_turn/end_turn/end_turn",
+    "SIGKILL fired after 3 live chunks of turn D",
+    "session/load ok=True err=None",
+    "post-load prompt ok=True"
+  ],
+  "load_session_advertised": true,
+  "agent_capabilities": {
+    "loadSession": true,
+    "promptCapabilities": {
+      "image": true,
+      "embeddedContext": true
+    },
+    "mcpCapabilities": {
+      "http": true,
+      "sse": true
+    },
+    "sessionCapabilities": {
+      "list": {},
+      "close": {},
+      "delete": {},
+      "fork": {
+        "_meta": {
+          "kiro": {
+            "messageId": true
+          }
+        }
+      }
+    }
+  },
+  "session_id": "sess_4f24cded-7615-4eba-9e01-a22fca62875c",
+  "turn_a_stop": "end_turn",
+  "turn_b_stop": "end_turn",
+  "turn_c_stop": "end_turn",
+  "kill_fired_after_chunks": 3,
+  "turn_d_response_after_kill": false,
+  "post_load_prompt_ok": true,
+  "replay_load_ok": true,
+  "replay_load_error": null,
+  "ended": "2026-12-17T21:08:43.197373+00:00",
+  "interrupted_turn_replay_shape": "user_plus_3_agent_updates",
+  "live_analysis": {
+    "kinds": {
+      "config_option_update": 1,
+      "session_info_update": 59,
+      "agent_message_chunk": 6,
+      "tool_call": 2,
+      "tool_call_update": 6
+    },
+    "keys_by_kind": {
+      "config_option_update": [
+        "configOptions",
+        "sessionUpdate"
+      ],
+      "session_info_update": [
+        "_meta",
+        "sessionUpdate",
+        "title"
+      ],
+      "agent_message_chunk": [
+        "_meta",
+        "content",
+        "sessionUpdate"
+      ],
+      "tool_call": [
+        "_meta",
+        "kind",
+        "rawInput",
+        "sessionUpdate",
+        "status",
+        "title",
+        "toolCallId"
+      ],
+      "tool_call_update": [
+        "_meta",
+        "content",
+        "rawInput",
+        "rawOutput",
+        "sessionUpdate",
+        "status",
+        "title",
+        "toolCallId"
+      ]
+    },
+    "msgid_values": {},
+    "tool_call_ids": [
+      "run_command_call_7d593219-aec7-406d-879a-ecbcac9fab46",
+      "run_command_call_725f92e0-736b-4383-ac00-80b56d354ad8"
+    ]
+  },
+  "replay_analysis": {
+    "kinds": {
+      "available_commands_update": 2,
+      "user_message_chunk": 4,
+      "session_info_update": 36,
+      "agent_message_chunk": 4,
+      "tool_call": 2,
+      "tool_call_update": 2,
+      "config_option_update": 1
+    },
+    "keys_by_kind": {
+      "available_commands_update": [
+        "availableCommands",
+        "sessionUpdate"
+      ],
+      "user_message_chunk": [
+        "_meta",
+        "content",
+        "sessionUpdate"
+      ],
+      "session_info_update": [
+        "_meta",
+        "sessionUpdate"
+      ],
+      "agent_message_chunk": [
+        "_meta",
+        "content",
+        "sessionUpdate"
+      ],
+      "tool_call": [
+        "_meta",
+        "kind",
+        "rawInput",
+        "sessionUpdate",
+        "status",
+        "title",
+        "toolCallId"
+      ],
+      "tool_call_update": [
+        "_meta",
+        "content",
+        "kind",
+        "rawOutput",
+        "sessionUpdate",
+        "status",
+        "title",
+        "toolCallId"
+      ],
+      "config_option_update": [
+        "configOptions",
+        "sessionUpdate"
+      ]
+    },
+    "msgid_values": {},
+    "tool_call_ids": [
+      "run_command_call_7d593219-aec7-406d-879a-ecbcac9fab46",
+      "run_command_call_725f92e0-736b-4383-ac00-80b56d354ad8"
+    ],
+    "user_chunks": [
+      "Reply with exactly: alpha",
+      "Reply with exactly: alpha",
+      "Run the shell command `echo kcap-probe-c0` and then reply with exactly: tool-don",
+      "Count from 1 to 40, one number per line. Do not use any tools for the counting. "
+    ],
+    "after_response_conversation": 0,
+    "trailer_kinds_after_response": [
+      "session_info_update",
+      "config_option_update",
+      "available_commands_update",
+      "session_info_update",
+      "session_info_update",
+      "session_info_update",
+      "session_info_update",
+      "session_info_update",
+      "session_info_update",
+      "session_info_update",
+      "session_info_update",
+      "session_info_update",
+      "session_info_update",
+      "session_info_update",
+      "session_info_update",
+      "session_info_update"
+    ]
+  },
+  "live_vs_replay_msgid_overlap": {},
+  "tool_call_id_overlap": 2
+}

@@ -75,7 +75,7 @@ public sealed class HandoffDrafts : IDisposable {
             var now = _time.GetUtcNow();
             if (_recentFailures.Remove(id, out var failure) && now - failure.At <= PendingTtl) {
                 StoreFailed(sourceSessionId, Failed(draft, failure.Reason, resume));
-                if (resume && !HandoffFailureText.RefusesOnlyForNow(failure.Reason)) _resumeFailed.Add(sourceSessionId);
+                if (resume && HandoffFailureText.RulesOutResume(failure.Reason, launchAccepted: true)) _resumeFailed.Add(sourceSessionId);
                 return HandoffHold.AlreadyFailed;
             }
             var held = _pending[id] = new Held(sourceSessionId, draft, now, onFailed, resume);
@@ -215,7 +215,7 @@ public sealed class HandoffDrafts : IDisposable {
                 var failed = Failed(held.Draft, failure.Reason, held.Resume);
                 var worded = failed.Error!;
                 StoreFailed(held.SourceSessionId, failed);
-                if (held.Resume && !HandoffFailureText.RefusesOnlyForNow(failure.Reason)) _resumeFailed.Add(held.SourceSessionId);
+                if (held.Resume && HandoffFailureText.RulesOutResume(failure.Reason, launchAccepted: true)) _resumeFailed.Add(held.SourceSessionId);
                 return () => {
                     _directory?.RemovePlaceholder(id);
                     held.OnFailed?.Invoke(worded);
@@ -237,7 +237,7 @@ public sealed class HandoffDrafts : IDisposable {
     }
 
     static HandoffDraft Failed(HandoffDraft draft, string reason, bool resume) =>
-        draft with { Error = resume ? HandoffFailureText.ResumeFallback(reason) : HandoffFailureText.For(reason) };
+        draft with { Error = resume ? HandoffFailureText.ForResume(reason, launchAccepted: true) : HandoffFailureText.For(reason) };
 
     bool RowExists(string id) =>
         _directory?.Rows.Items.Any(r => r is { IsPlaceholder: false, Origin: AgentOrigin.Local } && Key(r.Id) == id) == true;

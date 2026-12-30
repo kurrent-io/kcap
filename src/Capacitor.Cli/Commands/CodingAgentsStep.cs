@@ -36,7 +36,7 @@ internal static class CodingAgentsStep {
             // skip flag into something that writes MCP config would be a silent reversal.
             bool ToolsIndependentOfCapture = false,
             bool SkipMistralVibe = false, bool SkipMistralVibeMcp = false, bool SkipGrok = false,
-            bool SkipMuse = false, bool SkipCopilotToolSearch = false, bool SkipMuseMcp = false);
+            bool SkipMuse = false, bool SkipCopilotToolSearch = false, bool SkipGrokMcp = false, bool SkipMuseMcp = false);
 
     /// <param name="ClaudeHooksViaPowerShell">Windows with no Git Bash Claude can find: Claude then starts every shell-form
     /// hook through PowerShell, whose start-up alone can spend a short hook's whole time limit.</param>
@@ -80,6 +80,7 @@ internal static class CodingAgentsStep {
             string  VibeConfigPath = "",
             string  GrokHooksPath = "",
             string  CopilotSettingsPath = "",
+            string  GrokConfigPath = "",
             string  MuseSettingsPath = ""
         );
 
@@ -121,6 +122,7 @@ internal static class CodingAgentsStep {
             Func<string /*skillsDir*/, IReadOnlySet<string>>?        ReadAgentSkillsConsumers = null,
             Func<SettingsEdit>?                                      EnableCopilotToolSearch = null,
             Action<string /*skillsDir*/, IEnumerable<string>>?       WriteAgentSkillsConsumers = null,
+            Func<TomlConfigFile.Outcome>?                            RegisterGrokMcp = null,
             Func<string?>?                                           OpenCodeVersion = null
         );
 
@@ -158,6 +160,7 @@ internal static class CodingAgentsStep {
             bool GrokHooksInstalled = false,
             bool MuseHooksInstalled = false,
             bool CopilotToolSearchEnabled = false,
+            bool GrokMcpRegistered = false,
             bool MuseMcpRegistered = false
         ) {
         /// <summary>Files an installer found already current. Their harness still counts as installed; the files are
@@ -206,7 +209,7 @@ internal static class CodingAgentsStep {
             Add(true, PluginCommand.KiroSettingsPathFor(p.KiroHooksPath));
         Add(r.KiroMcpRegistered, p.KiroMcpPath);
         Add(r.KiroSkillsInstalled, p.KiroSkillsDir);
-        Add(r.KiroCrewHookInstalled, p.KiroCrewHookScript);
+        Add(Wrote(r.KiroCrewHookInstalled, p.KiroCrewHookScript), p.KiroCrewHookScript);
         Add(r.KiroCrewSkillsInstalled, p.KiroCrewSkillsDir);
         Add(Wrote(r.PiExtensionInstalled, p.PiExtensionPath), p.PiExtensionPath);
         Add(Wrote(r.PiMcpInstalled, p.PiMcpExtensionPath), p.PiMcpExtensionPath);
@@ -223,6 +226,7 @@ internal static class CodingAgentsStep {
         Add(Wrote(r.VibeHooksInstalled, p.VibeHooksPath), p.VibeHooksPath);
         Add(r.VibeMcpRegistered, p.VibeConfigPath);
         Add(Wrote(r.GrokHooksInstalled, p.GrokHooksPath), p.GrokHooksPath);
+        Add(r.GrokMcpRegistered, p.GrokConfigPath);
         Add(Wrote(r.MuseHooksInstalled, p.MuseSettingsPath) || r.MuseMcpRegistered, p.MuseSettingsPath);
 
         return paths;
@@ -245,7 +249,7 @@ internal static class CodingAgentsStep {
         // decline (or a no-agents machine) guarantees zero artifact mutations. See
         // SetupDecisions.DecideInstallAgents for how SetupCommand derives InstallAgents.
         if (detected is { Claude: false, Codex: false, Cursor: false, Copilot: false, Gemini: false, Kiro: false, Pi: false, OpenCode: false, Antigravity: false, Vibe: false, Grok: false, Muse: false }) {
-            writeLine("  [yellow]⚠ No supported agent CLI detected.[/] Install Claude Code, Codex CLI, Cursor, Copilot CLI, Gemini CLI, Kiro CLI, Pi, OpenCode, Antigravity, Mistral Vibe, Grok, or Muse Code to start storing sessions.");
+            writeLine("  [yellow]⚠ No supported agent CLI detected.[/] Install Claude Code, Codex CLI, Cursor, Copilot CLI, Gemini CLI, Kiro CLI, Pi, OpenCode, Antigravity, Mistral Vibe, Grok Build, or Muse Code to start storing sessions.");
             writeLine("  [dim]· For Copilot in VS Code, open VS Code once and run setup again.[/]");
 
             return Task.FromResult(new Result(false, false, false, false, false));
@@ -258,7 +262,7 @@ internal static class CodingAgentsStep {
         }
 
         var unchanged = new HashSet<string>(StringComparer.Ordinal);
-        installers = Tracking(installers, unchanged);
+        installers = Tracking(installers, unchanged, paths);
 
         var claudeInstalled       = HandleClaude(options, detected, paths, installers, writeLine);
         var codexHooksInstalled   = HandleCodexHooks(options, detected, paths, installers, writeLine);
@@ -305,6 +309,7 @@ internal static class CodingAgentsStep {
         var vibeHooksInstalled    = HandleVibeHooks(options, detected, paths, installers, writeLine, out var vibeTools);
         var vibeMcpRegistered     = HandleVibeMcp(options, paths, installers, writeLine, vibeTools);
         var grokHooksInstalled    = HandleGrokHooks(options, detected, paths, installers, writeLine);
+        var grokMcpRegistered      = HandleGrokMcp(options, detected, paths, installers, writeLine);
         var museHooksInstalled    = HandleMuseHooks(options, detected, paths, installers, writeLine, out var museTools);
         var museMcpRegistered     = HandleMuseMcp(options, paths, installers, writeLine, museTools);
 
@@ -355,6 +360,7 @@ internal static class CodingAgentsStep {
                 VibeHooksInstalled: vibeHooksInstalled,
                 VibeMcpRegistered: vibeMcpRegistered,
                 GrokHooksInstalled: grokHooksInstalled,
+                GrokMcpRegistered: grokMcpRegistered,
                 MuseHooksInstalled: museHooksInstalled,
                 MuseMcpRegistered: museMcpRegistered
             ) { UnchangedPaths = unchanged }
@@ -362,7 +368,7 @@ internal static class CodingAgentsStep {
     }
 
     /// <summary>Notes the path of every install that found its file already current.</summary>
-    static Installers Tracking(Installers i, ISet<string> unchanged) {
+    static Installers Tracking(Installers i, ISet<string> unchanged, Paths paths) {
         SettingsEdit Note(SettingsEdit edit, string path) {
             if (edit == SettingsEdit.Unchanged) unchanged.Add(path);
 
@@ -379,6 +385,12 @@ internal static class CodingAgentsStep {
             InstallCopilotHooks      = Wrap(i.InstallCopilotHooks)!,
             InstallGeminiHooks       = Wrap(i.InstallGeminiHooks)!,
             InstallKiroHooks         = Wrap(i.InstallKiroHooks),
+            InstallKiroCrewHook      = i.InstallKiroCrewHook is not { } installCrew ? null : () => {
+                var outcome = installCrew();
+                if (outcome == KiroCrewHookInstaller.Outcome.Unchanged) unchanged.Add(paths.KiroCrewHookScript);
+
+                return outcome;
+            },
             InstallPiExtension       = Wrap(i.InstallPiExtension),
             InstallOpenCodeExtension = Wrap(i.InstallOpenCodeExtension),
             InstallAntigravityHooks  = Wrap(i.InstallAntigravityHooks),
@@ -394,8 +406,10 @@ internal static class CodingAgentsStep {
     static string AlreadyInstalledLine(string what) => $"  [dim]· {what} already installed — no change needed[/]";
 
     /// <summary>Names only what the skip flags leave to install, so the line never promises a skipped part.</summary>
-    internal static string KiroCliMissingLine(bool skipMcp, bool skipSkills) =>
-        "kiro-cli is not on PATH, so kcap cannot make its agent your default: Kiro CLI sessions are not recorded."
+    internal static string KiroCliMissingLine(bool skipMcp, bool skipSkills, bool hasCrew) =>
+        hasCrew
+            ? "kiro-cli is not on PATH, so Kiro CLI sessions are not stored. If you install it later, run: kcap plugin install --kiro."
+            : "kiro-cli is not on PATH, so kcap cannot make its agent your default: Kiro CLI sessions are not stored."
       + (skipMcp, skipSkills) switch {
             (false, false) => " MCP servers and skills are still installed.",
             (false, true)  => " MCP servers are still installed.",
@@ -455,7 +469,7 @@ internal static class CodingAgentsStep {
 
         // An agent already cloned needs no kiro-cli to refresh.
         if (!detected.KiroCli && !File.Exists(paths.KiroHooksPath)) {
-            writeLine($"  [dim]· {Markup.Escape(KiroCliMissingLine(options.SkipKiroMcp, options.SkipKiroSkills))}[/]");
+            writeLine($"  [dim]· {Markup.Escape(KiroCliMissingLine(options.SkipKiroMcp, options.SkipKiroSkills, hasCrew: installers.InstallKiroCrewHook is not null))}[/]");
 
             return false;
         }
@@ -463,7 +477,7 @@ internal static class CodingAgentsStep {
         var edit = installers.InstallKiroHooks?.Invoke(paths.KiroHooksPath) ?? SettingsEdit.Failed;
 
         if (!Installed(edit)) {
-            writeLine("  [yellow]⚠[/] Could not set up the Kiro agent hooks (needs kiro-cli on PATH to clone your default agent; the clone or default-agent update may have failed).");
+            writeLine($"  [yellow]⚠[/] Could not set up the Kiro agent hooks, so kiro-cli sessions are not stored. {Markup.Escape(PluginCommand.KiroSignInHint)}");
 
             return false;
         }
@@ -533,12 +547,10 @@ internal static class CodingAgentsStep {
             case KiroCrewHookInstaller.Outcome.Unchanged:
                 writeLine("  [dim]· Kiro Crew hook already installed — no change needed[/]");
 
-                return false;
+                return true;
             case KiroCrewHookInstaller.Outcome.Unowned:
                 writeLine($"  [yellow]⚠[/] {script} exists and was not written by kcap — left alone, so Kiro Crew sessions are not recorded.");
 
-                return false;
-            case KiroCrewHookInstaller.Outcome.Unsupported:
                 return false;
             default:
                 writeLine($"  [yellow]⚠[/] Could not write the Kiro Crew hook to {script}.");
@@ -840,22 +852,24 @@ internal static class CodingAgentsStep {
             Action<string>     writeLine
         ) {
         if (!detected.Grok) {
-            writeLine("  [dim]· Grok not detected — skipping[/]");
+            writeLine("  [dim]· Grok Build not detected — skipping[/]");
 
             return false;
         }
 
-        writeLine("  [green]✓[/] Grok detected");
+        writeLine("  [green]✓[/] Grok Build detected");
 
         if (options.SkipGrok) {
-            writeLine("  [dim]· Grok hooks skipped by flag[/]");
+            writeLine(options.ToolsIndependentOfCapture && !options.SkipGrokMcp
+                ? "  [dim]· Grok Build capture declined — registering the MCP servers only[/]"
+                : "  [dim]· Grok Build hooks skipped[/]");
 
             return false;
         }
 
         // The hook file names the bare "kcap hook --grok" command, so Grok must find kcap on PATH.
         if (!installers.CapacitorOnPath()) {
-            writeLine("  [yellow]⚠[/] Grok hooks not installed — 'kcap' is not on PATH.");
+            writeLine("  [yellow]⚠[/] Grok Build hooks not installed — 'kcap' is not on PATH.");
             writeLine("    [dim]" + Markup.Escape(InstallProvenance.NotOnPathHint()) + "[/]");
 
             return false;
@@ -864,16 +878,16 @@ internal static class CodingAgentsStep {
         var edit = installers.InstallGrokHooks?.Invoke(paths.GrokHooksPath) ?? SettingsEdit.Failed;
 
         if (!Installed(edit)) {
-            writeLine($"  [yellow]⚠[/] Could not write Grok hooks to {Markup.Escape(paths.GrokHooksPath)}.");
+            writeLine($"  [yellow]⚠[/] Could not write Grok Build hooks to {Markup.Escape(paths.GrokHooksPath)}.");
 
             return false;
         }
 
         if (edit == SettingsEdit.Unchanged) {
-            writeLine(AlreadyInstalledLine("Grok hooks"));
+            writeLine(AlreadyInstalledLine("Grok Build hooks"));
         } else {
-            writeLine($"  [green]✓[/] Grok hooks installed ({Markup.Escape(paths.GrokHooksPath)})");
-            writeLine("  [dim]  Note: Grok loads hooks at startup — restart any running grok session to pick them up.[/]");
+            writeLine($"  [green]✓[/] Grok Build hooks installed ({Markup.Escape(paths.GrokHooksPath)})");
+            writeLine("  [dim]  Note: Grok Build loads hooks at startup — restart any running Grok Build session to pick them up.[/]");
         }
 
         return true;
@@ -902,6 +916,23 @@ internal static class CodingAgentsStep {
             default:
                 writeLine($"  [yellow]⚠[/] Could not register Vibe MCP servers in {configPath} — see README to add them manually.");
 
+                return false;
+        }
+    }
+
+    static bool HandleGrokMcp(Options options, DetectedAgents detected, Paths paths, Installers installers, Action<string> writeLine) {
+        if (!detected.Grok || options.SkipGrokMcp || (options.SkipGrok && !options.ToolsIndependentOfCapture)
+            || installers.RegisterGrokMcp is not { } register) return false;
+
+        var configPath = Markup.Escape(paths.GrokConfigPath);
+        switch (register()) {
+            case TomlConfigFile.Outcome.Updated:
+                writeLine($"  [green]✓[/] Grok Build MCP servers registered ([dim]{configPath}[/]). Restart Grok Build to load them.");
+                return true;
+            case TomlConfigFile.Outcome.Failed:
+                writeLine($"  [yellow]⚠[/] Could not register Grok Build MCP servers in {configPath}.");
+                return false;
+            default:
                 return false;
         }
     }
@@ -1402,7 +1433,7 @@ internal static class CodingAgentsStep {
             Pi       = detected.Pi && !options.SkipPiMcp,
             OpenCode = detected.OpenCode && !options.SkipOpenCodeMcp,
             Vibe     = detected.Vibe && !options.SkipMistralVibeMcp,
-            Grok     = detected.Grok && !options.SkipGrok,
+            Grok     = detected.Grok && !options.SkipGrokMcp,
             Muse     = detected.Muse && !options.SkipMuseMcp
         };
     }
@@ -1447,7 +1478,7 @@ internal static class CodingAgentsStep {
         // Every reader discovers the whole folder, so one left out still sees what the others asked for.
         var leftOut = SharedSkillsReaders(detected).Except(readers).ToList();
         if (leftOut.Count > 0)
-            writeLine($"    [dim]{Markup.Escape(string.Join(", ", leftOut.Select(HarnessRegistry.LabelOf)))} "
+            writeLine($"    [dim]{Markup.Escape(string.Join(", ", leftOut.Select(HarnessRegistry.NameOf)))} "
                     + $"{(leftOut.Count == 1 ? "reads" : "read")} the same shared folder, so the kcap skills stay visible there too.[/]");
 
         return installed.Value;

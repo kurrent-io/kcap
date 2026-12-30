@@ -39,7 +39,7 @@ public static class AttachedAgentCopy {
         "delivered"          => Delivered,
         "unconfirmed"        => DeliveryUnknown,
         // A reason with a space is the daemon's own sentence, shown as it stands.
-        "rejected"           => reason is { Length: > 0 } prose && prose.Contains(' ') ? prose : reason switch {
+        "rejected"           => reason is { Length: > 0 } && reason.Contains(' ') ? reason : reason switch {
             "stopped"                 => "Not delivered, the session was interrupted",
             "command"                 => "Not delivered, commands can only be run in the session itself",
             "unconfirmed"             => "Not delivered, an earlier message's delivery is still unknown",

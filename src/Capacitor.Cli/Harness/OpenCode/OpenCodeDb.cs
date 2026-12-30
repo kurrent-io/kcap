@@ -33,20 +33,12 @@ internal sealed record OpenCodeSessionRow(
 internal sealed class OpenCodeDb : IDisposable {
     readonly SqliteConnection _conn;
 
-    // Runs before the instance ctor's first SqliteConnection, and so before the bundle's first e_sqlite3 P/Invoke.
-    static OpenCodeDb() => SqliteNativeResolver.Register();
-
     readonly bool _v1;
     readonly bool _v2;
     readonly bool _v2Parts;
 
     public OpenCodeDb(string dbPath) {
-        _conn = new SqliteConnection(new SqliteConnectionStringBuilder {
-            DataSource = dbPath,
-            Mode       = SqliteOpenMode.ReadOnly,
-            Cache      = SqliteCacheMode.Private,
-        }.ToString());
-        _conn.Open();
+        _conn = SqliteReadOnly.Open(dbPath, timeoutSeconds: 30);
 
         var tables = Tables();
         _v1      = tables.Contains("session") && tables.Contains("message") && tables.Contains("part");
@@ -397,7 +389,7 @@ internal sealed class OpenCodeDb : IDisposable {
                 if (curId is not null) yield return BuildV2Line(curId, curType, curData, parts!);
                 (curId, curType, curData, parts) = (id, r.GetString(1), r.GetString(2), new JsonArray());
             }
-            if (!r.IsDBNull(3)) parts!.Add((JsonNode?)JsonNode.Parse(r.GetString(3)));
+            if (!r.IsDBNull(3)) parts!.Add(JsonNode.Parse(r.GetString(3)));
         }
         if (curId is not null) yield return BuildV2Line(curId, curType, curData, parts!);
     }

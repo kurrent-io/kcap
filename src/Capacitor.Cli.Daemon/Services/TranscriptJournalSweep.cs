@@ -47,12 +47,55 @@ internal sealed class TranscriptJournalSweep(
                 ct.ThrowIfCancellationRequested();
                 await TrySweepAsync(path, cutoff, ct).ConfigureAwait(false);
             }
+
+            foreach (var path in Directory.EnumerateFiles(dir, "*.jsonl.*.tmp")) {
+                ct.ThrowIfCancellationRequested();
+                await TrySweepCopyAsync(path, ct).ConfigureAwait(false);
+            }
+
+            var sessions = Path.Combine(dir, "sessions");
+            if (Directory.Exists(sessions))
+                foreach (var path in Directory.EnumerateFiles(sessions)) {
+                    ct.ThrowIfCancellationRequested();
+                    TrySweepSessionName(path, cutoff);
+                }
         } catch (OperationCanceledException) when (ct.IsCancellationRequested) {
         } catch (Exception ex) {
             logger.LogWarning(ex, "Transcript journal sweep: enumeration failed");
         } finally {
             Interlocked.Exchange(ref _running, 0);
             Interlocked.Increment(ref _finished);
+        }
+    }
+
+    // A journal's copy is made under that journal's lock and moved into place before it is released, so one still on
+    // disk under the lock is a copy its daemon died part-way through. Its time is the copied journal's, so age says nothing.
+    async Task TrySweepCopyAsync(string path, CancellationToken ct) {
+        var name = Path.GetFileName(path);
+        if (!IsJournalCopy(name)) return;
+
+        try {
+            using var lease = await _locks.AcquireAsync(Path.Combine(Path.GetDirectoryName(path)!, name[..70]), TranscriptJournal.LockBound, ct).ConfigureAwait(false);
+            if (lease is null) return;
+            File.Delete(path);
+        } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
+            logger.LogWarning(ex, "Transcript journal sweep: skipped {Path}", path);
+        }
+    }
+
+    // <64 hex>.jsonl.<32 hex>.tmp, the only name a journal's copy is staged under.
+    static bool IsJournalCopy(string name) =>
+        name.Length == 107 && name[64..71] == ".jsonl." && name[103..] == ".tmp"
+     && name[..64].All(char.IsAsciiHexDigitLower) && name[71..103].All(char.IsAsciiHexDigitLower);
+
+    void TrySweepSessionName(string path, DateTimeOffset cutoff) {
+        try {
+            if (File.GetLastWriteTimeUtc(path) >= cutoff.UtcDateTime) return;
+            // Kept while the journal it names is: a session running past the retention still resumes into it.
+            if (TranscriptJournal.NamedBy(stateDir, path) is { } journal && File.Exists(journal)) return;
+            File.Delete(path);
+        } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
+            logger.LogWarning(ex, "Transcript journal sweep: skipped {Path}", path);
         }
     }
 

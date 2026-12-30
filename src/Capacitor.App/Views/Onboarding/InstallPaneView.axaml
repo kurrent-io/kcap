@@ -10,7 +10,7 @@
     <StackPanel Spacing="14">
         <Border Classes="onboardingWarning" IsVisible="{Binding RefusalVisible}">
             <Grid ColumnDefinitions="Auto,*" ColumnSpacing="9">
-                <icons:AppIcon Kind="TriangleAlert" Size="14" VerticalAlignment="Top" Margin="0,2,0,0"
+                <icons:AppIcon Kind="TriangleExclamationPoint" Size="14" VerticalAlignment="Top" Margin="0,2,0,0"
                                Foreground="{StaticResource KcapWarningBrush}" />
                 <TextBlock Grid.Column="1" x:Name="RefusalText" Classes="onboardingBody" TextWrapping="Wrap"
                            Text="{Binding RefusalMessage}" />
@@ -30,7 +30,7 @@
 
         <Border Classes="onboardingWarning" IsVisible="{Binding ClientProblemVisible}">
             <Grid ColumnDefinitions="Auto,*" ColumnSpacing="9">
-                <icons:AppIcon Kind="TriangleAlert" Size="14" VerticalAlignment="Top" Margin="0,2,0,0"
+                <icons:AppIcon Kind="TriangleExclamationPoint" Size="14" VerticalAlignment="Top" Margin="0,2,0,0"
                                Foreground="{StaticResource KcapWarningBrush}" />
                 <StackPanel Grid.Column="1" Spacing="8">
                     <TextBlock x:Name="ClientProblemText" Classes="onboardingBody" TextWrapping="Wrap"
@@ -42,7 +42,7 @@
         </Border>
 
         <Border Classes="onboardingCard" IsVisible="{Binding ChoiceVisible}">
-            <icons:SearchChoiceView DataContext="{Binding Search}" />
+            <icons:SearchChoiceView Classes="setupChoice" DataContext="{Binding Search}" />
         </Border>
 
         <Border Classes="onboardingCallout" IsVisible="{Binding WindowsServiceVisible}">
@@ -131,7 +131,7 @@
 
         <Border Classes="onboardingWarning" IsVisible="{Binding FailureVisible}">
             <Grid ColumnDefinitions="Auto,*" ColumnSpacing="9">
-                <icons:AppIcon Kind="TriangleAlert" Size="14" VerticalAlignment="Top" Margin="0,2,0,0"
+                <icons:AppIcon Kind="TriangleExclamationPoint" Size="14" VerticalAlignment="Top" Margin="0,2,0,0"
                                Foreground="{StaticResource KcapDangerBrush}" />
                 <StackPanel Grid.Column="1" Spacing="8">
                     <TextBlock Classes="onboardingLabel" FontSize="{StaticResource KcapFontSizeSmall}" Text="{x:Static vm:InstallStepViewModel.LockedText}"

@@ -1,4 +1,5 @@
 using Capacitor.Cli.Core;
+using Capacitor.Cli.Core.Files;
 using Capacitor.Cli.Core.Handoff;
 using Capacitor.Cli.Core.LocalIpc;
 
@@ -184,6 +185,16 @@ public sealed class ScriptedLocalControlOps : ILocalControlOps {
 
     public Task<IReadOnlyList<HostedAgentCommand>> ListCommandsAsync(string agentId, CancellationToken ct) =>
         Task.FromResult(ListCommands?.Invoke(agentId) ?? []);
+
+    public Func<CommandsQueryDto, CommandsQueryReplyDto>? QueryCommands { get; set; }
+
+    public Task<CommandsQueryReplyDto> QueryCommandsAsync(CommandsQueryDto query, CancellationToken ct) =>
+        Task.FromResult(QueryCommands?.Invoke(query) ?? new CommandsQueryReplyDto([], AgentLookupIpc.NotReported));
+
+    public Func<FilesQueryDto, FileSearchResult>? QueryFiles { get; set; }
+
+    public Task<FileSearchResult> QueryFilesAsync(FilesQueryDto query, CancellationToken ct) =>
+        Task.FromResult(QueryFiles?.Invoke(query) ?? new FileSearchResult([], null));
 
     public Task<DaemonSettingsAckDto> PutDaemonSettingsAsync(DaemonSettingsPutDto put, CancellationToken ct) {
         Record(_putSettingsPayloads, put, ref _putSettingsCalls);

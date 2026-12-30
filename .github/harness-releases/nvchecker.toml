@@ -2,7 +2,8 @@
 # same name in changelogs.json. npm packages go through dist-tags because nvchecker's npm source reads only the
 # first 1 KiB of the package document, which a package with many tags overruns.
 [__config__]
-oldver = "seen.json"
+# nvchecker writes newver only when oldver is set too, and cannot read seen.json's release dates.
+oldver = "unused.json"
 newver = "latest.json"
 
 ["Claude Code"]
@@ -17,8 +18,8 @@ regex = '"latest":\s*"([^"]+)"'
 
 ["Cursor CLI"]
 source = "regex"
-url = "https://formulae.brew.sh/api/cask/cursor-cli.json"
-regex = '"version":\s*"([^"]+)"'
+url = "https://cursor.com/install"
+regex = 'downloads\.cursor\.com/lab/([^/]+)/'
 
 ["Copilot CLI"]
 source = "regex"
@@ -32,7 +33,7 @@ regex = '"latest":\s*"([^"]+)"'
 
 ["Kiro CLI"]
 source = "regex"
-url = "https://formulae.brew.sh/api/cask/kiro-cli.json"
+url = "https://prod.download.cli.kiro.dev/stable/latest/manifest.json"
 regex = '"version":\s*"([^"]+)"'
 
 ["Pi"]
@@ -59,7 +60,12 @@ use_latest_release = true
 source = "pypi"
 pypi = "mistral-vibe"
 
-["Grok"]
+["Grok Build"]
+source = "regex"
+url = "https://x.ai/cli/unified/latest"
+regex = '^(\d[^\s]*)'
+
+["Grok Build (legacy 1.x)"]
 source = "regex"
 url = "https://registry.npmjs.org/-/package/@xai-official/grok/dist-tags"
 regex = '"latest":\s*"([^"]+)"'

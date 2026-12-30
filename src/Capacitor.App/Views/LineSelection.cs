@@ -18,8 +18,8 @@ public static class LineSelection {
         _installed = true;
         // Tunnel: both controls select everything in their own bubbling class handler, which a
         // handled tunnel event never reaches.
-        TextBox.PointerPressedEvent.AddClassHandler<TextBox>(OnTextBoxPressed, RoutingStrategies.Tunnel);
-        SelectableTextBlock.PointerPressedEvent.AddClassHandler<SelectableTextBlock>(OnBlockPressed, RoutingStrategies.Tunnel);
+        InputElement.PointerPressedEvent.AddClassHandler<TextBox>(OnTextBoxPressed, RoutingStrategies.Tunnel);
+        InputElement.PointerPressedEvent.AddClassHandler<SelectableTextBlock>(OnBlockPressed, RoutingStrategies.Tunnel);
     }
 
     /// The line holding `index`, as a [start, end) range that excludes the newline on either side

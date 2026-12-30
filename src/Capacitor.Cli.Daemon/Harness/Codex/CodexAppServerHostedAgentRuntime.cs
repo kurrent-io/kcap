@@ -165,7 +165,7 @@ internal sealed partial class CodexAppServerHostedAgentRuntime : IHostedAgentRun
             bool emitEnvelopeTranscript = false, bool deferFirstTurn = false,
             string? agentId = null,
             Func<AcpInteractionRequest, CancellationToken, CancellationToken, Task<AcpInteractionDecision>>? requestInteraction = null,
-            TimeSpan? approvalTimeout = null, TranscriptJournal? journal = null, CodexHostedPolicySeam? policy = null,
+            TimeSpan? approvalTimeout = null, CodexHostedPolicySeam? policy = null,
             ResolvedAccount? account = null, Action<ResolvedAccount?, ReadingObservation>? postReading = null) {
         _policy      = policy;
         _account     = account;
@@ -191,12 +191,12 @@ internal sealed partial class CodexAppServerHostedAgentRuntime : IHostedAgentRun
             // Deferring the first turn seals the dispatcher — externally-reachable input arriving during
             // the source-claim window enqueues and waits; BeginFirstTurnAsync unseals it.
             sealedAtStart: deferFirstTurn, compact: IssueCompactAsync);
-        _mapper = new(() => ResolvedModel, logger);
+        _mapper = new(() => ResolvedModel, () => ThreadId, logger, timeProvider);
         _submitted = new CodexSubmittedInputs(timeProvider);
         _forwardBuffer = new CodexForwardBuffer(
             ForwardBufferCapacity,
             forwardStallTimeout ?? TimeSpan.FromSeconds(DefaultForwardStallSeconds),
-            timeProvider, _cts.Token, OnForwardStall, journal, logger);
+            timeProvider, _cts.Token, OnForwardStall, logger);
     }
 
     // ── IHostedAgentRuntime: identity / lifecycle observables ──────────────────────────────────
@@ -243,6 +243,8 @@ internal sealed partial class CodexAppServerHostedAgentRuntime : IHostedAgentRun
 
     /// <inheritdoc cref="IAcpTranscriptSource.Envelopes"/>
     public ChannelReader<AcpEventEnvelope> Envelopes => _forwardBuffer.Reader;
+
+    bool IAcpTranscriptSource.EnvelopesAreLossless => true;
 
     // ── Startup (called by the factory, not part of the interface) ─────────────────────────────
 
@@ -354,7 +356,7 @@ internal sealed partial class CodexAppServerHostedAgentRuntime : IHostedAgentRun
         connection.OnNotification  += HandleNotification;
         // A launch that raises approvals forwards requestApproval to the user; one under never keeps
         // declining, since a request there is a protocol violation, not a prompt.
-        connection.OnServerRequest  = _approvalBridge is { } bridge ? bridge.HandleAsync : DeclineServerRequestAsync;
+        connection.OnServerRequest  = _approvalBridge is not null ? _approvalBridge.HandleAsync : DeclineServerRequestAsync;
 
         _childCts = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token);
         _runLoop  = RunConnectionAsync(connection, _childCts.Token);
@@ -433,8 +435,13 @@ internal sealed partial class CodexAppServerHostedAgentRuntime : IHostedAgentRun
         // Omitting it lets Codex resolve the model from ~/.codex/config.toml.
         if (CodexLauncher.IsConcreteModel(_launch.Model))
             startParams["model"] = _launch.Model;
-        if (isResume)
+        if (isResume) {
             startParams["threadId"] = _launch.ResumeSessionId; // resume-by-thread_id; response.thread.id == this id
+
+            // Codex replays the thread's cumulative usage right behind its answer, and the read loop can handle
+            // that before this method continues, so the baseline is armed ahead of the request.
+            _mapper.UsageBaselineOnNextNotification();
+        }
 
         // A resume the app-server rejects is a clean JSON-RPC error out of RequestAsync -> the launch fails
         // coded; it NEVER silently starts a new thread (that would fork the transcript).
@@ -451,13 +458,6 @@ internal sealed partial class CodexAppServerHostedAgentRuntime : IHostedAgentRun
 
         if (string.IsNullOrEmpty(ThreadId))
             throw new InvalidOperationException($"codex app-server: {method} returned no thread id.");
-
-        // Usage baseline: on resume the first thread/tokenUsage/updated carries the thread-CUMULATIVE
-        // total, so baseline off the next snapshot (emits nothing) to avoid double-counting round 1 as the
-        // first delta. Bounded fallback (an exact thread/read baseline is a follow-up); set before the
-        // deferred first turn so it lands ahead of any post-resume usage notification.
-        if (isResume)
-            _mapper.UsageBaselineOnNextNotification();
     }
 
     // ── Turns / rounds ─────────────────────────────────────────────────────────────────────────
@@ -585,6 +585,10 @@ internal sealed partial class CodexAppServerHostedAgentRuntime : IHostedAgentRun
 
     void HandleNotification(AcpNotification n) {
         switch (n.Method) {
+            // Every thread of the session reports here. A subagent's turns, usage and model are not the hosted agent's.
+            case "turn/started" or "turn/completed" or "thread/tokenUsage/updated" or "model/rerouted" when IsOtherThread(n):
+                _clock?.Advance();
+                break;
             case "turn/started":
                 if (_dispatcher.OnTurnStarted(n.Params is { } started ? started.Obj("turn")?.Str("id") : null) && _emitEnvelopeTranscript)
                     RecordRequestedCompaction();
@@ -630,11 +634,15 @@ internal sealed partial class CodexAppServerHostedAgentRuntime : IHostedAgentRun
         // Gated on envelope-source ingestion (see _emitEnvelopeTranscript).
         if (_emitEnvelopeTranscript)
             foreach (var mapped in _mapper.Map(n.Method, n.Params)) {
-                var env = _submitted.Stamp(mapped);
-                _policy?.Turns.Observe(env);
+                // A subagent's prompt is neither the user's input nor a turn of theirs, whatever its text.
+                var env = mapped.AgentId is null ? _submitted.Stamp(mapped) : mapped;
+                if (env.AgentId is null) _policy?.Turns.Observe(env);
                 _forwardBuffer.Emit(env);
             }
     }
+
+    bool IsOtherThread(AcpNotification n) =>
+        n.Params?.Str("threadId") is { } thread && ThreadId is { } own && thread != own;
 
     /// <summary>A file change's changes arrive on its started item and its patch updates; its approval names none.</summary>
     static (string ItemId, JsonElement Changes)? FileChange(string method, JsonElement? p) => method switch {

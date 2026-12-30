@@ -53,8 +53,10 @@ public sealed class RecorderHousekeeping(
 
     internal Task? RepoInstructionsRun => _repoInstructionsRun;
 
-    readonly List<MistralVibeSubagent> _vibeSubagents = [];
+    readonly MistralVibeSubagentFinder _vibeSubagents = new(time, RecorderHost.Guarded(unguardedLog));
+    readonly MistralVibeTurnEnds       _vibeTurnEnds  = new();
     readonly GrokSubagentTracker       _grokSubagents = new();
+    GrokLiveTranscript? _grokLive;
     readonly MuseChildWatchers         _museChildren  = new();
 
     // What each refresh last read of a Vibe store, so an unchanged store costs a stat and not a sync.
@@ -163,12 +165,33 @@ public sealed class RecorderHousekeeping(
 
     public void OnConnected() => host.ArmProcessWatches();
 
-    // Vibe replaces journal segments as it publishes, so a refresh can race a file away; the next drain
-    // retries it.
+    public string ResolveTranscript(string transcriptPath) {
+        if (source is not { Vendor: "grok", AgentId: null } || !Guid.TryParse(source.SessionId, out var session)) return transcriptPath;
+        return GrokLiveTranscript.Select(config, harnesses.Of<GrokHarness>().Paths, session, transcriptPath) ?? transcriptPath;
+    }
+
+    public async Task<bool?> RefreshFinalTranscriptAsync(string transcriptPath, CancellationToken ct) {
+        if (GrokCopySession(transcriptPath) is not { } session) return null;
+        return await (_grokLive ??= new()).RefreshFinalAsync(harnesses.Of<GrokHarness>().Paths, session, transcriptPath, time, ct);
+    }
+
+    Guid? GrokCopySession(string path) => source is { Vendor: "grok", AgentId: null }
+        && Guid.TryParse(source.SessionId, out var session) && path == GrokLiveTranscript.PathFor(config, session) ? session : null;
+
     public void RefreshTranscript(string transcriptPath) {
+        if (GrokCopySession(transcriptPath) is { } grokSession) {
+            (_grokLive ??= new()).Refresh(harnesses.Of<GrokHarness>().Paths, grokSession, transcriptPath);
+            return;
+        }
         if (source.Vendor != "mistral-vibe") return;
 
-        try { _vibeSubagents.AddRange(MistralVibeLiveTranscript.Refresh(transcriptPath, _vibeLastSynced)); }
+        // Vibe replaces journal segments as it publishes. A refresh that races a replacement retries on the next drain.
+        try {
+            if (MistralVibeLiveTranscript.Refresh(transcriptPath, _vibeLastSynced) is not { } session) return;
+
+            _vibeSubagents.Name(session.Subagents);
+            _vibeTurnEnds.Saw(session.FinishedTurn);
+        }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
 
@@ -258,6 +281,7 @@ public sealed class RecorderHousekeeping(
             }
         } else if (agentId is null && vendor == "mistral-vibe") {
             await MistralVibeSubagentScan.ScanMistralVibeSubagents(_scans, sessionId, transcriptPath, _vibeSubagents, _seenSubagents, _spawnedChildWatcherKeys, ct);
+            if (_vibeTurnEnds.TakeUnposted(() => state.LinesProcessed >= File.ReadLinesShared(transcriptPath).Count())) await PostVibeStopAsync(sessionId, transcriptPath, ct);
         } else if (agentId is null && vendor == "grok") {
             await GrokSubagentScan.ScanGrokSubagents(_scans, sessionId, transcriptPath, drained, _grokSubagents, _spawnedChildWatcherKeys, ct);
         } else if (agentId is null && vendor == "muse") {
@@ -723,6 +747,28 @@ public sealed class RecorderHousekeeping(
         } catch (Exception ex) {
             _log($"Harness title probe failed: {ex.Message}");
             return null;
+        }
+    }
+
+    static readonly TimeSpan VibeStopPostBudget = TimeSpan.FromSeconds(2);
+
+    /// <summary>Tells the server the agent finished its turn, so the session shows as waiting. Sent from here because
+    /// the server takes a message arriving just after a stop as the agent still working, and Vibe writes the turn's last
+    /// message after its last hook. One attempt: a late stop could land in the next turn.</summary>
+    async Task PostVibeStopAsync(string sessionId, string transcriptPath, CancellationToken ct) {
+        try {
+            using var cap    = new CancellationTokenSource(VibeStopPostBudget, time);
+            using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct, cap.Token);
+            using var client = await http.ForBackgroundAsync(budget.Token);
+            var payload = new JsonObject {
+                ["hook_event_name"] = "Stop", ["session_id"] = sessionId, ["transcript_path"] = transcriptPath, ["cwd"] = source.Cwd,
+            };
+            using var content = new StringContent(payload.ToJsonString(), Encoding.UTF8, "application/json");
+            using var resp    = await CarriedAsync(() => client.PostAsync($"{Url}/hooks/stop", content, budget.Token));
+
+            if (!resp.IsSuccessStatusCode) _log($"Mistral Vibe stop POST returned {(int)resp.StatusCode}");
+        } catch (Exception ex) when (!ct.IsCancellationRequested) {
+            _log($"Mistral Vibe stop POST failed: {ex.Message}");
         }
     }
 

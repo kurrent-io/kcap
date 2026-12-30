@@ -45,7 +45,7 @@ internal sealed class ApplicationIntegrationRefresh(ConfigRoot config, IProcessR
             // still running a binary the update removed. They stand whatever the exit code, so they ride with a
             // failure as well.
             var notices = result.Stdout.Trim();
-            if (!result.TimedOut && result.ExitCode == DeferredExit) return notices.Length > 0 ? notices : null;
+            if (result is { TimedOut: false, ExitCode: DeferredExit }) return notices.Length > 0 ? notices : null;
             if (result.TimedOut || result.ExitCode != 0) {
                 Console.Error.WriteLine(result.TimedOut
                     ? "kcap: integration refresh timed out."

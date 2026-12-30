@@ -6,6 +6,7 @@ using Capacitor.Cli.Core.Harness.Claude;
 using Capacitor.Cli.Core.Harness.Codex;
 using Capacitor.Cli.Core.Harness.Kiro;
 using Capacitor.Cli.Core.Harness.Muse;
+using Capacitor.Cli.Core.Setup;
 
 namespace Capacitor.Cli.Tests.Unit.Commands;
 
@@ -226,7 +227,7 @@ public class StatusCommandHooksTests {
 
         await Assert.That(line).Contains("Claude ✓");
         await Assert.That(line).Contains("Codex ✗");
-        await Assert.That(line).Contains("Cursor ✗");
+        await Assert.That(line).Contains("Cursor/Grok Build ✗");
         await Assert.That(line).Contains("Copilot ✗");
         await Assert.That(line).Contains("Gemini ✓");
         await Assert.That(line).Contains("Kiro ✓");
@@ -339,15 +340,15 @@ public class StatusCommandHooksTests {
         var       kiro      = harnesses.First(h => h.Id == HarnessId.Kiro);
         var       claude    = harnesses.First(h => h.Id == HarnessId.Claude);
 
-        await Assert.That(StatusCommand.UnconfiguredLine(kiro, "kcap plugin install --kiro", cliOnPath: false))
+        await Assert.That(StatusCommand.UnconfiguredLine(kiro, "kcap plugin install --kiro", cliOnPath: false, DesktopAppProbe.None))
             .IsEqualTo("Kiro found, but kiro-cli is not on PATH; install it, then run `kcap plugin install --kiro`");
-        await Assert.That(StatusCommand.UnconfiguredLine(kiro, "kcap plugin install --kiro", cliOnPath: true))
+        await Assert.That(StatusCommand.UnconfiguredLine(kiro, "kcap plugin install --kiro", cliOnPath: true, DesktopAppProbe.None))
             .IsEqualTo("Kiro installed but kcap not configured — run `kcap plugin install --kiro`");
-        await Assert.That(StatusCommand.UnconfiguredLine(claude, "kcap plugin install", cliOnPath: false))
+        await Assert.That(StatusCommand.UnconfiguredLine(claude, "kcap plugin install", cliOnPath: false, DesktopAppProbe.None))
             .IsEqualTo("Claude Code installed but kcap not configured — run `kcap plugin install`");
-        await Assert.That(StatusCommand.MissingCli(kiro, cliOnPath: false)).IsEqualTo("kiro-cli");
-        await Assert.That(StatusCommand.MissingCli(kiro, cliOnPath: true)).IsNull();
-        await Assert.That(StatusCommand.MissingCli(claude, cliOnPath: false)).IsNull();
+        await Assert.That(StatusCommand.MissingCli(kiro, cliOnPath: false, DesktopAppProbe.None)).IsEqualTo("kiro-cli");
+        await Assert.That(StatusCommand.MissingCli(kiro, cliOnPath: true, DesktopAppProbe.None)).IsNull();
+        await Assert.That(StatusCommand.MissingCli(claude, cliOnPath: false, DesktopAppProbe.None)).IsNull();
     }
 
     /// <summary>An agent already cloned is refreshed without kiro-cli, so its absence is not named.</summary>
@@ -358,8 +359,34 @@ public class StatusCommandHooksTests {
         var       kiro      = harnesses.Of<KiroHarness>();
         home.CreateFile(Path.GetRelativePath(home.Path, kiro.Paths.KcapAgentJson), "{}");
 
-        await Assert.That(StatusCommand.MissingCli(kiro, cliOnPath: false)).IsNull();
-        await Assert.That(StatusCommand.UnconfiguredLine(kiro, "kcap plugin install --kiro", cliOnPath: false))
+        await Assert.That(StatusCommand.MissingCli(kiro, cliOnPath: false, DesktopAppProbe.None)).IsNull();
+        await Assert.That(StatusCommand.UnconfiguredLine(kiro, "kcap plugin install --kiro", cliOnPath: false, DesktopAppProbe.None))
             .IsEqualTo("Kiro installed but kcap not configured — run `kcap plugin install --kiro`");
     }
+
+    /// <summary>Kiro Crew runs without kiro-cli, so with Crew here the install command is the whole answer.</summary>
+    [Test]
+    public async Task A_kiro_with_crew_needs_no_cli_to_wire() {
+        using var home = new TempHome();
+        var       kiro = TestHarnesses.Under(home).Of<KiroHarness>();
+        home.CreateDir("Applications", "KiroCrew.app");
+
+        await Assert.That(StatusCommand.UnconfiguredLine(kiro, "kcap plugin install --kiro", cliOnPath: false, DesktopAppProbe.Searching(home.PathTo("Applications"))))
+            .IsEqualTo("Kiro installed but kcap not configured — run `kcap plugin install --kiro`");
+    }
+
+    /// <summary>With both kiro-cli and Kiro Crew here, each is wired on its own, so status names which one is not.</summary>
+    [Test]
+    [Arguments(true, false, "Kiro:    kiro-cli ✓ · Kiro Crew ✗")]
+    [Arguments(false, true, "Kiro:    kiro-cli ✗ · Kiro Crew ✓")]
+    [Arguments(true, true, "Kiro:    kiro-cli ✓ · Kiro Crew ✓")]
+    public async Task Both_kiro_paths_are_reported_on_their_own(bool cliWired, bool crewWired, string expected) =>
+        await Assert.That(StatusCommand.KiroPathsLine(cliInstalled: true, crewInstalled: true, cliWired, crewWired)).IsEqualTo(expected);
+
+    /// <summary>One path alone is the whole of Kiro, which the hooks line already reports.</summary>
+    [Test]
+    [Arguments(true, false)]
+    [Arguments(false, true)]
+    public async Task One_kiro_path_alone_needs_no_line(bool cliInstalled, bool crewInstalled) =>
+        await Assert.That(StatusCommand.KiroPathsLine(cliInstalled, crewInstalled, cliWired: false, crewWired: false)).IsNull();
 }

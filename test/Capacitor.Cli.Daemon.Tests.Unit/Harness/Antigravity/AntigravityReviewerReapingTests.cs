@@ -221,7 +221,7 @@ public class AntigravityReviewerReapingTests {
             var runtime = new AntigravityEngineRuntime(
                 new FakeEngineProcess(pid: Environment.ProcessId), new FakeEngineClient(), "cascade-1", "MODEL_ID", "gemini-pro",
                 ctx.Worktree.Path, new EnginePermissionPolicy(true, new HashSet<string>()),
-                NullLogger.Instance, TimeProvider.System, onDisposed: null, journal: null);
+                NullLogger.Instance, TimeProvider.System, onDisposed: null);
             LastRuntime = runtime;
 
             return Task.FromResult(new HostedRuntimeStart(runtime, McpConfigPath: null, Transcript: runtime));

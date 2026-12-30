@@ -15,6 +15,7 @@ using Capacitor.Cli.Core.Commands;
 using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Core.Http;
 using Capacitor.Cli.Core.Harness;
+using Capacitor.Cli.Core.Recording;
 using Capacitor.Cli.Core.Harness.Claude;
 using Capacitor.Cli.Core.Harness.Codex;
 using Capacitor.Cli.Core.Harness.Muse;
@@ -28,6 +29,7 @@ using Capacitor.Cli.Daemon.Harness.Muse;
 using Capacitor.Models.Transcripts.Harness.Claude;
 using Capacitor.Cli.Core.Setup;
 using Capacitor.Cli.Recording;
+using Capacitor.Cli.Recording.Capture;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
@@ -191,6 +193,13 @@ internal record AgentInstance(
     /// The select dialog on this agent's screen, or null. Written only from the PTY read loop.
     public TerminalDialogDto? TerminalDialog { get; set; }
 
+    /// True while Claude's sign-in has lapsed on screen and the success screen is not yet acknowledged.
+    /// Written only from the PTY read loop.
+    public bool SignInRequired { get; set; }
+    /// The sign-in watch the user's request from the chat goes to. Null for a non-Claude agent and for a review flow,
+    /// whose Claude is driven only through its flow protocol.
+    public ClaudeSignInWatch? SignIn { get; set; }
+
     /// The last dialog report sent to the server, which the next one waits behind; guarded by
     /// <see cref="TerminalDialogReportGate"/>.
     public Task TerminalDialogReport { get; set; } = Task.CompletedTask;
@@ -209,6 +218,10 @@ internal record AgentInstance(
     /// The daemon-written envelope journal for this launch, for the runtimes that emit envelopes.
     /// Null for a PTY runtime, which writes its own transcript and needs none.
     public TranscriptJournal? Journal { get; init; }
+
+    /// Redacts the runtime's envelopes once for both the journal and the forwarder, which reads
+    /// <see cref="TranscriptRedactionStage.Envelopes"/> rather than the runtime's channel. Null for a PTY runtime.
+    public TranscriptRedactionStage? TranscriptStage { get; init; }
 
     /// Where a fetched attachment lands for this agent — the runtime factory's answer for this
     /// launch's <see cref="LaunchKind"/>, recorded once at construction.
@@ -718,7 +731,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
     // In production the null window does not exist at all (publication happens in this constructor, before
     // any handler is wired), so the barrier is defence-in-depth; the deferred-publication test seam is
     // what makes it observable.
-    readonly object _domainLock = new();
+    readonly Lock _domainLock = new();
     int _inlineInFlight;
     TaskCompletionSource? _inlineDrained;
 
@@ -945,11 +958,14 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
             // Null outside DaemonRunner: hosted sessions stay on their watchers.
             DaemonRecorder?                                   recorder = null,
             // Null outside DaemonRunner: no session is steered through the mod.
-            ModAttachments?                                   attachments = null
+            ModAttachments?                                   attachments = null,
+            // Null outside DaemonRunner: the subagents a vendor leaves out of its stream are not stored.
+            IHostedSubagents?                                 subagents = null
         ) {
+        _subagents       = subagents;
         _recorder        = recorder;
         _attachments     = attachments;
-        if (attachments is not null) attachments.Hosts = Hosts;
+        attachments?.Hosts = Hosts;
         AccountsSnapshot = accounts is null ? static () => null : () => accounts.Current;
         _readings        = readings;
         _admission = admissionFence ?? new AdmissionFence(
@@ -1060,6 +1076,8 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         _permissionBridge.ToolSettledHandler  =  HandleToolSettled;
         _permissionBridge.SubagentHandler     =  HandleSubagent;
         _server.ProbeBorrowSourceHandler      =  HandleProbeBorrowSource;
+        _server.QueryCommandsHandler          =  query => QueryCommandsAsync(query, local: false, _shutdownCts.Token);
+        _server.QueryFilesHandler             =  query => QueryFilesAsync(query, local: false, _shutdownCts.Token);
         // The side-effect-free reviewer-model preflight: pure resolution over the advertised
         // resolvers — no subprocess/worktree/config side effects.
         _server.ResolveReviewerModelHandler   =  req => Task.FromResult(HandleResolveReviewerModel(req));
@@ -1450,6 +1468,9 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
             }
 
             _quietTurn.Change(next ?? Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+            // The server takes a quiet turn as idle at once, so it hears of one now, as it does of a turn end. Offloaded:
+            // this runs under an agent's BorrowedSnapshotGate, which the report's ordering gate must never be taken under.
+            if (marked) _ = Task.Run(SendStatusReportNowAsync);
             if (pulse && marked) _statusNotifier.Pulse();
             return marked;
         }
@@ -1592,7 +1613,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
     // claims the on-disk nudge throttle stamp — that would starve the hook/CLI nudge surfaces.
     // BuildStatusReport only reads the cache (stays pure); the send path refreshes.
     static readonly TimeSpan HarnessInventoryTtl = TimeSpan.FromHours(6);
-    readonly object _harnessInventoryGate = new();
+    readonly Lock _harnessInventoryGate = new();
     HarnessInventory? _harnessInventory;
     DateTimeOffset _harnessInventoryEvaluatedAt;
 
@@ -1910,7 +1931,13 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
                     string.Join(", ", fresh.Select(c => $"{c.Vendor} {c.CliVersion ?? DaemonRunner.UnknownCliVersion}")));
                 // The change concerns the daemon alone: re-registering every agent would drop readiness and
                 // resync every terminal mirror.
-                await _server.AdvertiseCapabilitiesAsync();
+                try {
+                    await _server.AdvertiseCapabilitiesAsync();
+                } catch when (republish) {
+                    // Nothing else remembers a republish that was asked for: the next pass would find nothing changed.
+                    Interlocked.Exchange(ref _republishRequested, 1);
+                    throw;
+                }
                 if (rediscover) Volatile.Write(ref _discoveryPublicationPending, false);
             },
             ex => _logger.LogDebug(ex,
@@ -1964,6 +1991,8 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
     readonly AccountReadingSink? _readings;
     readonly DaemonRecorder? _recorder;
 
+    readonly IHostedSubagents? _subagents;
+
     /// <summary>Terminal sessions steered through the kcap-steering mod. Never in <see cref="_agents"/>: the daemon
     /// started none of them, so nothing that launches, resumes, counts, reaps or tears down hosted agents applies.</summary>
     readonly ModAttachments? _attachments;
@@ -2002,6 +2031,16 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
 
     readonly Lock _capacityLock = new();
     int _capacityReservations;
+
+    /// <summary>Takes up a <c>max_agents</c> device management set since boot, so the launch about to be checked is
+    /// held to it. A limit management has since withdrawn stays until the daemon restarts.</summary>
+    void AdoptManagedCapacity() {
+        if (_config.ManagedMaxAgents() is not { } managed || managed < 0 || managed == _config.MaxConcurrentAgents) return;
+
+        _config.MaxConcurrentAgents = managed;
+        _statusNotifier.Pulse();
+        RepublishRegistration("managed capacity");
+    }
 
     /// <summary>A slot held from a launch's capacity check until it publishes, so concurrent launches
     /// awaiting their handshakes cannot all pass the last free slot. Null when the daemon is full;
@@ -2378,6 +2417,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
                 IdleForMs:    a.ActivityClock.IdleForMs,
                 TurnInFlight: a.ActivityClock.TurnInFlight,
                 LaunchStage:  a.Status == "Starting" ? a.ActivityClock.LaunchStage : null,
+                TurnEndedQuietly: a.ActivityClock.TurnEndedQuietly,
                 AccountDirectory: a.Account?.Directory,
                 AccountId:        a.Account?.AccountId,
                 AccountLabel:     CurrentAccountLabel(a.Account?.AccountId, a.Account?.Label)))
@@ -2705,15 +2745,26 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
             return new CommandOutcome(CommandOutcomeKind.LaunchRejected, cmd.AgentId, RejectReason: CommandRejectedReason.Semantic);
         }
 
+        if (await RunCancellableLaunchAsync(cmd.AgentId, launch, hold => HandleAdmittedLaunchAsync(cmd, hold, launch.Token, agent => launch.Published = agent))
+            is { } outcome) return outcome;
+
+        await _server.LaunchFailedAsync(cmd.AgentId, LaunchCancelledReason);
+
+        return new CommandOutcome(CommandOutcomeKind.LaunchRejected, cmd.AgentId, RejectReason: CommandRejectedReason.Semantic);
+    }
+
+    /// <summary>Runs an admitted launch that a local stop can cancel. Null when it was cancelled before its body could
+    /// report it.</summary>
+    async Task<CommandOutcome?> RunCancellableLaunchAsync(string agentId, CancellableLaunch launch, Func<LaunchHold, Task<CommandOutcome>> run) {
         using var hold = BeginLaunchHold();
 
         try {
             if (launch.TryStart()) {
-                var outcome = await HandleAdmittedLaunchAsync(cmd, hold, launch.Token, agent => launch.Published = agent);
+                var outcome = await run(hold);
                 // Cancelled past its last cancellation point, with no stopper left waiting to stop what it
                 // published: that instance only, never another the id has come to hold since.
                 if (launch.SettleAbandoned() && launch.Published is { } published
-                    && ReferenceEquals(_agents.GetValueOrDefault(cmd.AgentId), published)) {
+                    && ReferenceEquals(_agents.GetValueOrDefault(agentId), published)) {
                     published.StopDetail ??= "launch_abandoned";
                     _ = StopAgentCoreAsync(published);
                 }
@@ -2724,9 +2775,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
             // Cancelled before the launch body reached its own cleanup (the consent prompt).
         }
 
-        await _server.LaunchFailedAsync(cmd.AgentId, LaunchCancelledReason);
-
-        return new CommandOutcome(CommandOutcomeKind.LaunchRejected, cmd.AgentId, RejectReason: CommandRejectedReason.Semantic);
+        return null;
     }
 
     /// <summary>The account a launch runs under. A vendor without a default directory has no accounts:
@@ -2863,13 +2912,15 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
 
     /// <summary>The admitted launch after its consent decision. A <paramref name="resume"/> relaunches a
     /// ledgered agent into its existing worktree; a failure before the agent publishes leaves both the
-    /// worktree and the ledger entry in place for the fallback.</summary>
+    /// worktree and the ledger entry in place for the fallback. A <paramref name="local"/> launch takes no consent
+    /// decision and keeps its failure for the terminal that asked.</summary>
     async Task<CommandOutcome> LaunchAdmittedAsync(
-            LaunchAgentCommand cmd, LaunchConsentOutcome consent, LaunchHold hold, ResumeLaunch? resume = null,
-            CancellationToken cancel = default, Action<AgentInstance>? onPublished = null) {
+            LaunchAgentCommand cmd, LaunchConsentOutcome? consent, LaunchHold hold, ResumeLaunch? resume = null,
+            CancellationToken cancel = default, Action<AgentInstance>? onPublished = null, LocalLaunch? local = null) {
         if (cmd.ResumeSessionId is "") cmd = cmd with { ResumeSessionId = null };
         var agentId       = cmd.AgentId;
         var isPrivate     = resume?.IsPrivate ?? false;
+        var origin        = local is null ? "server" : "local";
         var prompt        = cmd.Prompt;
         var startTitle    = StartTitleOf(cmd);
         var model         = cmd.Model;
@@ -2892,18 +2943,26 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         var isReview      = cmd.Kind == LaunchKind.Review;
         var isReviewFlow  = cmd.Kind == LaunchKind.ReviewFlow;
 
+        Task FailLaunchAsync(string reason, string? details = null) {
+            if (local is null) return LaunchFailedUnlessPrivateAsync(isPrivate, agentId, reason, details);
+
+            local.Failure = reason;
+
+            return Task.CompletedTask;
+        }
+
         // Guard for a null/blank vendor before the dictionary lookup: LaunchAgentCommand crosses
         // the SignalR boundary where the non-null annotation isn't enforced, and Dictionary
         // .TryGetValue(null) throws ArgumentNullException — which SafeInvoke would swallow, dropping
         // the launch with no LaunchFailed reaching the server.
         if (string.IsNullOrWhiteSpace(cmd.Vendor) || !_runtimeFactories.TryGetValue(cmd.Vendor, out var runtimeFactory)) {
-            await LaunchFailedUnlessPrivateAsync(isPrivate, cmd.AgentId, $"Unknown vendor: {cmd.Vendor}");
+            await FailLaunchAsync($"Unknown vendor: {cmd.Vendor}");
 
             return new CommandOutcome(CommandOutcomeKind.LaunchRejected, agentId, RejectReason: CommandRejectedReason.Semantic);
         }
 
         if (HandoffLaunchRefusal(cmd, resume is not null) is { } handoffRefusal) {
-            await LaunchFailedUnlessPrivateAsync(isPrivate, cmd.AgentId, handoffRefusal);
+            await FailLaunchAsync(handoffRefusal);
 
             return new CommandOutcome(CommandOutcomeKind.LaunchRejected, agentId, RejectReason: CommandRejectedReason.Semantic);
         }
@@ -2912,7 +2971,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         // runtime can't run unattended — before creating a worktree, so there's nothing to
         // clean up. This guards every newly registered runtime through the same capability seam.
         if (UnattendedLaunchPolicy.RejectionReason(cmd.Vendor, runtimeFactory.SupportsUnattended, isReviewFlow) is { } unattendedRejection) {
-            await LaunchFailedUnlessPrivateAsync(isPrivate, cmd.AgentId, unattendedRejection);
+            await FailLaunchAsync(unattendedRejection);
 
             return new CommandOutcome(CommandOutcomeKind.LaunchRejected, agentId, RejectReason: CommandRejectedReason.Semantic);
         }
@@ -2933,8 +2992,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
             var unhonorableModel = effectiveModel!;
 
             if (modelDisposition == ModelSelectionDisposition.Reject) {
-                await LaunchFailedUnlessPrivateAsync(isPrivate, cmd.AgentId,
-                    ModelSelectionLaunchPolicy.RejectionReason(cmd.Vendor, unhonorableModel));
+                await FailLaunchAsync(ModelSelectionLaunchPolicy.RejectionReason(cmd.Vendor, unhonorableModel));
 
                 return new CommandOutcome(
                     CommandOutcomeKind.LaunchRejected, agentId, RejectReason: CommandRejectedReason.Semantic);
@@ -2946,22 +3004,20 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         }
 
         if (isReviewFlow && cmd.Borrowed && !runtimeFactory.SupportsBorrowedReviewFlow) {
-            await LaunchFailedUnlessPrivateAsync(isPrivate, cmd.AgentId,
-                $"Borrowed review flows are not certified for '{cmd.Vendor}'; retry with an owned review worktree.");
+            await FailLaunchAsync($"Borrowed review flows are not certified for '{cmd.Vendor}'; retry with an owned review worktree.");
 
             return new CommandOutcome(CommandOutcomeKind.LaunchRejected, agentId, RejectReason: CommandRejectedReason.Semantic);
         }
 
         // A PR review's posture assumes its own worktree; in the user's checkout it could approve writes there.
         if (isReview && cmd.Borrowed) {
-            await LaunchFailedUnlessPrivateAsync(isPrivate, cmd.AgentId,
-                "Borrowed PR reviews are not supported; retry with an owned review worktree.");
+            await FailLaunchAsync("Borrowed PR reviews are not supported; retry with an owned review worktree.");
 
             return new CommandOutcome(CommandOutcomeKind.LaunchRejected, agentId, RejectReason: CommandRejectedReason.Semantic);
         }
 
         if (ScratchLaunchRejection(cmd) is { } scratchRejection) {
-            await LaunchFailedUnlessPrivateAsync(isPrivate, cmd.AgentId, scratchRejection);
+            await FailLaunchAsync(scratchRejection);
 
             return new CommandOutcome(CommandOutcomeKind.LaunchRejected, agentId, RejectReason: CommandRejectedReason.Semantic);
         }
@@ -2972,13 +3028,13 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         // PR-review launch would defeat a containment invariant, so it fails the launch outright
         // rather than being silently dropped or silently honoured.
         if (CodexPosturePolicy.RejectionReason(cmd) is { } postureRejection) {
-            await LaunchFailedUnlessPrivateAsync(isPrivate, cmd.AgentId, postureRejection);
+            await FailLaunchAsync(postureRejection);
 
             return new CommandOutcome(CommandOutcomeKind.LaunchRejected, agentId, RejectReason: CommandRejectedReason.Semantic);
         }
 
         if (CodexTransportDecision.ExpectedTransportRejection(cmd.Vendor, cmd.ExpectedRuntimeTransport) is { } transportRejection) {
-            await LaunchFailedUnlessPrivateAsync(isPrivate, cmd.AgentId, transportRejection);
+            await FailLaunchAsync(transportRejection);
 
             return new CommandOutcome(CommandOutcomeKind.LaunchRejected, agentId, RejectReason: CommandRejectedReason.Semantic);
         }
@@ -2992,8 +3048,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
             if (!certificationCheck.Ok) {
                 // Tell the caller first: the refresh below re-runs the registration probe (three 10s
                 // attempts plus backoff), which would otherwise hold the rejection back for ~30s.
-                await LaunchFailedUnlessPrivateAsync(isPrivate, cmd.AgentId,
-                    $"{(certificationCheck.Transient ? "reviewer_certification_transient" : "reviewer_certification_changed")}: {certificationCheck.Reason}.");
+                await FailLaunchAsync($"{(certificationCheck.Transient ? "reviewer_certification_transient" : "reviewer_certification_changed")}: {certificationCheck.Reason}.");
 
                 // The self-heal: a certification mismatch usually means the advertisement is stale.
                 // Nothing waits on it — the caller already has its answer. Republished even when the
@@ -3015,7 +3070,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         // cleanup must consult it to decide whether the worktree is ours to remove. A borrowed cwd
         // is the user's real checkout — never removed on any path.
         var snapshotBorrow = cmd.Borrowed && runtimeFactory.BorrowedReviewRequiresIndependentSnapshot;
-        var work = resume?.Work
+        var work = resume?.Work ?? local?.Work
             ?? (cmd.Borrowed && !snapshotBorrow ? WorkLocation.BorrowedCwd : WorkLocation.OwnedWorktree);
         string? borrowedSnapshotSource = null;
 
@@ -3026,6 +3081,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         // Hoisted for the same reason: a launch that fails after the factory opened the journal must
         // be able to complete it, and remove a file no other incarnation has written to.
         TranscriptJournal? journal = null;
+        TranscriptRedactionStage? transcriptStage = null;
 
         // Hoisted so the finally below can drop a store batch no launch completed. Disposing after
         // Keep() is a no-op, so the success path and the post-publish cleanup path both stay correct.
@@ -3050,9 +3106,10 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         CapacityReservation? capacity = null;
 
         try {
+            AdoptManagedCapacity();
             capacity = TryReserveCapacity();
             if (capacity is null) {
-                await LaunchFailedUnlessPrivateAsync(isPrivate, agentId, $"At max capacity ({_config.MaxConcurrentAgents} agents)");
+                await FailLaunchAsync($"At max capacity ({_config.MaxConcurrentAgents} agents)");
 
                 return new CommandOutcome(CommandOutcomeKind.LaunchRejected, agentId, RejectReason: CommandRejectedReason.DaemonCapacity);
             }
@@ -3067,16 +3124,16 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
                 ? resolved
                 : null;
 
-            if (!cmd.ScratchWorkspace && resume is not { Origin: "local" }
+            if (!cmd.ScratchWorkspace && local is null && resume is not { Origin: "local" }
              && !await RepoAllowedAsync(resume is { Work: WorkLocation.InPlace } ? repoPath : resolvedRepo ?? repoPath, resume)) {
-                await LaunchFailedUnlessPrivateAsync(isPrivate, agentId, $"Repo path not allowed: {repoPath}");
+                await FailLaunchAsync($"Repo path not allowed: {repoPath}");
 
                 return new CommandOutcome(CommandOutcomeKind.LaunchRejected, agentId, RejectReason: CommandRejectedReason.Semantic);
             }
 
             if (!cmd.ScratchWorkspace) {
                 if (resolvedRepo is null || !Directory.Exists(resolvedRepo)) {
-                    await LaunchFailedUnlessPrivateAsync(isPrivate, agentId, $"Repo path does not exist: {repoPath}");
+                    await FailLaunchAsync($"Repo path does not exist: {repoPath}");
 
                     return new CommandOutcome(CommandOutcomeKind.LaunchRejected, agentId, RejectReason: CommandRejectedReason.Semantic);
                 }
@@ -3095,7 +3152,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
 
             if (isReview) {
                 if (cmd.Review is not { } review) {
-                    await LaunchFailedUnlessPrivateAsync(isPrivate, agentId, "Review launch missing PR info");
+                    await FailLaunchAsync("Review launch missing PR info");
 
                     return new CommandOutcome(CommandOutcomeKind.LaunchRejected, agentId, RejectReason: CommandRejectedReason.Semantic);
                 }
@@ -3106,7 +3163,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
                 var actual = await GetOriginRemoteAsync(sourceRepo, _time);
 
                 if (actual is null) {
-                    await LaunchFailedUnlessPrivateAsync(isPrivate, agentId, $"No origin remote at {repoPath}");
+                    await FailLaunchAsync($"No origin remote at {repoPath}");
 
                     return new CommandOutcome(CommandOutcomeKind.LaunchRejected, agentId, RejectReason: CommandRejectedReason.Semantic);
                 }
@@ -3114,7 +3171,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
                 var expected = $"github.com/{review.Owner}/{review.Repo}";
 
                 if (!string.Equals(actual, expected, StringComparison.OrdinalIgnoreCase)) {
-                    await LaunchFailedUnlessPrivateAsync(isPrivate, agentId, $"Repo at {repoPath} no longer matches {review.Owner}/{review.Repo} (origin: {actual})");
+                    await FailLaunchAsync($"Repo at {repoPath} no longer matches {review.Owner}/{review.Repo} (origin: {actual})");
 
                     return new CommandOutcome(CommandOutcomeKind.LaunchRejected, agentId, RejectReason: CommandRejectedReason.Semantic);
                 }
@@ -3133,7 +3190,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
 
             // Validate effort level before expensive worktree setup
             if (!string.IsNullOrEmpty(effort) && !ValidEffortLevels.Contains(effort)) {
-                await LaunchFailedUnlessPrivateAsync(isPrivate, agentId, $"Invalid effort level: {effort}");
+                await FailLaunchAsync($"Invalid effort level: {effort}");
 
                 return new CommandOutcome(CommandOutcomeKind.LaunchRejected, agentId, RejectReason: CommandRejectedReason.Semantic);
             }
@@ -3145,8 +3202,8 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
 
             // A failure, not a rejection: the refusal reaches the caller by name, never as a generic rejection.
             if (resolution.Refusal is { } refusal) {
-                if (resume is not null) resume.AccountRefusal = refusal;
-                await LaunchFailedUnlessPrivateAsync(isPrivate, agentId, refusal);
+                resume?.AccountRefusal = refusal;
+                await FailLaunchAsync(refusal);
 
                 return new CommandOutcome(CommandOutcomeKind.LaunchFailedCleaned, agentId);
             }
@@ -3164,18 +3221,20 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
             // A directory under the allowed tree can be swapped for a link after the check above. Re-walked
             // with no await before worktree creation, which pins the source as it resolves on entry.
             if (resume is null && cmd is { Borrowed: false, ScratchWorkspace: false } && !StillResolvesToItself(sourceRepo)) {
-                await LaunchFailedUnlessPrivateAsync(isPrivate, agentId, $"Repo path changed after it was allowed: {repoPath}");
+                await FailLaunchAsync($"Repo path changed after it was allowed: {repoPath}");
 
                 return new CommandOutcome(CommandOutcomeKind.LaunchRejected, agentId, RejectReason: CommandRejectedReason.Semantic);
             }
 
             if (resume is not null) {
                 worktree = resume.Worktree;
+            } else if (local is { Work: WorkLocation.BorrowedCwd }) {
+                worktree = WorktreeInfo.Borrowed(sourceRepo);
             } else if (cmd.Handoff is not null) {
                 using var handoffCts = CancellationTokenSource.CreateLinkedTokenSource(_shutdownCts.Token, cancel);
                 var handoff = await PrepareHandoffAsync(cmd, sourceRepo, handoffCts.Token);
                 if (handoff.Refusal is { } handoffRefused) {
-                    await LaunchFailedUnlessPrivateAsync(isPrivate, agentId, handoffRefused);
+                    await FailLaunchAsync(handoffRefused);
 
                     return new CommandOutcome(CommandOutcomeKind.LaunchRejected, agentId, RejectReason: CommandRejectedReason.Semantic);
                 }
@@ -3329,8 +3388,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
                 if (codexReviewer &&
                     !KcapMcpRegistry.TryResolveReviewFlowAllowlist(
                         cmd.McpAllowlist, out reviewerServers, out var rejected)) {
-                    await LaunchFailedUnlessPrivateAsync(isPrivate, agentId,
-                        $"Review-flow reviewer MCP allowlist contains a server that is not auto-approvable: '{rejected}'.");
+                    await FailLaunchAsync($"Review-flow reviewer MCP allowlist contains a server that is not auto-approvable: '{rejected}'.");
 
                     if (work == WorkLocation.OwnedWorktree) {
                         try { await RemoveOwnedWorktreeAsync(worktree, agentId); } catch { /* best-effort */ }
@@ -3370,6 +3428,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
             }
 
             journal = TranscriptJournal.ForAgent(_pidRecordRoot, agentId, _logger, _time);
+            if (cmd.ResumeSessionId is { Length: > 0 } reopening) ContinueJournal(reopening, journal, agentId);
 
             var pinnedSessionId = cmd.ResumeSessionId is null ? MintPinnedSessionId(cmd) : null;
             var kcapSessionId = cmd.KcapSessionId
@@ -3431,7 +3490,8 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
                 PersistenceProbe: () => _agents.TryGetValue(agentId, out var bound) ? bound.AcpForwarder?.Forwarder : null,
                 Account: account,
                 ProjectId: cmd.ProjectId,
-                LaunchDispatchId: cmd.LaunchDispatchId
+                LaunchDispatchId: cmd.LaunchDispatchId,
+                StartedByOwner: cmd.StartedByOwner is true
             );
 
             HostedRuntimeStart start;
@@ -3441,7 +3501,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
             // written by THIS agent's process, not the user's earlier sessions.
             var spawnedAtUtc = _time.GetUtcNow().UtcDateTime;
 
-            if (resume is null) WritePreStartLedger(cmd, prompt, effectiveModel, effort, worktree, work, consent, pinnedSessionId, kcapSessionId, account);
+            if (resume is null) WritePreStartLedger(cmd, prompt, effectiveModel, effort, worktree, work, origin, consent, pinnedSessionId, kcapSessionId, account);
 
             // The process's first hook can run before anything after the start has, so the claim comes first.
             var knownSession = pinnedSessionId ?? cmd.ResumeSessionId ?? resume?.Entry.VendorSession;
@@ -3474,7 +3534,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
                 // DescribeLaunchFailure covers a null/whitespace ex.Message with the typed
                 // fallback; these three exception types always carry a real message, but every
                 // LaunchFailed send site routes through the same fallback rather than assuming so.
-                await LaunchFailedUnlessPrivateAsync(isPrivate, agentId, AcpHostedAgentRuntimeFactory.DescribeLaunchFailure(ex));
+                await FailLaunchAsync(AcpHostedAgentRuntimeFactory.DescribeLaunchFailure(ex));
 
                 // No AgentInstance was created, so CleanupAgentAsync won't run — revoke the reviewer
                 // token here (if we minted one) so it doesn't leak into the live-token set.
@@ -3550,6 +3610,10 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
              && SessionIds.Canonical(resumedSessionId) != SessionIds.Canonical(requestedSession))
                 resumedSessionId = null;
 
+            if (start.Transcript is { } source)
+                transcriptStage = new TranscriptRedactionStage(source.Envelopes, source.EnvelopesAreLossless, journal, _logger, _time,
+                    droppedUpstream: () => source.DroppedCanonicalEnvelopes, redact: TranscriptRedaction);
+
             var agent = new AgentInstance(agentId, prompt, registeredModel, effort, repoPath, cmd.Vendor, runtime, worktree, cts, account) {
                 CreatedAt = startedAtUtc, LastOutputAt = startedAtUtc, KcapSessionId = kcapSessionId,
                 // Set in the initializer, not after: PublishAgent below is the first snapshot anyone
@@ -3558,6 +3622,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
                 VendorSession       = start.Runtime.VendorResumeToken ?? start.Transcript?.AcpSessionId ?? pinnedSessionId ?? cmd.ResumeSessionId ?? resume?.Entry.VendorSession,
                 TranscriptPath      = start.Transcript is null ? null : journal.IsOpen ? journal.Path : null,
                 Journal             = start.Transcript is null ? null : journal,
+                TranscriptStage     = transcriptStage,
                 ActivityClock       = activityClock,
                 McpConfigPath       = mcpConfigPath,
                 CurrentCols         = HostedPtyCols,
@@ -3596,6 +3661,10 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
                 // Keeps the worktree and the entry through any failure until the resume is judged.
                 ResumePending       = resume is { KeepsNothing: false }
             };
+            // Its first turn would be what ends in a wait, and it has none until somebody writes. A terminal shows its own state.
+            if (resume is null && !runtime.EmitsTerminalOutput && IsInteractive(agent) && string.IsNullOrWhiteSpace(prompt))
+                agent.ActivityClock.SetAwaitingInput(true);
+
             // Before the agent can be reached, so no composer command passes ungated.
             if (!agent.IsPrivate && IsClaude(cmd.Vendor) && AcceptsTypedInput(cmd.Kind)) ListClaudeCommands(agent, worktree.Path);
 
@@ -3611,7 +3680,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
             onPublished?.Invoke(agent);
             _ = WatchLaunchPromptAsync(agent);
             storeLease?.Keep();
-            if (resume is null) WriteLedger(agent, cmd, "server", consent);
+            if (resume is null) WriteLedger(agent, cmd, origin, consent);
             hold.Dispose();
 
             // Capture the start-identity + write the durable PID record
@@ -3621,6 +3690,15 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
             PersistPidRecordOrThrow(agent, runtime.Pid, runtime.StartIdentity);
 
             var registration = await RegisterAgentAsync(agent);
+
+            // With no terminal, the dashboard is the only place to drive it from, and the server has no entry for it.
+            if (local is not null && agent.RegistrationRefused) {
+                local.Failure = $"the server refused it: {registration.RefusedReason ?? "no reason given"}";
+                await TerminateConfirmedAsync(agent);
+                await CleanupAgentAsync(agentId);
+
+                return new CommandOutcome(CommandOutcomeKind.LaunchFailedCleaned, agentId);
+            }
 
             // A resume the server refused must not run under an id it holds no entry for; the resume
             // lane takes it from here, and the pending resume keeps the worktree and ledger entry.
@@ -3799,12 +3877,12 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
             if (published) {
                 await CleanupAgentAsync(agentId);
                 // Never forward a null/whitespace ex.Message raw.
-                await LaunchFailedUnlessPrivateAsync(isPrivate, agentId, AcpHostedAgentRuntimeFactory.DescribeLaunchFailure(ex));
+                await FailLaunchAsync(AcpHostedAgentRuntimeFactory.DescribeLaunchFailure(ex));
                 return new CommandOutcome(CommandOutcomeKind.LaunchFailedCleaned, agentId);
             }
 
             // No AgentInstance owns the journal, so complete it here.
-            await DiscardFailedLaunchJournalAsync(journal, agentId);
+            await DiscardFailedLaunchJournalAsync(journal, agentId, transcriptStage);
             if (resume is null) DiscardFailedLaunchLedger(agentId);
 
             // If a reviewer token was minted before the failure and no AgentInstance was created to
@@ -3854,8 +3932,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
             // the only cover a blank message gets. A resume whose attempt was cancelled ended by a stop or
             // a shutdown, not by failing.
             if (resume is null || ex is not OperationCanceledException)
-                await LaunchFailedUnlessPrivateAsync(isPrivate, agentId,
-                    cancel.IsCancellationRequested ? LaunchCancelledReason : AcpHostedAgentRuntimeFactory.DescribeLaunchFailure(ex),
+                await FailLaunchAsync(cancel.IsCancellationRequested ? LaunchCancelledReason : AcpHostedAgentRuntimeFactory.DescribeLaunchFailure(ex),
                     LaunchFailureDetails.From(ex));
 
             // A pre-insert failure: the worktree, if any, was torn down and no agent was registered;
@@ -3942,13 +4019,26 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
     /// <see cref="HandleLaunchAgentCore"/> routes here so none can drift from another. Only a
     /// file THIS launch created is removed, and only once the writer is proven gone: a rebind's
     /// failed launch must leave the prior incarnation's records where the app is already reading
-    /// them.
+    /// them. A redaction stage already feeding the journal drains first, as in <see cref="CleanupAgentAsync"/>.
     /// </summary>
-    async Task DiscardFailedLaunchJournalAsync(TranscriptJournal? journal, string agentId) {
-        if (journal is not { IsOpen: true }) return;
+    async Task DiscardFailedLaunchJournalAsync(TranscriptJournal? journal, string agentId, TranscriptRedactionStage? stage = null) {
+        if (stage is not null) {
+            try { await stage.DrainAsync(TranscriptJournal.CompleteGrace); } catch (Exception ex) { LogCleanupStepFailed(ex, "draining transcript redaction", agentId); }
+        }
+
+        if (journal is null) return;
+        if (!journal.IsOpen) {
+            if (journal.Copied) await DeleteFailedLaunchJournalAsync(journal, agentId);
+            return;
+        }
+
         var drained = await journal.CompleteAsync();
         if (!journal.CreatedFile || !drained) return;
 
+        await DeleteFailedLaunchJournalAsync(journal, agentId);
+    }
+
+    async Task DeleteFailedLaunchJournalAsync(TranscriptJournal journal, string agentId) {
         using var lease = await JournalPathLocks.Shared.AcquireAsync(journal.Path, TranscriptJournal.LockBound, CancellationToken.None);
         if (lease is null) return;
         try { File.Delete(journal.Path); } catch (Exception deleteEx) { LogCleanupStepFailed(deleteEx, "deleting transcript journal (failed-launch)", agentId); }
@@ -4017,18 +4107,24 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         agent.TerminalOnlyCommands = commands;
         _ = commands.Refresh(_shutdownCts.Token);
 
-        async Task<IReadOnlyList<ClaudeCommand>> ListAsync(CancellationToken ct) {
+        async Task<IReadOnlyList<ClaudeCommand>?> ListAsync(CancellationToken ct) {
+            // A listing asked for again after a failure can outlive this instance, and a resume reuses its id.
+            using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct, agent.ExitedCts.Token);
             var listed = await ClaudeCommandProbe.ListAsync(
-                _harnesses, worktreePath, agent.Account, _config.Home, _time, TimeSpan.FromSeconds(30), LogClaudeCommandProbe, ct);
+                _harnesses, worktreePath, agent.Account, _config.Home, _time, TimeSpan.FromSeconds(30), LogClaudeCommandProbe, lifetime.Token);
 
-            if (listed.Count > 0) {
-                SetCommands(agent, [.. listed.Select(c => c.Listed)]);
-                _ = OnceRegisteredAsync(agent, () => agent.Commands is { Count: > 0 } latest ? _server.ReportAgentCommandsAsync(agent.Id, latest) : Task.CompletedTask);
+            if (listed is { Count: > 0 }) {
+                SetCommands(agent, ClaudeCommand.TakenFromComposer(listed));
+                _ = OnceRegisteredAsync(agent, () => IsCurrent(agent) && agent.Commands is { Count: > 0 } latest
+                    ? _server.ReportAgentCommandsAsync(agent.Id, latest)
+                    : Task.CompletedTask);
             }
 
             return listed;
         }
     }
+
+    bool IsCurrent(AgentInstance agent) => _agents.TryGetValue(agent.Id, out var current) && ReferenceEquals(current, agent);
 
     /// <summary>
     /// Reports the CONCRETE resolved model for an explicit-model reviewer launch via the
@@ -4074,6 +4170,9 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         account is null ? _harnesses.Of<CodexHarness>().Paths : AccountLayouts.Codex(_config.Home, account.Directory);
 
     static readonly TimeSpan GitGuardTimeout = TimeSpan.FromSeconds(10);
+
+    // Writes tried for one sign-in key before the watch waits for the next screen; bounded so a dead PTY cannot retry forever.
+    const int SignInKeyAttempts = 3;
 
     /// <summary>
     /// Reads <c>git remote get-url origin</c> at <paramref name="repoPath"/>
@@ -4137,6 +4236,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         var screen = agent is { Vendor: "claude", Runtime.EmitsTerminalOutput: true }
             ? new ClaudeScreenWatcher(agent.CurrentCols, agent.CurrentRows)
             : null;
+        agent.SignIn = agent.Kind == LaunchKind.ReviewFlow ? null : screen?.SignIn;
 
         try {
             await foreach (var data in agent.Runtime.ReadOutputAsync(agent.ReadCts.Token)) {
@@ -4205,10 +4305,15 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
     /// and must not wait, and only a real change pulses status.</summary>
     void NoteScreen(AgentInstance agent, ClaudeScreenWatcher screen, byte[] data) {
         screen.Resize(agent.CurrentCols, agent.CurrentRows);
-        var (usageLimit, dialog, promptShown) = screen.Observe(data);
+        var (usageLimit, dialog, promptShown, watchedSignIn, signInKeys) = screen.Observe(data);
         agent.Runtime.NoteTerminalDialog(dialog is not null);
         agent.Runtime.NotePromptShown(promptShown);
-        if (Equals(agent.UsageLimit, usageLimit) && Equals(agent.TerminalDialog, dialog)) return;
+        // A review flow never consents, so its watch hands out no keys.
+        var signedOut = agent.Kind != LaunchKind.ReviewFlow && watchedSignIn;
+        if (signInKeys is not null) _ = SendSignInKeysAsync(agent, screen.SignIn, signInKeys);
+        var signInChanged = agent.SignInRequired != signedOut;
+        agent.SignInRequired = signedOut;
+        if (Equals(agent.UsageLimit, usageLimit) && Equals(agent.TerminalDialog, dialog) && !signInChanged) return;
         var limitReached = agent.UsageLimit is null && usageLimit is not null;
         var dialogChanged = !Equals(agent.TerminalDialog, dialog);
         agent.UsageLimit     = usageLimit;
@@ -4220,6 +4325,39 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
                 LimitReachedReported: false, LimitStateKnown: false));
         _statusNotifier.Pulse();
         if (dialogChanged && !agent.IsServerSilent) _ = ReportTerminalDialogAsync(agent, dialog);
+    }
+
+    /// <summary>Answers the user's sign-in choice from the chat. The watch types only what the agent's screen asks for,
+    /// and the reply says whether anything reached it.</summary>
+    internal async Task<string> ConfirmSignInAsync(string agentId) {
+        if (!_agents.TryGetValue(agentId, out var agent)) return SignInIpc.Unknown;
+        if (agent.SignIn is not { } watch || watch.Confirm() is not { } keys) return SignInIpc.NotWaiting;
+        return await SendSignInKeysAsync(agent, watch, keys) ? SignInIpc.Sent : SignInIpc.NotWaiting;
+    }
+
+    /// <summary>Writes the sign-in watch's keys off the PTY read loop, only while the screen they answer is still up.
+    /// A refused write is retried while that screen stays up, because a success screen that does not redraw
+    /// produces no further observation to send the Enter again. Returns whether the keys reached the agent.</summary>
+    async Task<bool> SendSignInKeysAsync(AgentInstance agent, ClaudeSignInWatch watch, byte[] keys) {
+        for (var attempt = 0; attempt < SignInKeyAttempts && SignInKeysWanted(agent, watch, keys); attempt++)
+            if (await TryWriteSignInKeysAsync(agent, watch, keys)) return true;
+        return false;
+    }
+
+    static bool SignInKeysWanted(AgentInstance agent, ClaudeSignInWatch watch, byte[] keys) =>
+        !IsClosingToInput(agent) && watch.Accepts(keys);
+
+    /// The key is claimed under the input lane, so two senders of one key cannot both write it; only a claimed write
+    /// that failed is refused back to the watch.
+    async Task<bool> TryWriteSignInKeysAsync(AgentInstance agent, ClaudeSignInWatch watch, byte[] keys) {
+        try {
+            return await agent.Runtime.SendRawInputIfAsync(keys, () => !IsClosingToInput(agent) && watch.Claim(keys));
+        } catch (OperationCanceledException) {
+        } catch (Exception ex) {
+            LogSignInKeysFailed(ex, agent.Id);
+        }
+        watch.Refused(keys);
+        return false;
     }
 
     /// <summary>Sends one agent's dialog reports one at a time, in call order: the server keeps whichever lands
@@ -4457,7 +4595,8 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
             }
 
             // Before the end: a transcript line landing behind it would reactivate the session.
-            if (_recorder is { } recorder) await recorder.FinishAgentAsync(agent.Id, RecordingDrainBudget);
+            if (_recorder is not null) await _recorder.FinishAgentAsync(agent.Id, RecordingDrainBudget);
+            if (_subagents is not null) await _subagents.FinishAgentAsync(agent.Id, RecordingDrainBudget);
 
             // Tell the server to end the AgentSession. Claude doesn't reliably fire
             // its own session-end hook on SIGTERM/exit, so without this call the
@@ -5154,6 +5293,19 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
             TaskScheduler.Default
         );
 
+    /// <summary>Names the server a what's-done child posts to. The child applies its profile's settings, so it travels
+    /// by name; the server goes along as an expectation, so a profile repointed since this daemon booted makes the
+    /// child refuse rather than post the session's summary to another server.</summary>
+    internal static void StampWhatsDoneServer(IDictionary<string, string?> env, string? profileName, string serverUrl) {
+        if (profileName is { Length: > 0 }) {
+            env[ProfileOverrides.ProfileVar] = profileName;
+            env.Remove(ProfileOverrides.UrlVar);
+            if (serverUrl.Length > 0) env[DaemonRunner.BootCarriers.Expect] = serverUrl;
+        } else {
+            env[ProfileOverrides.UrlVar] = serverUrl;
+        }
+    }
+
     /// <summary>
     /// Spawns <c>kcap generate-whats-done {sessionId}</c> as a detached process.
     /// Used when the daemon-driven session-end path supplants claude's own session-end
@@ -5175,12 +5327,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
                 }
             };
             // The child applies its profile's settings, so it travels by name; a URL would leave it on the active profile.
-            if (_config.Profiles.Resolution.ProfileName is { Length: > 0 } profile) {
-                psi.Environment[ProfileOverrides.ProfileVar] = profile;
-                psi.Environment.Remove(ProfileOverrides.UrlVar);
-            } else {
-                psi.Environment[ProfileOverrides.UrlVar] = _config.ServerUrl;
-            }
+            StampWhatsDoneServer(psi.Environment, _config.Profiles.Resolution.ProfileName, _config.ServerUrl);
             psi.ArgumentList.Add("generate-whats-done");
             psi.ArgumentList.Add(sessionId);
 
@@ -5233,7 +5380,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
     /// An attachment refusal's or a terminal-only command's wording is what the sender can act on. Every other drop
     /// stays the stable token: wake-ups classify on that set.
     static string ReportedDropReason(InputDeliveryOutcome outcome) =>
-        outcome.Reason == SendInputDropReason.DeliveryFailed && outcome.Error is { } error && IsActionableDrop(error)
+        outcome is { Reason: SendInputDropReason.DeliveryFailed, Error: { } error } && IsActionableDrop(error)
             ? error
             : outcome.Reason!;
 
@@ -5242,6 +5389,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
             or AttachmentRefusals.NeedsOwnedWorktree
             or AttachmentRefusals.QuitTakesNone
             or ITerminalOnlyCommands.Refusal
+            or ITerminalOnlyCommands.Unlisted
         || error.StartsWith("attachment ", StringComparison.Ordinal);
 
     /// <summary>Reports a drop to the server, when the dispatch carried an id to name. Never throws:
@@ -5386,10 +5534,10 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
             AgentInstance agent, string text, string[]? attachmentIds, Guid? dispatchId = null, bool fromOwner = false, bool onlyIfWaiting = false) {
         if (string.IsNullOrWhiteSpace(text) && attachmentIds is not { Length: > 0 }) return InputDeliveryOutcome.Drop(SendInputDropReason.TextEmpty);
 
-        if (agent.TerminalOnlyCommands is { } terminalOnly && await terminalOnly.IsTerminalOnlyAsync(text, _shutdownCts.Token)) {
-            LogSendInputTerminalOnlyCommand(agent.Id, agent.Runtime.Vendor);
+        if (agent.TerminalOnlyCommands is { } terminalOnly && await terminalOnly.RefusalAsync(text, _shutdownCts.Token) is { } refusal) {
+            LogSendInputCommandRefused(agent.Id, agent.Runtime.Vendor, refusal);
 
-            return InputDeliveryOutcome.Drop(SendInputDropReason.DeliveryFailed, ITerminalOnlyCommands.Refusal);
+            return InputDeliveryOutcome.Drop(SendInputDropReason.DeliveryFailed, refusal);
         }
 
         // Refused before the section, so nothing is downloaded for a message that was never going to
@@ -5411,10 +5559,10 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         // A quit command typed into chat: a runtime with no TUI has nothing that interprets it, so
         // forwarding would hand the text to the model as an ordinary prompt — at best role-played
         // ("Quitting"), never a stop. PTY runtimes keep receiving the text verbatim: their TUI owns
-        // the command's meaning. The runtime is what journals a delivered prompt, so the one text it
-        // never sees is recorded here: the chat renders the journal alone.
+        // the command's meaning. The runtime's channel is what reaches the journal, so the one text it
+        // never sees is recorded here, behind what the runtime already wrote: the chat renders the journal alone.
         if (!agent.Runtime.EmitsTerminalOutput && IsQuitCommand(text)) {
-            agent.Journal?.Record(AcpEventTranslator.BuildUserMessage(seq: 0, _time.GetUtcNow().ToString("O"), text) with { DispatchId = dispatchId });
+            agent.TranscriptStage?.RecordLocal(AcpEventTranslator.BuildUserMessage(seq: 0, _time.GetUtcNow().ToString("O"), text) with { DispatchId = dispatchId });
 
             return InputDeliveryOutcome.QuitRequested;
         }
@@ -6146,6 +6294,14 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         }
     }
 
+    /// <summary>Where a hosted agent's session runs: its account's store, or the vendor's own root, the store an in-place
+    /// resume checks it against.</summary>
+    RecordingIdentity HostedRecording(AgentInstance agent, string vendor) {
+        var store = agent.Account?.Directory ?? (HarnessId.From(vendor) is { } harness ? RecordingStore.Of(harness, null, _harnesses) : null);
+
+        return new RecordingIdentity(RecordingIdentity.PersistedMachineId(_config.ConfigRoot), _config.Name, agent.Account?.AccountId, store);
+    }
+
     /// <summary>
     /// The post-bind half of ACP forwarding (everything AFTER the canonical session is bound): the
     /// liveness / TOCTOU guards, the local reconnect-binding registration, and the transcript
@@ -6168,6 +6324,8 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
 
             return;
         }
+
+        if (agent.Journal is { } bound) NameJournal(transcript.AcpSessionId, bound, agent.Id);
 
         _server.RegisterAcpBinding(
             agent.Id,
@@ -6197,13 +6355,15 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
             cwd: transcript.Cwd,
             model: transcript.ResolvedModel,
             rawSessionId: transcript.AcpSessionId,
-            repository: HostedSessionRepository.Read(transcript.Cwd, dir => LocalRepositorySupport.IdentityFor(_config.ConfigRoot, _config.ServerUrl, dir))
+            repository: HostedSessionRepository.Read(transcript.Cwd, dir => LocalRepositorySupport.IdentityFor(_config.ConfigRoot, _config.ServerUrl, dir)),
+            recording: HostedRecording(agent, vendor)
         );
 
         var forwarder = new AcpTranscriptForwarder(
             send: (batch, ct) => _server.SendAcpEventsAsync(agent.Id, transcript.AcpSessionId, batch, ct),
             initialEnvelope: sessionStarted,
-            envelopes: transcript.Envelopes,
+            // Never the runtime's own channel: that stream is unredacted.
+            envelopes: (agent.TranscriptStage ?? throw new InvalidOperationException("A transcript agent has no redaction stage.")).Envelopes,
             logger: _logger,
             time: _time,
             resumeFromSeq: isRebind ? acceptedSeq : null
@@ -6211,6 +6371,13 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
 
         var runTask = ForwardAcpTranscriptAsync(agent, forwarder, acpCts.Token);
         agent.AcpForwarder = new AcpForwarderHandle(forwarder, runTask);
+
+        if (_subagents is { } subagents) {
+            subagents.Start(agent.Id, vendor, transcript.AcpSessionId, transcript.ResolvedModel);
+
+            // Teardown may have finished them between the check above and the start.
+            if (acpCts.IsCancellationRequested || agent.IsCleanupStarted) _ = subagents.FinishAgentAsync(agent.Id, RecordingDrainBudget);
+        }
 
         agent.TranscriptBound = true;
         transcript.ServerBindSettled(bound: true);
@@ -6247,8 +6414,10 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         }
     }
 
+    /// <summary>For an agent whose transcript no forwarder will ever read: it is recorded locally and nothing more.</summary>
     static void SettleUnboundTranscript(AgentInstance agent, IAcpTranscriptSource transcript) {
         agent.TranscriptBound = false;
+        agent.TranscriptStage?.NoForwarder();
         transcript.ServerBindSettled(bound: false);
     }
 
@@ -6428,6 +6597,9 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
     /// </summary>
     internal TimeSpan AcpFinalDrainBudget { get; set; } = TimeSpan.FromSeconds(5);
 
+    /// <summary>Test-only: replaces the redaction each transcript stage runs, so a test can hold an envelope.</summary>
+    internal Func<AcpEventEnvelope, RedactionBudget, AcpEventEnvelope?>? TranscriptRedaction { get; set; }
+
     /// <summary>Paced retry cadence for the background <c>ConfirmSessionLaunch</c> loop
     /// (transient failures only; it runs for the agent's lifetime and never tears it down). Settable so
     /// tests don't wait the real value.</summary>
@@ -6458,6 +6630,9 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         } catch (Exception ex) {
             LogCleanupStepFailed(ex, "disposing ACP runtime for final transcript drain", agent.Id);
         }
+
+        // A held envelope's retry wait would outlast the budget below, and everything behind it with it.
+        agent.TranscriptStage?.StopHolding();
 
         var drained = await acpForwarder.RunTask.FinishedWithinAsync(AcpFinalDrainBudget, _time);
 
@@ -6562,6 +6737,8 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
                             try { await acpCts.CancelAsync(); } catch { /* best-effort */ }
                         }
 
+                        agent.TranscriptStage?.NoForwarder();
+
                         // Nothing will accept a refused agent's events, and it keeps running.
                         if (agent.Runtime is IAcpTranscriptSource { Reopened: true } held && !agent.Runtime.RequiresSourceClaimBeforeFirstTurn)
                             held.ReleaseFirstTurn();
@@ -6659,7 +6836,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
             }
         }
 
-        if (_attachments is { } attachments) await attachments.ReRegisterAsync();
+        if (_attachments is not null) await _attachments.ReRegisterAsync();
 
         // NOTE: the settlement lost-ack re-delivery is deliberately NOT here — this hook runs inside the
         // registration bracket BEFORE readiness is restored, so CommandAckAsync would drop every ack. It
@@ -7068,13 +7245,18 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         try { await agent.Runtime.DisposeAsync(); } catch (Exception ex) { LogCleanupStepFailed(ex, "disposing process", agentId); }
 
         // After the dispose, never before it: the runtime's last envelopes are recorded on its way
-        // out, and completing the journal first would drop them.
+        // out, and completing the journal first would drop them. The stage records them, so it drains first.
+        if (agent.TranscriptStage is { } stage) {
+            try { await stage.DrainAsync(TranscriptJournal.CompleteGrace); } catch (Exception ex) { LogCleanupStepFailed(ex, "draining transcript redaction", agentId); }
+        }
+
         if (agent.Journal is { } journal) {
             try { await journal.CompleteAsync(); } catch (Exception ex) { LogCleanupStepFailed(ex, "completing transcript journal", agentId); }
         }
 
         // Before the project link goes. Finalization has done this already on every path but a failed launch's.
-        if (_recorder is { } recorder) await recorder.FinishAgentAsync(agentId, RecordingDrainBudget);
+        if (_recorder is not null) await _recorder.FinishAgentAsync(agentId, RecordingDrainBudget);
+        if (_subagents is not null) await _subagents.FinishAgentAsync(agentId, RecordingDrainBudget);
 
         // One decision for every step below, read under the ledger lock: a shutdown's mark that took the lock before the
         // latch has set its flag by now, and one that takes it after sees the latch and keeps nothing.
@@ -7536,8 +7718,8 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
     [LoggerMessage(Level = LogLevel.Warning, Message = "SendInput dropped: agent {AgentId} cannot take attachments ({Detail})")]
     partial void LogSendInputAttachmentsRefused(string agentId, string detail);
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "SendInput dropped: agent {AgentId} ({Vendor}) takes that slash command from its terminal only")]
-    partial void LogSendInputTerminalOnlyCommand(string agentId, string vendor);
+    [LoggerMessage(Level = LogLevel.Information, Message = "SendInput dropped: agent {AgentId} ({Vendor}) refused a slash command: {Refusal}")]
+    partial void LogSendInputCommandRefused(string agentId, string vendor, string refusal);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "SendInput dropped: agent {AgentId} not found on this daemon ({KnownAgents} agents registered)")]
     partial void LogSendInputUnknownAgent(string agentId, int knownAgents);
@@ -7624,6 +7806,9 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
     [LoggerMessage(Level = LogLevel.Warning, Message = "Error reading output for agent {AgentId}")]
     partial void LogOutputReadError(Exception ex, string agentId);
 
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Could not write the sign-in keys to agent {AgentId}")]
+    partial void LogSignInKeysFailed(Exception ex, string agentId);
+
     [LoggerMessage(Level = LogLevel.Warning, Message = "Stopping the terminal mirror for agent {AgentId} failed")]
     partial void LogCloudSinkStopFailed(Exception ex, string agentId);
 
@@ -7677,6 +7862,16 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Kept the worktree of agent {AgentId} at {Path} (branch {Branch}): it holds {Reason}. Remove it with `git worktree remove` once the work is saved")]
     partial void LogWorktreeKept(string agentId, string path, string branch, string reason);
+
+    void ContinueJournal(string sessionId, TranscriptJournal journal, string agentId) {
+        try { journal.ContinueSession(_pidRecordRoot, sessionId); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { LogCleanupStepFailed(e, "continuing the session's transcript journal", agentId); }
+    }
+
+    void NameJournal(string sessionId, TranscriptJournal journal, string agentId) {
+        try { journal.NameForSession(_pidRecordRoot, sessionId); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { LogCleanupStepFailed(e, "naming the session's transcript journal", agentId); }
+    }
 
     /// <summary>True when the worktree is gone, false when it holds work and stays.</summary>
     async Task<bool> RemoveOwnedWorktreeAsync(WorktreeInfo worktree, string agentId) {

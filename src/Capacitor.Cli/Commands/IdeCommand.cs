@@ -79,18 +79,26 @@ public sealed class IdeCommand(
             profiles.Resolution.ServerUrl, reconnect.ReconnectAsync, time, CapacitorVersion.Current());
         var workContext = new ServerWorkContextSource(config, profiles, ClientsFrom<WorkContextClient>(http), time);
         var plans = new ServerPlanSource(config, profiles, ClientsFrom<SessionPlansClient>(http));
+        var heldApi = new HeldMessagesApi(http, profiles);
+        // Subscribed before the joins, so an agent is counted as shown before the join whose queue it keeps begins.
+        var messages = new AgentMessages(
+            lane.PendingInputChanged, lane.HeldMessagesChanged, lane.Status, directory.SessionAgents, host.WatchedAccess, access.EstablishedSessions, heldApi);
+        host.Messages = messages.Changes;
+        host.RemoteDaemons = remoteAgents.Daemons;
         // A pending prompt reaches the server lane only for a session it has joined, so it joins those of the agents shown.
         var joins = new SessionAccessLeases(
             directory.SessionAgents.CombineLatest(host.WatchedAgents, Watched), access.Acquire, TaskPoolScheduler.Default);
         using var showing = host.WatchedAgents.Subscribe(agents => shown.OnNext(agents.Count > 0));
         var context = new ContextHost(workContext, plans, lane.Status, profiles.Resolution.ServerUrl, time, host.Outbox, () => host.IsInitialized);
+        var lookup = new AgentLookup(ops, daemon.Status, lane);
         var launches = new LaunchHost(
             host, daemon, lane, lane, new ServerAttachmentUploader(http, profiles), directory, sessions,
             new RepoPathStore(config, time).GetSortedPathsAsync, GitRepository.ResolveMainRepoRoot, repoIdentity, machineId,
             profiles.Resolution.ServerUrl, ops.ProbeResumeAsync, ServerSessionsService.HttpSession(http, profiles), new NextWorkApi(http, profiles), time,
-            ops.ProbeHandoffAsync);
+            ops.ProbeHandoffAsync, lookup);
         var control = new AgentControlHost(host, ops, lane, remoteAgents, daemon.Status,
-            (agentId, key, ct) => LocalTerminalKeys.PressAsync(daemons.SocketPath(daemon.DaemonName), agentId, key, time, ct));
+            (agentId, key, ct) => LocalTerminalKeys.PressAsync(daemons.SocketPath(daemon.DaemonName), agentId, key, time, ct),
+            heldApi, messages.Decided, lookup);
 
         try {
             host.Attach(loop);
@@ -107,6 +115,7 @@ public sealed class IdeCommand(
                 ("launches", () => Close(launches)),
                 ("work context", () => Close(context)),
                 ("host", () => Close(host)),
+                ("agent messages", () => Close(messages)),
                 ("session joins", () => Close(joins)),
                 ("interrupt feed", () => Close(permissionFeed)),
                 ("session access", () => Close(access)),

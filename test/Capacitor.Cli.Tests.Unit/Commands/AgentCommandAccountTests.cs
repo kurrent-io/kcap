@@ -1,4 +1,3 @@
-using System.Text.Json;
 using Capacitor.Cli.Commands;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Accounts;
@@ -34,9 +33,7 @@ public class AgentCommandAccountTests {
         return directory;
     }
 
-    static LocalFrame HelloReply(params string[] capabilities) =>
-        LocalFrame.HelloJson(FrameType.HelloReply,
-            JsonSerializer.Serialize(new HelloReplyDto(1, "9.9.9", DaemonName, [.. capabilities]), HelloIpcJsonContext.Default.HelloReplyDto));
+    static LocalFrame HelloReply(params string[] capabilities) => FakeControlSocket.HelloReply(DaemonName, capabilities);
 
     // The first connection is the reachability check, which dials and hangs up without a frame.
     Task<IReadOnlyList<LocalFrame?>> Daemon(params LocalFrame[] replies) =>

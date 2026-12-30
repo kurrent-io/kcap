@@ -112,17 +112,17 @@ public class ContextHostTests {
             _ = _loop.RunAsync(CancellationToken.None);
         }
 
-        public FakeDaemonClientService Daemon { get; } = new();
+        FakeDaemonClientService Daemon { get; } = new();
         public FakeServerLane Lane { get; } = new();
-        public FakeServerSessionsService Sessions { get; } = new();
-        public FakeAgentDirectory Directory { get; } = new();
-        public FakePermissionService Permissions { get; } = new();
+        FakeServerSessionsService Sessions { get; } = new();
+        FakeAgentDirectory Directory { get; } = new();
+        FakePermissionService Permissions { get; } = new();
         public FakeTimeProvider Time { get; } = new();
         public FakeWork Work { get; } = new();
         public FakePlans Plans { get; } = new();
-        public IdeHostTests.Requests Input { get; } = new();
+        IdeHostTests.Requests Input { get; } = new();
         public IdeHostTests.Messages Output { get; } = new();
-        public IdeHost Ide { get; }
+        IdeHost Ide { get; }
         public ContextHost Context { get; }
 
         /// <summary>Notifications read while waiting for something else, in the order they arrived.</summary>
@@ -137,7 +137,7 @@ public class ContextHostTests {
             return await UntilAsync(m => m["id"]?.GetValue<int>() == id, $"the reply to {method}");
         }
 
-        public async Task<JsonObject> UntilAsync(Func<JsonObject, bool> wanted, string step) {
+        async Task<JsonObject> UntilAsync(Func<JsonObject, bool> wanted, string step) {
             while (true) {
                 var message = await Output.NextAsync(step);
                 if (wanted(message)) return message;

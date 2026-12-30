@@ -4,7 +4,6 @@ using System.Text.Json.Nodes;
 using System.Threading.Channels;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Daemon.Harness.Pi;
-using Capacitor.Cli.Daemon.Services;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Capacitor.Cli.Daemon.Tests.Unit.Harness.Pi;
@@ -51,7 +50,7 @@ internal sealed class FakePiRpcProcess : IPiRpcProcess {
     /// call is still counted.</summary>
     public Func<Task>? TerminateOverride { get; set; }
 
-    public int  Pid            { get; }              = 4242;
+    public int  Pid            => 4242;
     public bool HasExited      { get; private set; }
     public int? ExitCode       { get; private set; }
     public int  TerminateCalls { get; private set; }
@@ -221,7 +220,6 @@ internal static class PiRpcRuntimeFakes {
             TimeSpan?  readyDeadline  = null,
             TimeSpan?  stopGrace      = null,
             Action?    onDisposed     = null,
-            TranscriptJournal? journal = null,
             PiReviewerGuards?  reviewerGuards = null,
             TimeProvider?      time    = null,
             Func<AcpInteractionRequest, CancellationToken, Task<AcpInteractionDecision>>? requestInteraction = null,
@@ -240,7 +238,6 @@ internal static class PiRpcRuntimeFakes {
             readyDeadline:  readyDeadline,
             stopGrace:      stopGrace,
             onDisposed:     onDisposed,
-            journal:        journal,
             reviewerGuards: reviewerGuards,
             requestInteraction: requestInteraction,
             reopened:       reopened);

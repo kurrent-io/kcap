@@ -606,7 +606,7 @@ public static class OAuthLoginFlow {
             return null;
         }
 
-        return JsonSerializer.Deserialize(json, CapacitorJsonContext.Default.WorkOSAuthResponse);
+        return json.Deserialize(CapacitorJsonContext.Default.WorkOSAuthResponse);
     }
 
     /// <summary>

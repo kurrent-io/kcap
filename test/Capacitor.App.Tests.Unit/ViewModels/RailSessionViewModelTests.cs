@@ -7,6 +7,7 @@ using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Core.PullRequests;
 using Capacitor.Remote.Models;
 using Microsoft.Extensions.Time.Testing;
+using TUnit.Assertions.Enums;
 
 namespace Capacitor.App.Tests.Unit.ViewModels;
 
@@ -29,13 +30,49 @@ public class RailSessionViewModelTests {
             using var row = new RailSessionViewModel((remote ? RemoteRow("a1") : Row()) with { SessionId = "s1" },
                 new BehaviorSubject<string?>(null), NoPending, NotStale, _ => { }, _ => { }, TimeProvider.System,
                 pullRequests: summaries, openPullRequest: (id, origin, subject) => opened.Add((id, origin, subject)));
-            row.OpenPullRequestCommand.Execute().Subscribe();
-            await Assert.That(opened).IsEmpty();
             row.OpenPullRequestChoiceCommand.Execute(items[0]).Subscribe();
             await Assert.That(opened).IsEquivalentTo(new[] { ("a1", remote ? AgentOrigin.Remote : AgentOrigin.Local, (PullRequestSubjectDto?)items[0].Subject) });
             summaries.OnNext(new Dictionary<string, RailPullRequestSummary>());
             row.OpenPullRequestChoiceCommand.Execute(items[1]).Subscribe();
             await Assert.That(opened).Count().IsEqualTo(1);
+        });
+    }
+
+    /// Each PR is named in full, since a chip shows only its number and an icon.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task Each_pr_is_named_with_its_state_title_and_session() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            using var row = new RailSessionViewModel(Row() with { SessionId = "s1" },
+                new BehaviorSubject<string?>(null), NoPending, NotStale, _ => { }, _ => { }, TimeProvider.System,
+                pullRequests: new BehaviorSubject<IReadOnlyDictionary<string, RailPullRequestSummary>>(new Dictionary<string, RailPullRequestSummary> {
+                    ["s1"] = new([.. Enumerable.Range(1, 5).Select(n => new RailPullRequestMenuItem(PullRequestWire.Subject(FakePullRequestSource.Link(n)), "Retry the upload", "Merged"))]),
+                }));
+            var item = row.PullRequest!.MenuItems[0];
+
+            await Assert.That(row.PullRequestChipName(item)).IsEqualTo("Open PR #5, Merged: Retry the upload, for Fix the flaky test");
+            await Assert.That(row.PullRequestChipName(item with { Title = null })).IsEqualTo("Open PR #5, Merged, for Fix the flaky test");
+            await Assert.That(row.AllPullRequestsName).IsEqualTo("Show all 5 pull requests for Fix the flaky test");
+            await Assert.That(row.PullRequestTip(item).Description).Contains("Merged").And.Contains("Linked session · Fix the flaky test");
+            await Assert.That(row.AllPullRequestsTip!.Description).Contains("5 pull requests").And.Contains("Linked session · Fix the flaky test");
+        });
+    }
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task Two_prs_with_one_number_open_their_own_repository() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            var opened = new List<PullRequestSubjectDto?>();
+            using var row = new RailSessionViewModel(Row() with { SessionId = "s1" },
+                new BehaviorSubject<string?>(null), NoPending, NotStale, _ => { }, _ => { }, TimeProvider.System,
+                pullRequests: new BehaviorSubject<IReadOnlyDictionary<string, RailPullRequestSummary>>(new Dictionary<string, RailPullRequestSummary> {
+                    ["s1"] = new([.. new[] { "web", "api" }.Select(repo => new RailPullRequestMenuItem(
+                        PullRequestWire.Subject(FakePullRequestSource.Link(5) with { RepoName = repo }), null, "Open"))]),
+                }), openPullRequest: (_, _, subject) => opened.Add(subject));
+
+            foreach (var item in row.PullRequest!.MenuItems) row.OpenPullRequestChoiceCommand.Execute(item).Subscribe();
+
+            await Assert.That(opened.Select(s => s!.RepoName)).IsEquivalentTo(new[] { "api", "web" }, CollectionOrdering.Matching);
         });
     }
 
@@ -58,24 +95,23 @@ public class RailSessionViewModelTests {
             summaries.OnNext(new Dictionary<string, RailPullRequestSummary> {
                 ["s1"] = new([new(PullRequestWire.Subject(FakePullRequestSource.Link(142)), null, "Draft")]),
             });
-            await Assert.That(row.PullRequestLabel).IsEqualTo("PR #142");
-            await Assert.That(row.PullRequestStatus!.Text).IsEqualTo("Draft");
-            await Assert.That(row.LinkedPullRequestTip!.Description).Contains("Linked session · Fix the flaky test");
+            var draft = row.PullRequest!.MenuItems.Single();
+            await Assert.That(draft.Subject.Number).IsEqualTo(142);
+            await Assert.That(draft.Lifecycle).IsEqualTo("Draft");
             await Assert.That(row.Primary).IsEqualTo("Fix the flaky test");
-            await Assert.That(changes).Contains(nameof(RailSessionViewModel.PullRequestLabel));
-            row.OpenPullRequestCommand.Execute().Subscribe();
-            await Assert.That(openedPrs).IsEquivalentTo(new[] { ("a1", AgentOrigin.Local, row.PullRequest!.Subject) });
+            await Assert.That(changes).Contains(nameof(RailSessionViewModel.PullRequest));
+            row.OpenPullRequestChoiceCommand.Execute(draft).Subscribe();
+            await Assert.That(openedPrs).IsEquivalentTo(new[] { ("a1", AgentOrigin.Local, (PullRequestSubjectDto?)draft.Subject) });
             await Assert.That(openedSessions).IsEmpty();
             summaries.OnNext(new Dictionary<string, RailPullRequestSummary> { ["s1"] = new([
                     new(PullRequestWire.Subject(FakePullRequestSource.Link(1)), null, "Open"),
                     new(PullRequestWire.Subject(FakePullRequestSource.Link(2)), null, "Open"),
                     new(PullRequestWire.Subject(FakePullRequestSource.Link(3)), null, "Open"),
                 ]) });
-            await Assert.That(row.PullRequestLabel).IsEqualTo("3 PRs");
-            await Assert.That(row.HasPullRequestLifecycle).IsFalse();
+            var open = row.PullRequest!.MenuItems[0];
             localReadable.OnNext(false);
             await Assert.That(row.HasPullRequest).IsFalse();
-            row.OpenPullRequestCommand.Execute().Subscribe();
+            row.OpenPullRequestChoiceCommand.Execute(open).Subscribe();
             await Assert.That(openedPrs).Count().IsEqualTo(1);
         });
     }
@@ -91,7 +127,7 @@ public class RailSessionViewModelTests {
                 pullRequests: new BehaviorSubject<IReadOnlyDictionary<string, RailPullRequestSummary>>(
                     new Dictionary<string, RailPullRequestSummary> { ["s1"] = new([new(PullRequestWire.Subject(FakePullRequestSource.Link(142)), null, "Unknown")]) }),
                 localOnAppServer: new BehaviorSubject<bool>(false), openPullRequest: (_, origin, subject) => { opened = origin; openedSubject = subject; });
-            row.OpenPullRequestCommand.Execute().Subscribe();
+            row.OpenPullRequestChoiceCommand.Execute(row.PullRequest!.MenuItems[0]).Subscribe();
             await Assert.That(opened).IsEqualTo(AgentOrigin.Remote);
             await Assert.That(openedSubject).IsEqualTo(row.PullRequest!.Subject);
         });
@@ -655,7 +691,7 @@ public class RailSessionViewModelTests {
             Repo = repoName is null ? null : new() { Hash = "h", Owner = "kurrent-io", Name = repoName },
         }, hostedPresentation: hosted);
 
-    static Microsoft.Extensions.Time.Testing.FakeTimeProvider At(DateTime utc) => new(new DateTimeOffset(utc));
+    static FakeTimeProvider At(DateTime utc) => new(new DateTimeOffset(utc));
 
     /// <summary>A terminal session's listed turn state drives the rail: working, then a finished turn reads idle and
     /// unread; with no turn state it stays the plain "Running".</summary>

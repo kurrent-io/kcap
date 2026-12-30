@@ -21,6 +21,8 @@ public static class HubMethods {
     public const string RegisterSessionAccessWatch = "RegisterSessionAccessWatch";
     public const string GetDaemonAccounts      = "GetDaemonAccounts";
     public const string GetLaunchFeatures      = "GetLaunchFeatures";
+    public const string QueryAgentCommands = "QueryAgentCommands";
+    public const string QueryAgentFiles = "QueryAgentFiles";
     /// Asks for AgentActivityChanged on this connection until it closes.
     public const string WatchAgentActivity     = "WatchAgentActivity";
 }

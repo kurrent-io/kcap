@@ -92,6 +92,29 @@ public class CodexHookCommandTests : IDisposable {
         await Assert.That(JsonElement.Parse(Stdout).GetProperty("continue").GetBoolean()).IsTrue();
     }
 
+    /// <summary>Codex keeps what it was handed until it compacts, so a resume gets nothing again and each compaction
+    /// gets the bundle back.</summary>
+    [Test]
+    public async Task SessionStart_sends_the_memory_index_again_only_after_a_compaction() {
+        StubNoAuthRequired();
+        _server.Given(Request.Create().WithPath("/hooks/session-start/codex").UsingPost())
+            .RespondWith(Response.Create().WithStatusCode(200).WithBody("{}"));
+        _server.Given(Request.Create().WithPath("/api/memories/index").UsingGet())
+            .RespondWith(Response.Create().WithStatusCode(200).WithHeader("Content-Type", "application/json")
+                .WithBody("""[{"memory_id":"m1","slug":"s","audience":"org","description":"d","kind":"preference"}]"""));
+
+        var indexed = new List<string>();
+        foreach (var source in new[] { "startup", "resume", "clear", "compact", "compact" }) {
+            _stdout.GetStringBuilder().Clear();
+            await RunAsync($$"""
+                {"hook_event_name":"SessionStart","session_id":"019e0322-05fc-7570-be65-75719c3ea861","cwd":"/tmp","source":"{{source}}"}
+                """, spawner: new FakeWatcherSpawner());
+            if (Stdout.Contains("Team memory")) indexed.Add(source);
+        }
+
+        await Assert.That(string.Join(",", indexed)).IsEqualTo("startup,compact,compact");
+    }
+
     /// <summary>The hook answers and spools without waiting for the server. Timed against the server's delay, not the
     /// hook's 5 s ceiling: a loaded runner overruns the ceiling by the spool write without the hook having waited.</summary>
     [Test]
@@ -845,7 +868,7 @@ public class CodexHookCommandTests : IDisposable {
 
     [Test]
     public async Task Bridge_payload_adds_agent_id_beside_the_hooks_own_cwd() {
-        var node = System.Text.Json.Nodes.JsonNode.Parse("""{"session_id":"abc","cwd":"/repo","tool_name":"shell","tool_input":{"command":"ls"}}""")!;
+        var node = JsonNode.Parse("""{"session_id":"abc","cwd":"/repo","tool_name":"shell","tool_input":{"command":"ls"}}""")!;
         var bridge = CodexHookCommand.BuildBridgePayload(node, "agent-1");
         await Assert.That(bridge["agent_id"]!.GetValue<string>()).IsEqualTo("agent-1");
         await Assert.That(bridge["cwd"]!.GetValue<string>()).IsEqualTo("/repo");
@@ -859,7 +882,7 @@ public class CodexHookCommandTests : IDisposable {
     [Arguments("agent-1")]
     [Arguments(null)]
     public async Task Bridge_payload_carries_a_subagents_agent_id_as_its_subagent_id(string? hostedId) {
-        var node = System.Text.Json.Nodes.JsonNode.Parse("""{"session_id":"abc","agent_id":"01a15350-0841-7c70-95e8-30667b7a04b9","agent_type":"default","tool_name":"Bash","tool_input":{"command":"ls"}}""")!;
+        var node = JsonNode.Parse("""{"session_id":"abc","agent_id":"01a15350-0841-7c70-95e8-30667b7a04b9","agent_type":"default","tool_name":"Bash","tool_input":{"command":"ls"}}""")!;
         var bridge = CodexHookCommand.BuildBridgePayload(node, hostedId);
         await Assert.That(bridge["subagent_id"]!.GetValue<string>()).IsEqualTo("01a1535008417c7095e830667b7a04b9");
         await Assert.That(bridge["agent_id"]?.GetValue<string>()).IsEqualTo(hostedId);

@@ -79,7 +79,7 @@ public static partial class CodexConfigToml {
                 var root   = LoadToml(configPath);
                 var ledger = ReadOwnershipLedger(ledgerPath);
 
-                if (ledger is null || ledger[NetworkClaimKey] is not JsonObject claim) return Unproven(root, kcapDomains);
+                if (ledger?[NetworkClaimKey] is not JsonObject claim) return Unproven(root, kcapDomains);
 
                 var kept     = new List<string>();
                 var restores = new List<(string[] Path, object? Previous)>();

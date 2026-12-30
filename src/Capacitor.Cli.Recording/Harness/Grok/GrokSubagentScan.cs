@@ -36,7 +36,7 @@ internal static class GrokSubagentScan {
             if (!await context.PostSubagentStartAsync(sessionId, agentId, type ?? "subagent", transcript, ct)) continue;
 
             tracker.Started(child);
-            context.Log($"Grok subagent {agentId} ({type}) registered");
+            context.Log($"Grok Build subagent {agentId} ({type}) registered");
         }
 
         // Every tick, not only at registration: a child watcher that failed to spawn or exited early is
@@ -50,7 +50,7 @@ internal static class GrokSubagentScan {
                 await context.Host.StartChildAsync(source);
                 spawnedChildKeys.Add(source.Key);
             } catch (Exception ex) when (ex is not OperationCanceledException) {
-                context.Log($"Grok subagent {agentId} child watcher failed to start: {ex.Message}");
+                context.Log($"Grok Build subagent {agentId} child watcher failed to start: {ex.Message}");
             }
         }
 

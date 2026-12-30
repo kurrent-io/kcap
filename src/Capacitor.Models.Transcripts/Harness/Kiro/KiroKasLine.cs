@@ -23,15 +23,21 @@ public static class KiroKasLine {
     public static KiroUsageBackfill? TurnUsage(JsonElement payload) {
         if (payload.Str("type") != "usage_summary") return null;
 
+        var credits = Credits(payload);
+        var fill    = Number(payload.Obj("contextBreakdown")?.Obj("window")?.Prop("usagePercentage"));
+
+        return credits is null && fill is null ? null : new KiroUsageBackfill { Credits = credits ?? 0, ContextUsagePercentage = fill };
+    }
+
+    /// The credits a turn was billed, from the summaries KAS logs with the turn and reports over ACP alike.
+    public static double? Credits(JsonElement turn) {
         double? credits = null;
-        if (payload.Arr("promptTurnSummaries") is { } summaries) {
+        if (turn.Arr("promptTurnSummaries") is { } summaries) {
             foreach (var summary in summaries.EnumerateArray())
                 if (summary.Str("unit") == "credit" && Number(summary.Prop("usage")) is { } used) credits = (credits ?? 0) + used;
         }
 
-        var fill = Number(payload.Obj("contextBreakdown")?.Obj("window")?.Prop("usagePercentage"));
-
-        return credits is null && fill is null ? null : new KiroUsageBackfill { Credits = credits ?? 0, ContextUsagePercentage = fill };
+        return credits;
     }
 
     static double? Number(JsonElement? value) =>

@@ -25,6 +25,7 @@ public sealed partial class PullRequestContextViewModel : ReactiveObject {
     readonly IUrlOpener _opener;
     readonly Action _openReader;
     readonly Action<string>? _linksChanged;
+    readonly Action<PullRequestSubjectDto, PullRequestOverviewDto>? _overviewRevealed;
     readonly Func<PullRequestRepository?>? _primaryRepo;
     readonly IPullRequestReaders? _readers;
     readonly CompositeDisposable _subscriptions = new();
@@ -153,11 +154,13 @@ public sealed partial class PullRequestContextViewModel : ReactiveObject {
     public PullRequestContextViewModel(IObservable<AgentStatusDto?> presence, IPullRequestSource source, TimeProvider time, IUrlOpener opener,
         Action openReader, Action? signIn = null, Action? linkGitHub = null, IObservable<Unit>? signInCompleted = null, Func<PullRequestRepository?>? primaryRepo = null, Func<string?, string?>? readBranch = null,
         LastReads<PullRequestSnapshot>? snapshots = null, Action<string>? linksChanged = null,
+        Action<PullRequestSubjectDto, PullRequestOverviewDto>? overviewRevealed = null,
         Action<string>? requestFix = null, Func<bool>? canRequestFix = null) {
         _source = source;
         _snapshots = snapshots;
         _canRequestFix = canRequestFix ?? (() => requestFix is not null);
         _linksChanged = linksChanged;
+        _overviewRevealed = overviewRevealed;
         _readBranch = readBranch ?? GitRepository.CurrentBranch;
         _hasCustomBranchReader = readBranch is not null;
         _time = time;
@@ -212,7 +215,7 @@ public sealed partial class PullRequestContextViewModel : ReactiveObject {
             _restoredPick = null;
             _positions.Clear();
             ResetUnifiedReader();
-            _lifecycles.Clear();
+            ForgetLifecycles();
             ClearProtected();
             _stopped = false;
             _retryAt = null;
@@ -229,8 +232,10 @@ public sealed partial class PullRequestContextViewModel : ReactiveObject {
         }).DisposeWith(_subscriptions);
         signInCompleted?.ObserveOn(RxSchedulers.MainThreadScheduler).Subscribe(_ => {
             if (_session is null || _disposed) return;
-            // Lifecycles came from the previous account's reads; kept, the next snapshot would hand them to this one.
-            _lifecycles.Clear();
+            // Lifecycles came from the previous account's reads; kept, the next snapshot would hand them to this one,
+            // and the choices still showing would go on showing them.
+            ForgetLifecycles();
+            RefreshChoiceLifecycles();
             ResetUnifiedReader();
             CancelReads(); ClearProtected(); _source.ResetSession(_session); _stopped = false; _lastRefresh = null; RequestRefresh(manual: true);
         }).DisposeWith(_subscriptions);
@@ -248,7 +253,7 @@ public sealed partial class PullRequestContextViewModel : ReactiveObject {
         _restoredPick = null;
         _positions.Clear();
         ResetUnifiedReader();
-        _lifecycles.Clear();
+        ForgetLifecycles();
         _hasListed = true;
         _queuedRefresh = false;
         _userRefresh = false;
@@ -499,12 +504,14 @@ public sealed partial class PullRequestContextViewModel : ReactiveObject {
     void RememberRetry<T>(PullRequestRead<T> read) where T : class {
         var retry = read.RetryAt;
         if (_retryAt is null || _retryAt <= _time.GetUtcNow().UtcDateTime || retry > _retryAt) _retryAt = retry;
-        if (retry is { } until && read is { Reason: "rate_limited" or "budget_exhausted", Subject: { } subject }) {
-            foreach (var expired in _rateLimits.Where(pair => pair.Value <= _time.GetUtcNow().UtcDateTime).Select(pair => pair.Key).ToArray()) _rateLimits.Remove(expired);
-            var key = RateLimitKey(subject);
-            if (!_rateLimits.TryGetValue(key, out var previous) || until > previous) _rateLimits[key] = until;
-        }
+        RememberHostRateLimit(read);
         if (_usesUnifiedReader && UnifiedCoolingDown) _unifiedCoolingDown = true;
+    }
+    void RememberHostRateLimit<T>(PullRequestRead<T> read) where T : class {
+        if (read is not { RetryAt: { } until, Reason: "rate_limited" or "budget_exhausted", Subject: { } subject }) return;
+        foreach (var expired in _rateLimits.Where(pair => pair.Value <= _time.GetUtcNow().UtcDateTime).Select(pair => pair.Key).ToArray()) _rateLimits.Remove(expired);
+        var key = RateLimitKey(subject);
+        if (!_rateLimits.TryGetValue(key, out var previous) || until > previous) _rateLimits[key] = until;
     }
     void ClearProtected() {
         _overview = null; _overviewRead = null; _sections.Clear(); _restoredUnchecked = false; _accessSeconds = 0;
@@ -519,7 +526,7 @@ public sealed partial class PullRequestContextViewModel : ReactiveObject {
         if (_tasks.Count == 0) _cancel.Dispose();
         else _retired.Add(_cancel);
         _cancel = new();
-        _refreshing = false; _overviewPending = false; _pageRequests.Clear(); _lastOverview = null;
+        _refreshing = false; _overviewPending = false; _probing = false; _pageRequests.Clear(); _lastOverview = null;
         // The once-only head recovery belongs to the read just cancelled. A later subject
         // has to be allowed its own, or its section stops instead of reloading.
         _headRestartSection = null;

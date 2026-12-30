@@ -197,7 +197,7 @@ public class WorkspaceViewSmokeTests {
         Banner(window).GetVisualDescendants().OfType<T>().First(c => c.Name == name);
 
     static bool IsOffscreen(Control control) =>
-        Avalonia.Automation.Peers.ControlAutomationPeer.CreatePeerForElement(control).IsOffscreen();
+        ControlAutomationPeer.CreatePeerForElement(control).IsOffscreen();
 
     /// Everything a real Tab from `start` reaches, in order, until it comes back round. Avalonia's
     /// own navigation handler is internal, so the ring is walked by pressing the key.
@@ -472,6 +472,34 @@ public class WorkspaceViewSmokeTests {
             await Assert.That(terminalHost.Opacity).IsEqualTo(1.0);
             await Assert.That(IsOffscreen(terminalHost)).IsFalse();
             await Assert.That(Find<Control>(window, "TerminalHost")).IsNotNull();
+
+            window.Close();
+            Dispatcher.UIThread.RunJobs();
+            await vm.TeardownAsync();
+        });
+    }
+
+    /// The limits stay in place whichever tab is open, and go once the session has ended.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task The_limits_bar_stays_across_tabs_until_the_session_ends() {
+        await RunOnUiAsync(async () => {
+            var (window, vm, daemon, attach) = await ShowPtyAsync();
+            await attach.Created[^1].TriggerAttached([], reason: null);
+            await Assert.That(Visible(window, "LimitsBar")).IsFalse();
+
+            var agent = Agent(AgentId, hasTerminal: true) with { AccountDirectory = "/home/me/.claude-work", AccountId = "acc1", AccountLabel = "work" };
+            daemon.Agents.AddOrUpdate(agent);
+            Dispatcher.UIThread.RunJobs();
+            await Assert.That(Visible(window, "LimitsBar")).IsTrue();
+
+            await vm.ShowTerminalCommand.Execute();
+            Dispatcher.UIThread.RunJobs();
+            await Assert.That(Visible(window, "LimitsBar")).IsTrue();
+
+            daemon.Agents.AddOrUpdate(agent with { Status = "Completed" });
+            Dispatcher.UIThread.RunJobs();
+            await Assert.That(Visible(window, "LimitsBar")).IsFalse();
 
             window.Close();
             Dispatcher.UIThread.RunJobs();

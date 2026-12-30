@@ -32,8 +32,6 @@ internal sealed class AcpPermissionSurface(
         Func<string, string, AcpInteractionDecision, Task>?                                           resolveServer = null,
         PermissionDecisionLog?                                                                        decisionLog = null) {
 
-    readonly TimeProvider _time = timeProvider;
-
     public async Task<AcpInteractionDecision> RequestAsync(AcpInteractionRequest request, CancellationToken ct) {
         if (request.Kind != "permission")
             return await requestServer(request, null, ct).ConfigureAwait(false);
@@ -93,7 +91,7 @@ internal sealed class AcpPermissionSurface(
     PermissionPendingDto? BuildPending(string requestId, AcpInteractionRequest request) {
         var pending = LocalPermissionBridge.BuildPending(
             requestId, request.AgentId, request.AcpSessionId, vendor, request.ToolName ?? "",
-            request.ToolInput, suggestions: null, _time.GetUtcNow().ToString("o"), request.ToolCallId);
+            request.ToolInput, suggestions: null, timeProvider.GetUtcNow().ToString("o"), request.ToolCallId);
         if (pending is null) return null;
         var options = request.Options ?? [];
         return pending with {
@@ -110,7 +108,7 @@ internal sealed class AcpPermissionSurface(
 
     void Record(AcpInteractionRequest request, string outcome, string source) =>
         decisionLog?.Record(new PermissionDecisionRecord(
-            _time.GetUtcNow().ToString("O"), request.AgentId, request.AcpSessionId, vendor,
+            timeProvider.GetUtcNow().ToString("O"), request.AgentId, request.AcpSessionId, vendor,
             request.ToolName ?? "", outcome, source));
 
     static AcpInteractionDecision MapSettlement(PermissionSettlement settlement, IReadOnlyList<AcpInteractionOption> options) {

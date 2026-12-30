@@ -91,12 +91,14 @@ public class SessionStartMemoryFoundationTests {
     }
 
     [Test]
-    public async Task Compact_is_ineligible_in_v1() {
+    [Arguments(true, "EligibleEveryStart")]
+    [Arguments(false, "IneligibleNoCommit")]
+    public async Task Every_compaction_of_a_top_level_session_is_eligible_without_a_lease(bool topLevel, string expected) {
         var decision = SessionStartMemoryLifecyclePolicy.Decide(new(
-            HarnessId.Claude, "s", null, true, true,
+            HarnessId.Claude, "s", null, topLevel, true,
             SessionLifecycleReason.Compact, CallbackMayRepeat: false));
 
-        await Assert.That(decision).IsEqualTo(SessionMemoryLifecycleDecision.IneligibleNoCommit);
+        await Assert.That(decision.ToString()).IsEqualTo(expected);
     }
 
     [Test]
@@ -115,8 +117,6 @@ public class SessionStartMemoryFoundationTests {
 
         await Assert.That(SessionStartMemoryLifecyclePolicy.Decide(Pi(SessionLifecycleReason.Resume)))
             .IsEqualTo(SessionMemoryLifecycleDecision.EligibleEveryStart);
-        await Assert.That(SessionStartMemoryLifecyclePolicy.Decide(Pi(SessionLifecycleReason.Compact)))
-            .IsEqualTo(SessionMemoryLifecycleDecision.IneligibleNoCommit);
         await Assert.That(SessionStartMemoryLifecyclePolicy.Decide(Pi(SessionLifecycleReason.New, topLevel: false)))
             .IsEqualTo(SessionMemoryLifecycleDecision.IneligibleNoCommit);
         await Assert.That(SessionStartMemoryLifecyclePolicy.Decide(Pi(SessionLifecycleReason.Unknown)))

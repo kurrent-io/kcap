@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Collections.Frozen;
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -409,6 +410,10 @@ class ImportCommand(
         /// them.
         /// </summary>
         public string? ExcludedPathKey { get; init; }
+
+        /// The id discovery found the session under, set only when a daemon hosted the session. The daemon recorded
+        /// it, so the row carries a visibility choice and sends nothing.
+        public string? DiscoveredSessionId { get; init; }
 
         /// <summary>
         /// Set when an allow list is configured and the session is not admitted by it — its cwd
@@ -1023,7 +1028,7 @@ class ImportCommand(
 
         // --- No-source exit policy ---
         var available = sources.Where(s => s.IsAvailable).ToList();
-        var missing   = sources.Where(s => !s.IsAvailable).Select(s => s.Vendor).ToList();
+        var missing   = sources.Select(s => s.Vendor).Except(available.Select(s => s.Vendor)).ToList();
 
         if (available.Count == 0) {
             if (explicitVendorSelection && !discoverOnly) {
@@ -1595,9 +1600,12 @@ class ImportCommand(
             var resumed = await Task.WhenAll(sources.Select((s, idx) => s.ClassifyAsync(
                 [.. filteredPerSource[idx].Where(d => optedIn.Contains((d.Vendor, d.SessionId)))],
                 optedInContext, CancellationToken.None)));
-            var bySession = resumed.SelectMany(r => r).ToDictionary(c => (c.Vendor, c.SessionId));
 
-            classifications = [.. classifications.Select(c => bySession.GetValueOrDefault((c.Vendor, c.SessionId)) ?? c)];
+            for (var i = 0; i < sources.Count; i++) {
+                foreach (var c in resumed[i]) sourceBySession.TryAdd((c.Vendor, c.SessionId), sources[i]);
+            }
+
+            classifications = ReplaceOptedIn(classifications, [.. resumed.SelectMany(r => r)]);
             RefreshClassifiedCwds(classifications);
         }
 
@@ -2656,7 +2664,7 @@ class ImportCommand(
 
                     if (meta.FirstTimestamp is null
                      && root.Str("timestamp") is { } tsStr
-                     && DateTimeOffset.TryParse(tsStr, out var ts)) {
+                     && DateTimeOffset.TryParse(tsStr, CultureInfo.InvariantCulture, DateTimeStyles.None, out var ts)) {
                         meta.FirstTimestamp = ts;
                     }
 
@@ -2712,7 +2720,7 @@ class ImportCommand(
                     using var doc  = JsonDocument.Parse(tail[i]);
                     var       root = doc.RootElement;
 
-                    if (root.Str("timestamp") is { } tsStr && DateTimeOffset.TryParse(tsStr, out var ts)) {
+                    if (root.Str("timestamp") is { } tsStr && DateTimeOffset.TryParse(tsStr, CultureInfo.InvariantCulture, DateTimeStyles.None, out var ts)) {
                         return ts;
                     }
                 } catch (JsonException) { }
@@ -2872,7 +2880,7 @@ class ImportCommand(
                             meta.SessionId = payload.Str("id");
 
                             if (payload.Str("timestamp") is { } tsStr
-                             && DateTimeOffset.TryParse(tsStr, out var ts)) {
+                             && DateTimeOffset.TryParse(tsStr, CultureInfo.InvariantCulture, DateTimeStyles.None, out var ts)) {
                                 meta.FirstTimestamp = ts;
                             }
 
@@ -4166,8 +4174,7 @@ class ImportCommand(
             CancellationToken                  ct
         ) {
         var loaded = sessions
-            .Where(s => s.Status == ClassificationStatus.AlreadyLoaded
-                     && s.Vendor is HarnessId.Claude or HarnessId.Codex
+            .Where(s => s is { Status: ClassificationStatus.AlreadyLoaded, Vendor: HarnessId.Claude or HarnessId.Codex }
                      && !string.IsNullOrEmpty(s.FilePath))
             .ToList();
         if (loaded.Count == 0) return;
@@ -4208,6 +4215,14 @@ class ImportCommand(
 
     sealed class CallbackProgress(Action<ImportProgress> onReport) : IProgress<ImportProgress> {
         public void Report(ImportProgress value) => onReport(value);
+    }
+
+    /// <summary>Puts each session's server classifications in place of its excluded row. A session can come back
+    /// under another id, or as two copies, so it is matched by the id discovery gave it.</summary>
+    internal static List<SessionClassification> ReplaceOptedIn(List<SessionClassification> classifications, IReadOnlyList<SessionClassification> resumed) {
+        var byDiscovered = resumed.ToLookup(c => (c.Vendor, c.DiscoveredSessionId ?? c.SessionId));
+
+        return [.. classifications.SelectMany(c => byDiscovered[(c.Vendor, c.SessionId)].DefaultIfEmpty(c))];
     }
 
     /// <summary>

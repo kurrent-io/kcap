@@ -13,7 +13,7 @@ public class ToolSummaryTests {
         (ToolCategory.WebSearch, ["WebSearch", "web_search"]),
         (ToolCategory.Fetch,     ["WebFetch"]),
         (ToolCategory.Skill,     ["Skill"]),
-        (ToolCategory.Agent,     ["Task", "Agent", "TaskOutput", "TaskStop", "spawn_agent", "wait_agent", "send_input", "send_message", "resume_agent", "interrupt_agent", "close_agent", "list_agents"]),
+        (ToolCategory.Agent,     ["Task", "Agent", "TaskOutput", "TaskStop", "spawn_agent", "wait_agent", "send_input", "send_message", "followup_task", "resume_agent", "interrupt_agent", "close_agent", "list_agents"]),
         (ToolCategory.Question,  ["AskUserQuestion", "request_user_input"]),
     ];
 
@@ -139,6 +139,7 @@ public class ToolSummaryTests {
     [Arguments("close_agent", ToolCategory.Agent, """{"id":"a1"}""", "Stopped agent")]
     [Arguments("wait_agent", ToolCategory.Agent, """{"id":"a1"}""", "Waited on agent")]
     [Arguments("send_input", ToolCategory.Agent, """{"id":"a1"}""", "Sent input")]
+    [Arguments("followup_task", ToolCategory.Agent, """{"prompt":"Read b"}""", "Sent input")]
     [Arguments("resume_agent", ToolCategory.Agent, """{"id":"a1"}""", "Resumed agent")]
     [Arguments("list_agents", ToolCategory.Agent, "{}", "Listed agents")]
     [Arguments("AskUserQuestion", ToolCategory.Question, """{"questions":[{"question":"Pick one"}]}""", null)]

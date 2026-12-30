@@ -327,9 +327,10 @@ public static partial class CodexConfigToml {
 
             var map = new Dictionary<string, string>(StringComparer.Ordinal);
 
-            foreach (var (from, to) in table)
+            foreach (var (from, to) in table) {
                 if (to is string target && !string.IsNullOrWhiteSpace(target))
                     map[from] = target;
+            }
 
             return map;
         } catch {

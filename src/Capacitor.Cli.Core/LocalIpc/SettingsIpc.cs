@@ -25,7 +25,7 @@ public static class SettingsWire {
     /// STJ source-gen leaves a missing member null and `{}` decodes fine, so "nothing to apply" is
     /// decided here rather than by the parser.
     public static bool HasAnySetting(DaemonSettingsPutDto? dto) =>
-        dto is not null && dto.MaxAgents is not null;
+        dto?.MaxAgents is not null;
 }
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.SnakeCaseLower)]

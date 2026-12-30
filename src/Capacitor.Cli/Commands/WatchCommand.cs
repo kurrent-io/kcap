@@ -13,11 +13,14 @@ using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Core.Harness;
 using Capacitor.Cli.Core.Harness.Kiro;
 using Capacitor.Cli.Core.Harness.Muse;
+using Capacitor.Cli.Core.History;
 using Capacitor.Cli.Harness.Codex;
 using Capacitor.Cli.Harness.Gemini;
 using Capacitor.Cli.Harness.Grok;
 using Capacitor.Cli.Harness.OpenCode;
+using Capacitor.Cli.Sqlite.History;
 using Capacitor.Cli.Recording.Harness.Claude;
+using Capacitor.Cli.Recording.History;
 using Capacitor.Cli.Recording.PrDetection;
 using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.Extensions.DependencyInjection;
@@ -31,7 +34,8 @@ namespace Capacitor.Cli.Commands;
 class WatchCommand(
         ConfigRoot config, ProfileContext profiles, HarnessRegistry harnesses,
         ICapacitorHttpClient http, ICredentialSource credentials, WatcherManager watchers,
-        GitProviderRouter router, TimeProvider time, AccountStore accounts, UserHome home, CapacitorServer server) {
+        GitProviderRouter router, TimeProvider time, AccountStore accounts, UserHome home, CapacitorServer server,
+        HistoryWhereabouts whereabouts, TokenStore tokens) {
     readonly WatcherPaths _paths = WatcherPaths.FromEnvironment(config);
 
     string Url => profiles.Resolution.ServerUrl!;
@@ -205,13 +209,8 @@ class WatchCommand(
         }
 
         // Redirect all output to a log file so we don't hold parent's pipe FDs open
-        var logDir = config.Path("logs");
-        Directory.CreateDirectory(logDir);
         var logKey    = agentId is not null ? $"{sessionId}-{agentId}" : sessionId;
-        var logPath   = Path.Combine(logDir, $"{logKey}.log");
-        var logWriter = new StreamWriter(logPath, append: true) { AutoFlush = true };
-        Console.SetOut(logWriter);
-        Console.SetError(logWriter);
+        var logWriter = SessionLog.Redirect(config, logKey);
 
         // logKey is the same key WatcherManager uses for the pid file, so it doubles as the heartbeat
         // key. A hook-side staleness probe reads it to tell a wedged watcher from a healthy one, which
@@ -279,7 +278,9 @@ class WatchCommand(
         var transport     = new HubRecorderTransport(hubConnection, source.Key, TouchHeartbeat, message => Log(time, message), time);
 
         using var recorder = new TranscriptRecorder(source, transport, new NoStamps(), time, new RecorderContext(
-            server, housekeeping, time, message => Log(time, message), TouchHeartbeat));
+            server, housekeeping, time, message => Log(time, message), TouchHeartbeat) {
+            History = LocalHistory.IsOn ? new(config, () => HistoryIdentity.CurrentAsync(server, tokens), whereabouts, path => new SqliteSessionHistory(path, time)) : null,
+        });
 
         var state = recorder.State;
 
@@ -443,7 +444,9 @@ class WatchCommand(
 
                             // No fallback: this watcher has been reparented, so the heuristic here
                             // resolves systemd/init rather than the agent.
-                            var reResolved        = ProcessHelpers.GetCodingAgentPid(vendor, allowFallback: false);
+                            var reResolved        = vendor == "kiro"
+                                ? ProcessHelpers.GetKiroHostPid(allowFallback: false)
+                                : ProcessHelpers.GetCodingAgentPid(vendor, allowFallback: false);
                             var noProgressElapsed = time.GetUtcNow() - state.LastActivityAt;
 
                             switch (DecideParentDeadRecovery(reResolved, ProcessHelpers.IsProcessAlive, noProgressElapsed, ceiling)) {
@@ -533,13 +536,18 @@ class WatchCommand(
             var earlyRun = RunCutoff();
             await hubConnection.DisposeAsync();
 
-            // A watcher stopped before it connected is still the one a SessionEnd hook may have handed an
-            // end to: it was alive when the hook looked. Nothing has been streamed yet, so the log is
-            // drained inline ahead of the end, as the hook would have.
+            // A SessionEnd hook can hand off to a watcher that has yet to connect. Drain its transcript before posting the end.
             if (TakesHandedEnd(vendor, agentId)) {
                 watchers.RemoveOwnPidFile(sessionId, Environment.ProcessId);
 
                 if (HandedSessionEndRequest.ClaimHandedEnd(_paths, sessionId, Url, time) is { } handed) {
+                    transcriptPath = housekeeping.ResolveTranscript(transcriptPath);
+                    if (await housekeeping.RefreshFinalTranscriptAsync(transcriptPath, CancellationToken.None) is false) {
+                        var spool = new TranscriptSpool(config, time, Url);
+                        if (!spool.MarkNeedsImport(sessionId, "shutdown before connection: Grok transcript refresh was incomplete")) {
+                            Log(time, $"Could not mark {sessionId} for import: the marker was not written");
+                        }
+                    }
                     await watchers.InlineDrainAsync(sessionId, transcriptPath, agentId: null, vendor: vendor);
                     await SettleHandedEndsAsync(sessionId, transcriptPath, cwd, vendor, repository: null, earlyRun, handed);
                 }
@@ -643,7 +651,7 @@ class WatchCommand(
                     break;
                 default:
                     if (copilotSession) await PostCopilotEndAsync(sessionId, transcriptPath, cwd, state.Repository, endReason, run);
-                    else await PostSessionEndOnParentExitAsync(sessionId, transcriptPath, cwd, vendor, state.Repository, endReason);
+                    else await PostSessionEndOnParentExitAsync(sessionId, transcriptPath, cwd, vendor, state.Repository, endReason, run);
                     break;
             }
         }
@@ -751,9 +759,9 @@ class WatchCommand(
                     () => new GrokSubagentTeardown(profiles, http, watchers, time).DrainAsync(sessionId, transcriptPath),
                     GrokSubagentTeardown.DrainCap, time);
 
-                if (!finalized) Log(time, "Parent-exit Grok subagent teardown cap elapsed; unfinalized subagents recover via: kcap import --grok");
+                if (!finalized) Log(time, "Parent-exit Grok Build subagent teardown cap elapsed; unfinalized subagents recover via: kcap import --grok");
             } catch (Exception ex) {
-                Log(time, $"Parent-exit Grok subagent teardown failed: {ex.Message}");
+                Log(time, $"Parent-exit Grok Build subagent teardown failed: {ex.Message}");
             }
         }
 
