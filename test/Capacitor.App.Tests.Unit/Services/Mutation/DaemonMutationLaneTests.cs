@@ -117,6 +117,85 @@ public class DaemonMutationLaneTests {
     }
 
     [Test]
+    public async Task Controller_retries_a_failed_dispatch_probe_without_a_manual_start() {
+        var clock = new FakeTimeProvider();
+        var client = new FakeDaemonClientService();
+        using var marker = new System.Reactive.Subjects.BehaviorSubject<bool>(false);
+        using var restart = new ExpectedDaemonRestart(client.StatusSubject, marker, () => true,
+            () => Task.CompletedTask, clock);
+        var idle = Ownership(jobPid: null, daemonPid: null, state: "installed") with { Supervisor = "windows_scheduled_task" };
+        var probe = new FakeKcapCli { StatusBehavior = _ => Task.FromResult<ServiceSnapshot?>(idle) };
+        var executor = new FakeKcapCli { StatusBehavior = _ => throw new IOException("status unavailable") };
+        var channel = new OutcomeChannel();
+        var factory = new RecordingExecutorFactory { Behavior = (_, _) => executor };
+        await using var lane = MakeLane(factory, channel, classify: CannedSucceeded);
+        await using var controller = new DaemonLifecycleController(client, probe, new FakeLoginShellProbe(),
+            new FakeLifecycleSurface(), () => Task.FromResult<string?>("default"), clock, "https://cap.example.test", lane.RunAsync) {
+            RestartExpected = () => restart.Expected,
+            CheckUpdateTask = () => restart.WaitingOnlyForUpdate,
+            RunUpdateStart = (request, ct) => lane.RunUpdateStartAsync(request, restart, ct),
+        };
+        controller.Start();
+        client.StatusSubject.OnNext(new AttachStatus(AttachState.Unreachable, "daemon_unreachable", null));
+        await Assert.That(executor.StatusCallCount).IsEqualTo(1);
+        await Assert.That(executor.StartVerifiedCallCount).IsEqualTo(0);
+        await Assert.That(controller.PhaseClosed.IsCompleted).IsFalse();
+
+        executor.StatusBehavior = _ => Task.FromResult<ServiceSnapshot?>(idle);
+        clock.Advance(DaemonLifecycleController.UpdateTaskPoll);
+        await controller.PhaseClosed.WaitAsync(Bounded);
+        await Assert.That(executor.StatusCallCount).IsEqualTo(2);
+        await Assert.That(executor.StartVerifiedCallCount).IsEqualTo(1);
+        await AssertChannelEmptyAsync(channel);
+    }
+
+    [Test]
+    [Arguments("marker")]
+    [Arguments("hold")]
+    [Arguments("quit")]
+    [Arguments("running")]
+    [Arguments("connecting")]
+    [Arguments("failed")]
+    [Arguments("idle")]
+    public async Task Queued_update_start_rechecks_restart_and_task_at_dispatch(string change) {
+        var gate = new TaskCompletionSource<ProcessResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var failProbe = change == "failed";
+        var cli = new FakeKcapCli {
+            InstallVerifiedBehavior = (_, _) => gate.Task,
+            StatusBehavior = _ => failProbe ? throw new IOException("status unavailable")
+                : Task.FromResult<ServiceSnapshot?>(Ownership(jobPid: null, daemonPid: null,
+                    state: change == "running" ? "running" : "installed") with { Supervisor = "windows_scheduled_task" }),
+        };
+        var factory = new RecordingExecutorFactory { Behavior = (_, _) => cli };
+        var channel = new OutcomeChannel();
+        await using var lane = MakeLane(factory, channel, classify: CannedSucceeded);
+        using var marker = new System.Reactive.Subjects.BehaviorSubject<bool>(false);
+        var client = new FakeDaemonClientService();
+        using var restart = new ExpectedDaemonRestart(client.StatusSubject, marker, () => true,
+            () => Task.CompletedTask, new FakeTimeProvider());
+        client.StatusSubject.OnNext(new AttachStatus(AttachState.Unreachable, "daemon_unreachable", null));
+        var blocker = lane.RunAsync(Req(MutationVerb.Install), CancellationToken.None);
+        var queued = lane.RunUpdateStartAsync(Req(), restart, CancellationToken.None);
+        if (change == "quit") restart.QuitHoldsRecovery = () => true;
+        if (change == "marker") marker.OnNext(true);
+        if (change == "connecting") client.StatusSubject.OnNext(new AttachStatus(AttachState.Connecting, null, null));
+        using var hold = change == "hold" ? restart.HoldForUpdate() : null;
+        gate.SetResult(new ProcessResult(0, "", "", false));
+        await blocker.WaitAsync(Bounded);
+        var result = await queued.WaitAsync(Bounded);
+        await Assert.That(cli.StartVerifiedCallCount).IsEqualTo(change == "idle" ? 1 : 0);
+        if (change == "idle") await Assert.That(result).IsTypeOf<MutationOutcome.Succeeded>();
+        else await Assert.That(result).IsEqualTo(new MutationOutcome.Refused(DaemonMutationLane.UpdateStartDeferred, RecoverySurface.Attention));
+        if (failProbe) {
+            failProbe = false;
+            var retry = await lane.RunUpdateStartAsync(Req(), restart, CancellationToken.None).WaitAsync(Bounded);
+            await Assert.That(retry).IsTypeOf<MutationOutcome.Succeeded>();
+            await Assert.That(cli.StartVerifiedCallCount).IsEqualTo(1);
+        }
+        await AssertChannelEmptyAsync(channel);
+    }
+
+    [Test]
     [Arguments(MutationVerb.Install)]
     [Arguments(MutationVerb.StartVerified)]
     [Arguments(MutationVerb.Replace)]
