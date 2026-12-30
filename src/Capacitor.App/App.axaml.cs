@@ -1295,6 +1295,9 @@ public partial class App : Application {
         var quitDaemonStop = new QuitDaemonStop(lane, lifecycleCli, service.DaemonName, daemonExit.Read,
             new AgentResumeCheck(_daemonStore, service.DaemonName, service.Status, _time, service.Snapshots), _time);
         lifecycle.RestartExpected = () => quitDaemonStop.HoldsRecovery || expectedRestart.Expected;
+        expectedRestart.QuitHoldsRecovery = () => quitDaemonStop.HoldsRecovery;
+        lifecycle.RunUpdateStart = (request, ct) => lane.RunUpdateStartAsync(request, expectedRestart, ct);
+        lifecycle.CheckUpdateTask = () => OperatingSystem.IsWindows() && expectedRestart.WaitingOnlyForUpdate;
         lifecycle.Start();
         _lifecycle = lifecycle;
         _ = MutationRequestFactory.TryBuild(MutationVerb.Repoint, ValidProfileName(profiles?.Resolution), profiles?.Resolution.ServerUrl,
