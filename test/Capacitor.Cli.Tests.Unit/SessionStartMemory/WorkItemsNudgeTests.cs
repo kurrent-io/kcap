@@ -46,15 +46,6 @@ public class WorkItemsNudgeEmitterTests {
         await Assert.That(nudge!).Contains("`abc-123-DEF`");
     }
 
-    [Test]
-    public async Task Build_names_how_to_join_create_and_undo_an_attachment() {
-        var nudge = WorkItemsNudgeEmitter.Build("s1")!;
-        await Assert.That(nudge).Contains("declare_work_item");
-        await Assert.That(nudge).Contains("by title ONLY when there is genuinely no tracker item");
-        await Assert.That(nudge).Contains("never invent an id");
-        await Assert.That(nudge).Contains("detach_work_item");
-    }
-
     static string CodexConfigWithWorkItems(TempDir tmp) =>
         tmp.CreateFile("config.toml",
             "[mcp_servers.kcap-workitems]\ncommand = \"kcap\"\nargs = [\"mcp\", \"workitems\"]\n");

@@ -28,11 +28,10 @@ public static class AgentAttention {
         status == "Running" && awaitingInput == false;
 
     /// First match wins, so two surfaces cannot draw different marks for the same facts. <paramref name="pending"/> is a
-    /// permission request waiting on the user. <paramref name="stale"/> is the server's idle flag, which outranks only the
-    /// bare "Running" that claims nothing about the turn: anything the daemon actually reported is still shown.
+    /// permission request waiting on the user.
     public static AgentStatusKind KindOf(
             string status, bool? awaitingInput, bool waitsOnUser, bool pending, bool answerExpected, bool usageLimitQuestion,
-            bool terminalDialog, bool stale) =>
+            bool terminalDialog) =>
         status == "Failed" ? AgentStatusKind.Failed
         // Nothing else the row says can be acted on while no daemon runs it.
         : status == AgentRow.DaemonDownStatus ? AgentStatusKind.DaemonDown
@@ -44,14 +43,13 @@ public static class AgentAttention {
         : IsWorking(status, awaitingInput) ? AgentStatusKind.Working
         : waitsOnUser || status == "Idle" ? AgentStatusKind.Idle
         : status == AgentRow.ParkedStatus ? AgentStatusKind.Parked
-        : stale && status == "Running" ? AgentStatusKind.Stale
         : status == "Completed" ? AgentStatusKind.Done
         : AgentStatusKind.Other;
 
     /// A pending permission and an expected answer are not on the row, so the caller says whether either applies.
     public static AgentStatusKind KindOf(AgentRow row, bool pending = false, bool answerExpected = false) =>
         KindOf(row.Status, row.AwaitingInput, WaitsOnUser(row), pending, answerExpected, UsageLimitNoticeDto.IsQuestion(row.UsageLimit),
-            row.TerminalDialog is not null, row.IsStale);
+            row.TerminalDialog is not null);
 
     static bool WaitsOnUser(string kind, bool? awaitingInput) => awaitingInput == true && AcceptsTypedInput(kind);
 

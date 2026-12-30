@@ -15,8 +15,8 @@ Subcommands:
   memory                  Start the MCP memory server (stdio) — team memory
                           tools (search, get, save, update, rescope, archive,
                           and the log-entry tools).
-  workitems               Start the MCP workitems server (stdio) — attach a
-                          session to its work item, loose ends and next work.
+  workitems               Start the MCP workitems server (stdio) — put a session
+                          on work items, shape them and hand in results.
   plans                   Start the MCP plans server (stdio) — declare the plan
                           document and task list a session executes.
   handoff                 Start the MCP handoff server (stdio) — continue a
@@ -164,17 +164,40 @@ mcp memory:
       # needs an absolute path (e.g. /opt/homebrew/bin/kcap)
 
 mcp workitems:
-  Exposes nineteen tools for agents to attach the current session to an
-  SDLC work item, to record the loose ends a session leaves unfinished, to
-  read what the user should work on next, to dismiss or restore next-work
-  suggestions, and to evaluate a work item. Requires `kcap login`.
+  Exposes twenty-one tools for agents to work through an SDLC work item and
+  its parts, to record the loose ends a session leaves unfinished and claim
+  one to work on, to read what the user should work on next, to dismiss or
+  restore next-work suggestions, and to read or request a work item's
+  evaluations. Requires `kcap login` and a server running work items
+  version 2; an older server needs an update.
+
+  The agent works in a loop: find the work, get its context, do it, publish
+  the result.
+
+    Work tools:
+      create_work_item         Create a work item (title, goal) in the project
+                                the session was started in, else the one of
+                                this checkout's repository, or the one named
+                                (project_id), only when the user asks; the
+                                session stays where it is.
+      write_part               Create a part under a work item, or update one
+                                (part_id): title, goal and the whole list of
+                                parts it waits on (waits_on).
+      list_session_work        List the work items and parts a session is on,
+                                each with its status.
+      list_work                List a work item and its parts, each with its
+                                status, the parts it waits on and its links.
+      get_context              Start work: put the session on a work item or
+                                part and read its job, what to read first,
+                                what it waits on and your open loose ends.
+      publish                  Hand in the PRs and issues the work produced
+                                and what is left (result.links,
+                                result.unfinished); accepted, or rejected with
+                                feedback and nothing saved.
+      leave_work               Take the session off work get_context put it
+                                on by mistake.
 
     Tools:
-      declare_work_item        Attach the current session to a work item by
-                                work item id or a new title (exactly one of
-                                the two).
-      get_session_work_items   List the work items the current session is
-                                attached to.
       get_next_work            What the user should work on next, ranked, each
                                 row with a because-clause, evidence, and a
                                 target_key for dismiss_next_work (repo_hash
@@ -186,14 +209,6 @@ mcp workitems:
                                 none-class text and flags a subject already
                                 closed in the tracker. work_item_id or
                                 standalone says which item it belongs under.
-      get_work_item_topology   Read a work item's parent and parts (scoped to
-                                what the caller sees).
-      detach_work_item         Durably detach a session from a work item it
-                                was wrongly attached to.
-      declare_work_incomplete  Declare that the session's work on an item is
-                                not finished (work_item_id, optional
-                                reason), so a tracker close does not mark
-                                it done.
       dismiss_next_work        Record that the user turned down a presented
                                 next-work suggestion (target_key; repo_hash
                                 defaults to this checkout), so it stops being
@@ -208,9 +223,11 @@ mcp workitems:
                                 repo_hash defaults to this checkout; pass
                                 next_cursor back as cursor).
       claim_loose_end          Claim a loose end before working on it
-                                (loose_end_id); keep the returned claim_id.
-      release_loose_end        Give a claimed loose end back unfinished
-                                (claim_id).
+                                (loose_end_id); it stays open but leaves
+                                next-work suggestions while claimed. Keep the
+                                claim_id it returns.
+      release_loose_end        Give a claim back without finishing the work
+                                (claim_id); the loose end is offered again.
       close_loose_end          Mark a finished loose end done (loose_end_id,
                                 which also takes the declaration_id
                                 declare_loose_end returned); a later sighting

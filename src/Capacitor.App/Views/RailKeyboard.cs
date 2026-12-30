@@ -13,26 +13,29 @@ namespace Capacitor.App.Views;
 /// Enter and Space are the buttons' own. Tabbing in lands on the open session's row when it shows.
 public static class RailKeyboard {
     const string Header = "railRepoHeader";
+    const string WorkItemHeader = "railWorkItemHeader";
     const string Row = "railRow";
     const string PullRequest = "railPr";
 
-    public static void Attach(ItemsControl list) {
+    public static void Attach(Control list) {
         list.AddHandler(InputElement.KeyDownEvent, (_, e) => OnKeyDown(list, e), RoutingStrategies.Bubble);
         list.AddHandler(InputElement.GotFocusEvent, (_, e) => OnGotFocus(list, e), RoutingStrategies.Bubble);
     }
 
-    static List<Button> Stops(ItemsControl list) => [
+    static bool IsHeader(Button button) => button.Classes.Contains(Header) || button.Classes.Contains(WorkItemHeader);
+
+    static List<Button> Stops(Control list) => [
         .. list.GetVisualDescendants().OfType<Button>()
-            .Where(b => b is { IsEffectivelyVisible: true, IsEffectivelyEnabled: true } && (b.Classes.Contains(Header) || b.Classes.Contains(Row))),
+            .Where(b => b is { IsEffectivelyVisible: true, IsEffectivelyEnabled: true } && (IsHeader(b) || b.Classes.Contains(Row))),
     ];
 
-    static void OnGotFocus(ItemsControl list, FocusChangedEventArgs e) {
+    static void OnGotFocus(Control list, FocusChangedEventArgs e) {
         if (e.NavigationMethod != NavigationMethod.Tab || e.Source is not Button entered) return;
         var selected = Stops(list).FirstOrDefault(b => b.Classes.Contains(Row) && b.DataContext is RailSessionViewModel { IsSelected: true });
         if (selected is not null && !ReferenceEquals(selected, entered)) selected.Focus(e.NavigationMethod);
     }
 
-    static void OnKeyDown(ItemsControl list, KeyEventArgs e) {
+    static void OnKeyDown(Control list, KeyEventArgs e) {
         if (e.Handled || e.KeyModifiers != KeyModifiers.None) return;
         if (TopLevel.GetTopLevel(list)?.FocusManager.GetFocusedElement() is not Button focused) return;
         var stops = Stops(list);
@@ -49,7 +52,7 @@ public static class RailKeyboard {
             Key.Left when strip is not null => strip.Links.TakeWhile(l => !ReferenceEquals(l, focused)).LastOrDefault() ?? row,
             Key.Right when strip is not null => strip.Links.SkipWhile(l => !ReferenceEquals(l, focused)).ElementAtOrDefault(1),
             Key.Left when Fold(list, focused, expand: false) => focused,
-            Key.Left when focused.Classes.Contains(Row) => stops.Take(at).LastOrDefault(b => b.Classes.Contains(Header)),
+            Key.Left when !IsHeader(focused) && focused.Classes.Contains(Row) => HeaderOf(focused, stops),
             Key.Right when Fold(list, focused, expand: true) => focused,
             Key.Right when focused.Classes.Contains(Row) => StripOf(focused)?.Links.FirstOrDefault(),
             _ => null,
@@ -64,13 +67,17 @@ public static class RailKeyboard {
         e.Handled = true;
     }
 
+    static Button? HeaderOf(Button row, List<Button> stops) =>
+        row.GetVisualAncestors().OfType<Control>().Select(c => c.DataContext).OfType<RailGroupViewModel>().FirstOrDefault() is { } group
+            ? stops.FirstOrDefault(b => IsHeader(b) && ReferenceEquals(b.DataContext, group)) : null;
+
     // Folds or unfolds the focused group header; false when it is not a header or already in that state.
     // Folding rebuilds the header, so focus is put back on the group's new header once layout has run.
-    static bool Fold(ItemsControl list, Button focused, bool expand) {
-        if (!focused.Classes.Contains(Header) || focused.DataContext is not RailGroupViewModel group || group.IsExpanded == expand) return false;
+    static bool Fold(Control list, Button focused, bool expand) {
+        if (!IsHeader(focused) || focused.DataContext is not RailGroupViewModel group || group.IsExpanded == expand) return false;
         group.ToggleCommand.Execute().Subscribe();
         Dispatcher.UIThread.Post(() => {
-            if (Stops(list).FirstOrDefault(b => b.Classes.Contains(Header) && ReferenceEquals(b.DataContext, group)) is { IsFocused: false } header)
+            if (Stops(list).FirstOrDefault(b => IsHeader(b) && ReferenceEquals(b.DataContext, group)) is { IsFocused: false } header)
                 header.Focus(InputModality.Method(NavigationMethod.Directional));
         }, DispatcherPriority.Loaded);
         return true;

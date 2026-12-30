@@ -30,7 +30,7 @@ public static class NestedHarness {
     /// <summary>What a daemon puts into a hosted agent's environment to name it as the host.</summary>
     static readonly string[] HostingVars = [
         HostedAgent.AgentIdVar, HostedAgent.DaemonAgentIdVar, HostedAgent.RenderedVar, HostedAgent.BridgeUrlVar,
-        HostedAgent.SessionKindVar, HostedAgent.FlowRoleVar,
+        HostedAgent.SessionKindVar, HostedAgent.FlowRoleVar, HostedAgent.ProjectIdVar,
     ];
 
     /// <summary>Removes the inherited hosting variables from this process's environment when it is nested, so it reads

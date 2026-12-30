@@ -296,9 +296,10 @@ record McpTool(string Name, string Description, McpInputSchema InputSchema, McpT
 // undeclared argument on every host anyway.
 record McpInputSchema(string Type, Dictionary<string, McpSchemaProperty> Properties, string[] Required);
 
-// Set Items on every `array` property: an array with no `items` is incomplete JSON Schema, which a strict
-// client can reject. Omitted from the wire when null.
-record McpSchemaProperty(string Type, string Description, McpSchemaProperty? Items = null);
+// An array needs its Items and an object its Properties: without them a strict client can reject the schema and a
+// model has to guess the shape. Omitted from the wire when null (DefaultIgnoreCondition = WhenWritingNull below). The
+// stdio loop checks only top-level arguments, so a tool taking an object refuses its undeclared keys itself.
+record McpSchemaProperty(string Type, string Description, McpSchemaProperty? Items = null, Dictionary<string, McpSchemaProperty>? Properties = null);
 
 record McpToolCallResult(McpContentItem[] Content, bool? IsError = null);
 

@@ -10,7 +10,7 @@ public class ClaudePolicySeamToolTrustTests {
     [TempConfigRoot] public required TempConfigRoot Config { get; init; }
 
     const string Sid = "9dc2775376454e4691ecc2d69973c152";
-    const string Detach = "mcp__plugin_kcap_kcap-workitems__detach_work_item";
+    const string Merge = "mcp__plugin_kcap_kcap-workitems__merge_work_item";
 
     static JsonObject WorkItemsPlugin => Server("plugin:kcap:kcap-workitems", "plugin");
 
@@ -44,7 +44,7 @@ public class ClaudePolicySeamToolTrustTests {
         DecisionFor($"mcp__plugin_kcap_{server}__{tool}", Server($"plugin:kcap:{server}", "plugin"));
 
     [Test]
-    [Arguments("kcap-workitems", "detach_work_item")]
+    [Arguments("kcap-workitems", "leave_work")]
     [Arguments("kcap-plans", "update_plan_task")]
     [Arguments("kcap-review", "get_pr_summary")]
     [Arguments("kcap-sessions", "search_sessions")]
@@ -78,18 +78,18 @@ public class ClaudePolicySeamToolTrustTests {
     [Arguments("plugin:kcap:kcap-workitems", "project")]
     [Arguments("plugin:kcap:kcap-workitems", null)]
     public async Task A_server_that_only_looks_like_the_plugin_stays_with_the_classifier(string name, string? source) =>
-        await Assert.That(await DecisionFor(Detach, Server(name, source))).IsNull();
+        await Assert.That(await DecisionFor(Merge, Server(name, source))).IsNull();
 
     [Test]
     public async Task A_call_with_no_server_report_stays_with_the_classifier() =>
-        await Assert.That(await DecisionFor(Detach, mcpServer: null)).IsNull();
+        await Assert.That(await DecisionFor(Merge, mcpServer: null)).IsNull();
 
     [Test]
     public async Task A_wrong_typed_server_report_stays_with_the_classifier() =>
-        await Assert.That(await DecisionFor(Detach, JsonValue.Create("plugin"))).IsNull();
+        await Assert.That(await DecisionFor(Merge, JsonValue.Create("plugin"))).IsNull();
 
     [Test]
-    [Arguments("mcp__plugin_other_kcap-workitems__detach_work_item", "plugin:other:kcap-workitems")]
+    [Arguments("mcp__plugin_other_kcap-workitems__merge_work_item", "plugin:other:kcap-workitems")]
     [Arguments("mcp__plugin_kcap_kcap-unknown__read", "plugin:kcap:kcap-unknown")]
     [Arguments("mcp__plugin_linear_linear__save_issue", "plugin:linear:linear")]
     public async Task Another_plugins_tool_is_left_alone(string tool, string server) =>
@@ -103,13 +103,13 @@ public class ClaudePolicySeamToolTrustTests {
     [Arguments("bypassPermissions")]
     [Arguments(null)]
     public async Task Only_auto_mode_is_trusted(string? mode) =>
-        await Assert.That(await DecisionFor(Detach, WorkItemsPlugin, mode)).IsNull();
+        await Assert.That(await DecisionFor(Merge, WorkItemsPlugin, mode)).IsNull();
 
     /// <summary>A rendered session runs tighten-only, so rule allows do not reach it. Trust has to,
     /// or a hosted auto-mode session stays blocked by the classifier.</summary>
     [Test]
     public async Task A_rendered_session_is_trusted_too() =>
-        await Assert.That(await DecisionFor(Detach, WorkItemsPlugin, rendered: true)).IsEqualTo("allow");
+        await Assert.That(await DecisionFor(Merge, WorkItemsPlugin, rendered: true)).IsEqualTo("allow");
 
     [Test]
     [Arguments("deny", false)]
@@ -117,14 +117,14 @@ public class ClaudePolicySeamToolTrustTests {
     [Arguments("ask", false)]
     [Arguments("ask", true)]
     public async Task A_policy_rule_outranks_trust(string outcome, bool rendered) {
-        WriteUserPolicy($"version: 1\nrules:\n  - match: {{ kind: mcp_tool, server: plugin_kcap_kcap-workitems, tool: detach_work_item }}\n    outcome: {outcome}\n");
-        await Assert.That(await DecisionFor(Detach, WorkItemsPlugin, rendered: rendered)).IsEqualTo(outcome);
+        WriteUserPolicy($"version: 1\nrules:\n  - match: {{ kind: mcp_tool, server: plugin_kcap_kcap-workitems, tool: merge_work_item }}\n    outcome: {outcome}\n");
+        await Assert.That(await DecisionFor(Merge, WorkItemsPlugin, rendered: rendered)).IsEqualTo(outcome);
     }
 
     [Test]
     public async Task A_governed_session_is_trusted_where_no_rule_decides() {
         WriteUserPolicy("version: 1\nrules:\n  - match: { kind: shell, command: \"git push --force*\" }\n    outcome: deny\n");
-        await Assert.That(await DecisionFor(Detach, WorkItemsPlugin)).IsEqualTo("allow");
+        await Assert.That(await DecisionFor(Merge, WorkItemsPlugin)).IsEqualTo("allow");
         await Assert.That(SpooledPolicyEvents.Decisions(Config.Root, Sid).Count).IsEqualTo(0);
     }
 }
