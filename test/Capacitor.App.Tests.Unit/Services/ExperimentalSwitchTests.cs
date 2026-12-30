@@ -47,6 +47,17 @@ public class ExperimentalSwitchTests {
         await Assert.That(new ExperimentalSwitch(store, "work", Feature).IsOn).IsFalse();
     }
 
+    /// Nobody chose anything in either case, so the app shows what a fresh install shows.
+    [Test]
+    public async Task A_feature_on_by_default_stays_on_without_a_profile_or_a_readable_store() {
+        var onByDefault = ExperimentalFeatures.SimplifiedSidebar with { OnByDefault = true };
+        var store = new ExperimentalSettingsStore(Config.Root);
+        await Assert.That(new ExperimentalSwitch(store, null, onByDefault).IsOn).IsTrue();
+
+        await File.WriteAllTextAsync(store.Path, "{ not json");
+        await Assert.That(new ExperimentalSwitch(store, "work", onByDefault).IsOn).IsTrue();
+    }
+
     [Test]
     public async Task An_unreadable_revision_preserves_the_last_value_and_retries_the_read() {
         var store = new ExperimentalSettingsStore(Config.Root);

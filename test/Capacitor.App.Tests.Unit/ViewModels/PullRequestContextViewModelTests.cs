@@ -1858,6 +1858,28 @@ public class PullRequestContextViewModelTests {
         }
     });
 
+    /// The page cache can trail a push by longer than the one immediate retry allows.
+    [Test]
+    public Task Unified_checks_stopped_behind_a_new_commit_load_at_a_later_poll() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        try {
+            h.Source.TotalPages = 1;
+            h.Push();
+            await h.Show();
+            h.Vm.SetReaderVisible(true);
+            var page = h.Vm.SetUnifiedReader(true)!;
+            h.Source.PageFailure = _ => (PullRequestReadKind.Restart, null, "head_changed", null);
+            page.Checks.FirstCommand.Execute(null);
+            await WaitUntilAsync(() => h.Vm is { IsReading: false } && h.Vm.UnifiedSection("checks") is { Stopped: true }, what: "checks stopped");
+            await Assert.That(page.Checks.Rows).IsEmpty();
+
+            h.Source.PageFailure = null;
+            h.Time.Advance(TimeSpan.FromSeconds(26));
+            await WaitUntilAsync(() => !h.Vm.IsReading && page.Checks.Rows.Count == 1, what: "checks loaded by the poll");
+            await Assert.That(page.Checks.Note).IsEmpty();
+        } finally { await h.Dispose(); }
+    });
+
     /// Polls and manual refreshes that run while the PR tab is hidden keep their signals so returning
     /// to the page renews stale one-page groups and checks without pulling paged snapshots out from under the reader.
     [Test]
