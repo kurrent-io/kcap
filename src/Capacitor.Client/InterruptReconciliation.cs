@@ -14,6 +14,19 @@ public sealed record InterruptReconciliation(IReadOnlyList<PendingInterrupt> Pen
         return detail.EndedAt is null || folded.Ended ? folded : new([], true);
     }
 
+    /// What the server's pending route lists. Its answerable mark outranks the event's, which outlives a server restart
+    /// after which no hook waits on that server any more.
+    public static InterruptReconciliation FromPending(PendingInterruptsPage page) {
+        if (page.Ended) return new([], true);
+        var entries = page.Interrupts ?? [];
+        var folded = Fold(null, entries.Select(i => i.Event).OfType<SessionEventDto>());
+        var marks = new Dictionary<string, bool>(StringComparer.Ordinal);
+        foreach (var entry in entries)
+            if (entry is { RequestId: { } id, Answerable: { } answerable }) marks[id] = answerable;
+        return marks.Count == 0 ? folded
+            : folded with { Pending = [.. folded.Pending.Select(p => marks.TryGetValue(p.RequestId, out var a) ? p with { Answerable = a } : p)] };
+    }
+
     /// Continues prior with the events that follow it in the stream. An end clears what was
     /// pending, and a start under the same id (a resume) opens the session again.
     public static InterruptReconciliation Fold(InterruptReconciliation? prior, IEnumerable<SessionEventDto> events) {

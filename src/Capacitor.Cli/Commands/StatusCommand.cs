@@ -77,6 +77,11 @@ public sealed class StatusCommand(
         foreach (var h in harnesses.Where(h => HooksRun(h.Id, harnesses.IsWired(h.Id), codexRefused, codexTrust)))
             await Line($"           {RecordingLine(h.Label, activity.LastEvent(h.VendorId), time.GetUtcNow())}");
 
+        if (harnesses.FirstOrDefault(h => h.Id == HarnessId.Kiro) is { } kiro
+            && KiroPathsLine(harnesses.ResolveExecutable(HarnessId.Kiro) is not null, kiro.Signals.HasAppOfItsOwn(harnesses.Apps),
+                   kiro.Signals.IsWired, kiro.Signals.IsAppWired) is { } kiroPaths)
+            await Line($"           {StatusGlyphs.ForConsole(kiroPaths)}");
+
         if (harnesses.FirstOrDefault(h => h.Id == HarnessId.Muse) is { } muse
             && MuseHooksDetailLine(harnesses.Of<MuseHarness>().Paths.SettingsJson,
                    detected: harnesses.Detected(HarnessId.Muse), wired: muse.Signals.IsWired) is { } museGap)
@@ -640,6 +645,12 @@ public sealed class StatusCommand(
     /// claim every event is missing, and re-running the install cannot fix it. It is reported for an
     /// installed but unwired Muse too, since an unparseable file is what keeps it from reading as wired;
     /// missing hooks are reported only once wired, where the not-configured line does not already.</summary>
+    /// <summary>Each Kiro path's wiring, when both kiro-cli and Kiro Crew are here; one path alone is the hooks line.</summary>
+    internal static string? KiroPathsLine(bool cliInstalled, bool crewInstalled, bool cliWired, bool crewWired) =>
+        cliInstalled && crewInstalled
+            ? $"Kiro:    kiro-cli {(cliWired ? "✓" : "✗")} · Kiro Crew {(crewWired ? "✓" : "✗")}"
+            : null;
+
     internal static string? MuseHooksDetailLine(string settingsPath, bool detected, bool wired) {
         if (!detected && !wired) return null;
 
@@ -675,14 +686,16 @@ public sealed class StatusCommand(
         $".kcap.json names profile '{profile}', which is not set up here; recording to the local installation instead";
 
     /// <summary>
-    /// Renders the Hooks status line: every harness, wired or not, in registry order. What "wired"
+    /// Renders the Hooks status line: every product, wired or not, in registry order, ticked when any of
+    /// its harnesses is wired. What "wired"
     /// means is each vendor's own — Gemini merges its hooks into the shared
     /// <c>~/.gemini/settings.json</c>, while Pi and OpenCode track a live-ingest extension file
     /// rather than hooks — but all share the line for at-a-glance parity. Pure: the probing happens
     /// in the caller.
     /// </summary>
     internal static string BuildHooksStatusLine(IEnumerable<(HarnessId Id, bool Wired)> wiring) =>
-        string.Join(HooksSeparator, wiring.Select(w => $"{ShortLabel(w.Id)} {(w.Wired ? "✓" : "✗")}"));
+        string.Join(HooksSeparator, wiring.GroupBy(w => HarnessRegistry.EntryOf(w.Id).Label)
+            .Select(g => $"{ShortLabel(g.First().Id)} {(g.Any(w => w.Wired) ? "✓" : "✗")}"));
 
     const string HooksSeparator = "  ";
 

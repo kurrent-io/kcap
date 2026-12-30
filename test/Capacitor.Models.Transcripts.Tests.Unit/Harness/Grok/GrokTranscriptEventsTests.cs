@@ -41,6 +41,16 @@ public class GrokTranscriptEventsTests {
 
     static ToolResultReceived Result(string update) => (ToolResultReceived)E(Acp(update)).Single().Payload;
 
+    [Test]
+    [Arguments("\"first\\nsecond\"")]
+    [Arguments("""[{"type":"text","text":"first"},{"type":"text","text":"second"}]""")]
+    public async Task Unified_tool_output_projects_as_plain_text(string content) {
+        var source = $$$"""{"role":"user","message":{"content":[{"type":"tool_result","tool_use_id":"call-1","content":{{{content}}}}]}}""";
+        var result = (ToolResultReceived)E(GrokUnifiedTranscriptRows.Convert(source, 0, "s").Single()).Single().Payload;
+        await Assert.That(result.Result).IsEqualTo("first\nsecond");
+        await Assert.That(result.CallId).IsEqualTo("call-1");
+    }
+
     // ── Lines that emit nothing ───────────────────────────────────────────────────────────────
 
     [Test]

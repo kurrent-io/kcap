@@ -156,6 +156,51 @@ public class WindowsServiceManagerTests {
         await Assert.That(_tasks.Calls).IsEquivalentTo(["stop laptop", "uninstall laptop", "install laptop"], CollectionOrdering.Matching);
     }
 
+    /// The install's spec may name another binary, profile or wrapper than the task that was retired.
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task A_refused_enroll_puts_back_the_task_as_it_was_captured(bool ran) {
+        _tasks.Installed.Add("laptop");
+        if (ran) _tasks.Running.Add("laptop");
+        _tasks.Capture = new WindowsTaskUnitSnapshot(@"C:\old\wrapper.cmd", "old wrapper", "<Task/>");
+        _pipe.Answer = _ => new ServicePipeResponse(false, "refused");
+
+        var ok = Manager().Install(Spec(), startNow: true, out var error);
+
+        await Assert.That(ok).IsFalse();
+        await Assert.That(error).IsEqualTo("refused");
+        string[] expected = ran ? ["stop laptop", "uninstall laptop", "put back laptop", "start laptop"] : ["stop laptop", "uninstall laptop", "put back laptop"];
+        await Assert.That(_tasks.Calls).IsEquivalentTo(expected, CollectionOrdering.Matching);
+        await Assert.That(_tasks.Specs).IsEmpty();
+    }
+
+    [Test]
+    public async Task A_restored_task_that_will_not_start_keeps_the_refusal_in_the_error() {
+        _tasks.Installed.Add("laptop");
+        _tasks.Running.Add("laptop");
+        _tasks.Capture = new WindowsTaskUnitSnapshot(@"C:\old\wrapper.cmd", "old wrapper", "<Task/>");
+        _tasks.StartThrows = true;
+        _pipe.Answer = _ => new ServicePipeResponse(false, "refused");
+
+        var ok = Manager().Install(Spec(), startNow: true, out var error);
+
+        await Assert.That(ok).IsFalse();
+        await Assert.That(error).IsEqualTo("refused; starting the restored Scheduled Task failed: schtasks /Run failed (exit 1): access is denied");
+    }
+
+    [Test]
+    public async Task A_captured_task_that_cannot_be_put_back_is_named_in_the_error() {
+        _tasks.Installed.Add("laptop");
+        _tasks.Capture = new WindowsTaskUnitSnapshot(@"C:\old\wrapper.cmd", "old wrapper", "<Task/>");
+        _tasks.RefusePutBack = true;
+        _pipe.Answer = _ => new ServicePipeResponse(false, "refused");
+
+        Manager().Install(Spec(), startNow: true, out var error);
+
+        await Assert.That(error).IsEqualTo("refused; restoring the Scheduled Task also failed: access is denied");
+    }
+
     [Test]
     public async Task A_task_restored_after_a_refused_enroll_starts_only_if_it_was_running() {
         _tasks.Installed.Add("laptop");
@@ -385,5 +430,18 @@ public class WindowsServiceManagerTests {
 
         await Assert.That(files.Single().Path).IsEqualTo(WindowsServiceManager.EnvironmentFilePath(Config.Root, "laptop"));
         await Assert.That(files.Single().Content).StartsWith("{");
+    }
+
+    /// <summary>A daemon the service is stopping still has its pid but does not read as running, and a stop would reach it.</summary>
+    [Test]
+    [Arguments("running", 4242, true)]
+    [Arguments("stopping", 4242, true)]
+    [Arguments("relaunching", null, false)]
+    [Arguments("stopped", null, false)]
+    [Arguments(null, null, true)]
+    public async Task It_holds_a_process_until_the_service_names_none(string? state, int? pid, bool holds) {
+        _pipe.Answer = _ => state is null ? null : new ServicePipeResponse(true, Status: new ServicePipeStatus(state, Pid: pid));
+
+        await Assert.That(Manager().HoldsProcess("laptop")).IsEqualTo(holds);
     }
 }

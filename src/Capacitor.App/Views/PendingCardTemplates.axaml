@@ -9,8 +9,10 @@
             <StackPanel Spacing="6">
                 <views:ChatKindHeader Label="Permission" IconKind="{x:Static views:ToolCategoryIcons.PermissionIcon}" />
                 <TextBlock Text="{Binding ToolName}" FontSize="{StaticResource KcapFontSizeBody}" TextWrapping="Wrap" Foreground="{StaticResource KcapTextBrush}" />
-                <TextBlock Text="{Binding Detail}" FontSize="{StaticResource KcapFontSizeSmall}" Foreground="{StaticResource KcapMutedBrush}"
-                           TextTrimming="{x:Static views:ChatTrimming.MiddleEllipsis}" />
+                <ScrollViewer MaxHeight="160" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+                    <TextBlock Text="{Binding Detail}" FontSize="{StaticResource KcapFontSizeSmall}" Foreground="{StaticResource KcapMutedBrush}"
+                               TextWrapping="Wrap" />
+                </ScrollViewer>
                 <TextBlock Text="{Binding WaitingOn}" FontSize="{StaticResource KcapFontSizeSmall}" Foreground="{StaticResource KcapMutedBrush}" TextWrapping="Wrap"
                            IsVisible="{Binding WaitingOn, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
                 <TextBlock Text="{x:Static vm:AttachedAgentCopy.AlsoWaitingInSession}" FontSize="{StaticResource KcapFontSizeSmall}" Foreground="{StaticResource KcapMutedBrush}"

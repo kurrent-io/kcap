@@ -4,16 +4,15 @@ using static Capacitor.Tests.Helpers.ProtobufBytes;
 
 namespace Capacitor.Cli.Daemon.Tests.Unit.Harness.Antigravity;
 
-/// <summary>The store reads through the engine the daemon chooses: on macOS the operating system's own SQLite, which
-/// refuses a plain read-only open of a WAL database whose writer has closed it. This suite carries no e_sqlite3
-/// bundle, so nothing but the daemon's own choice sets the engine.</summary>
+/// <summary>On macOS the engine is the operating system's own SQLite, which refuses a plain read-only open of a WAL
+/// database whose writer has closed it.</summary>
 public class AgyConversationStoreTests {
     const string Conversation = "8fd8071d-fe3d-46b6-aeb2-e5ccf8b7eb48";
 
     [TempDir] public required TempDir Home { get; init; }
 
     [Before(Test)]
-    public async Task ChooseTheEngine() => await Assert.That(SqliteEngine.TryUsePlatformLibrary(TimeProvider.System)).IsTrue();
+    public void ChooseTheEngine() => SqliteEngine.Use();
 
     string Db(string conversation) {
         Home.CreateDir(".gemini", "antigravity-cli", "conversations");
@@ -28,7 +27,7 @@ public class AgyConversationStoreTests {
             new Dictionary<long, byte[]> { [2] = AgyToolStep("Showing lines 1-1 of 1\n1: x") });
         await Assert.That(File.Exists($"{db}-wal") || File.Exists($"{db}-shm")).IsFalse();
 
-        var store = new AgyConversationStore(Home.Path, TimeProvider.System);
+        var store = new AgyConversationStore(Home.Path);
 
         await Assert.That(store.LatestModel(Conversation)).IsEqualTo("gemini-4-carbon");
         await Assert.That(store.ToolResultText(Conversation, 2)).IsEqualTo("Showing lines 1-1 of 1\n1: x");
@@ -36,6 +35,6 @@ public class AgyConversationStoreTests {
 
     [Test]
     public async Task An_id_not_shaped_as_agys_names_no_file() {
-        await Assert.That(new AgyConversationStore(Home.Path, TimeProvider.System).LatestModel("../../escape")).IsNull();
+        await Assert.That(new AgyConversationStore(Home.Path).LatestModel("../../escape")).IsNull();
     }
 }

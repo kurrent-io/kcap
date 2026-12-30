@@ -177,7 +177,7 @@ public class TrayAdapterTests {
                 return (menu.Items.Count, menu.Items.OfType<NativeMenuItemSeparator>().Count());
             });
 
-            await Assert.That(itemCount).IsEqualTo(9);
+            await Assert.That(itemCount).IsEqualTo(10);
             await Assert.That(separatorCount).IsEqualTo(3);
         });
     }
@@ -224,7 +224,7 @@ public class TrayAdapterTests {
             await Assert.That(result.Item8).IsEqualTo("Local:a1");
             await Assert.That(result.Item9).IsTrue();
             await Assert.That(result.Item10).IsFalse(); // stop2.IsEnabled — StopEnabled: false
-            await Assert.That(result.Item11).IsEqualTo(12);
+            await Assert.That(result.Item11).IsEqualTo(13);
         });
     }
 
@@ -316,6 +316,26 @@ public class TrayAdapterTests {
             await Assert.That(isEnabled).IsEqualTo(enabledNow);
             await Assert.That(parameter).IsEqualTo(expectedDesired);
             await Assert.That(commandMatches).IsTrue();
+        });
+    }
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task Quit_and_stop_daemon_is_the_last_item_and_runs_its_own_command() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            var (headers, runsItsCommand) = await AvaloniaSession.DispatchAsync(() => {
+                var service = new FakeDaemonClientService();
+                using var vm = new TrayViewModel(service, new FakePauseController(), NewActions(service), new FakeConsentService());
+                var menu = new NativeMenu();
+
+                new TrayMenuBuilder(vm).Rebuild(menu, Model(agents: []));
+
+                var items = menu.Items.OfType<NativeMenuItem>().ToList();
+                return (items.Select(i => i.Header).TakeLast(2).ToArray(), ReferenceEquals(items[^1].Command, vm.QuitAndStopDaemonCommand));
+            });
+
+            await Assert.That(string.Join(" | ", headers)).IsEqualTo("Quit | Quit and stop daemon…");
+            await Assert.That(runsItsCommand).IsTrue();
         });
     }
 

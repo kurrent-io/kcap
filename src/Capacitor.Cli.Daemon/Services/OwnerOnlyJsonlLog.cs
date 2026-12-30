@@ -7,7 +7,7 @@ namespace Capacitor.Cli.Daemon.Services;
 /// owner-only directory, rotated once to `.1` at maxBytes. Best-effort — an I/O fault is logged
 /// and swallowed, because audit must never fail the decision it records.
 internal sealed class OwnerOnlyJsonlLog(string path, ILogger logger, long maxBytes) {
-    readonly object _gate = new();
+    readonly Lock _gate = new();
     bool _dirCreated;
 
     public void Append(string line, string subjectForLog) {

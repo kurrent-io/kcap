@@ -18,7 +18,7 @@ public static class CodexToml {
 
         foreach (var c in value) {
             switch (c) {
-                case '\\': sb.Append("\\\\"); break;
+                case '\\': sb.Append(@"\\"); break;
                 case '"':  sb.Append("\\\""); break;
                 case '\b': sb.Append("\\b");  break;
                 case '\t': sb.Append("\\t");  break;

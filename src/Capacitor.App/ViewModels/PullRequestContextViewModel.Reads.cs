@@ -48,7 +48,7 @@ public sealed partial class PullRequestContextViewModel {
             var branch = reportedBranch;
             if (!skipBranchLookup) {
                 var resolved = await Task.Run(() => _readBranch(worktree), ct).WaitAsync(ct).ConfigureAwait(false);
-                await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() => {
+                await Dispatcher.UIThread.InvokeAsync(() => {
                     ct.ThrowIfCancellationRequested();
                     if (_disposed || generation != _generation) throw new OperationCanceledException(ct);
                     // A reported branch can advance while the filesystem lookup is in flight.

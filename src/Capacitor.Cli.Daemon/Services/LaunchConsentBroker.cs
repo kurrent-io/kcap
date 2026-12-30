@@ -35,7 +35,7 @@ internal sealed class LaunchConsentBroker : ILaunchConsentPrompter {
 
     readonly ConcurrentDictionary<string, Pending> _pending = new();
     readonly ConcurrentDictionary<Guid, Channel<LaunchConsentPromptRequest>> _subscribers = new();
-    readonly object _deliveryGate = new();
+    readonly Lock _deliveryGate = new();
 
     // "The next 0→1 subscriber transition." One instance is shared by every concurrent waiter in
     // the current zero-subscriber generation. Created at construction and re-armed (a fresh

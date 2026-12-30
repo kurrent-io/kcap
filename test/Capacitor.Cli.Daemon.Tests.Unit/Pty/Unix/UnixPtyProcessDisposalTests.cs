@@ -143,7 +143,7 @@ public class UnixPtyProcessDisposalTests {
     /// zombie would hold its pid for the daemon's lifetime. On macOS a session leader's exit waits for its terminal's
     /// output to drain, so stopping that output (^S) holds the exit past any terminate, and closing the master at the
     /// end of the disposal releases it.</summary>
-    [Test, RunOn(OS.MacOs)]
+    [Test, RunOn(OS.MacOS)]
     public async Task A_leader_that_outlives_its_disposal_is_reaped_once_it_exits() {
         var       time    = new FakeTimeProvider();
         using var spawner = new UnixSpawnerThread();

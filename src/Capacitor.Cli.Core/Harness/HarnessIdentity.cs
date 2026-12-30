@@ -5,6 +5,6 @@ namespace Capacitor.Cli.Core.Harness;
 /// been resolved and no file is going to be read. Everything that probes a machine takes an
 /// <see cref="IHarness"/> instead.
 /// </summary>
-public sealed record HarnessIdentity(HarnessId Id, string Label) {
+public sealed record HarnessIdentity(HarnessId Id, string Label, string Name) {
     public string VendorId => Id.VendorId;
 }

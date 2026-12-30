@@ -144,7 +144,7 @@ public class GeminiSubagentImportTests : IDisposable {
     [Test]
     public async Task ImportSession_forwards_the_workspace_recovered_from_the_bootstrap() {
         const string bootstrap =
-            "<session_context>\\n- **Workspace Directories:**\\n  - /work/demo\\n- **Directory Structure:**\\n</session_context>";
+            @"<session_context>\n- **Workspace Directories:**\n  - /work/demo\n- **Directory Structure:**\n</session_context>";
 
         var chats = Path.Combine(_tempDir, "proj", "chats");
         Directory.CreateDirectory(chats);

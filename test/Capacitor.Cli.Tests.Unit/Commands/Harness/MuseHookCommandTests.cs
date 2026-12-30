@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using Capacitor.Cli.Commands;
@@ -117,7 +118,7 @@ public class MuseHookCommandTests : IDisposable {
         await Assert.That(body.GetProperty("transcript_path").GetString()).IsEqualTo(log);
         await Assert.That(body.GetProperty("source").GetString()).IsEqualTo("startup");
         await Assert.That(body.GetProperty("hook_event_name").GetString()).IsEqualTo("SessionStart");
-        await Assert.That(DateTimeOffset.TryParse(body.GetProperty("started_at").GetString(), out _)).IsTrue();
+        await Assert.That(DateTimeOffset.TryParse(body.GetProperty("started_at").GetString(), CultureInfo.InvariantCulture, DateTimeStyles.None, out _)).IsTrue();
 
         await Assert.That(_spawner.Spawned.Count).IsEqualTo(1);
         await Assert.That(_spawner.Spawned[0].Key).IsEqualTo(ParentDashless);
@@ -383,7 +384,7 @@ public class MuseHookCommandTests : IDisposable {
         var body = JsonElement.Parse(posts[0]);
         await Assert.That(body.GetProperty("session_id").GetString()).IsEqualTo(ParentDashless);
         await Assert.That(body.TryGetProperty("transcript_path", out _)).IsFalse();
-        await Assert.That(DateTimeOffset.TryParse(body.GetProperty("started_at").GetString(), out _)).IsTrue();
+        await Assert.That(DateTimeOffset.TryParse(body.GetProperty("started_at").GetString(), CultureInfo.InvariantCulture, DateTimeStyles.None, out _)).IsTrue();
         await Assert.That(_spawner.Spawned.Count).IsEqualTo(0);
     }
 
@@ -1043,7 +1044,7 @@ public class MuseHookCommandTests : IDisposable {
     }
 
     // A cwd that does not exist keeps repository detection from spawning git.
-    string AbsentCwd() => Tmp.PathTo("missing").Replace("\\", "\\\\");
+    string AbsentCwd() => Tmp.PathTo("missing").Replace("\\", @"\\");
 
     string SessionStartPayload(string source) =>
         $$"""{"hook_event_name":"SessionStart","source":"{{source}}","session_id":"{{ParentId}}","cwd":"{{AbsentCwd()}}","transcript_path":null,"model":"unknown","permission_mode":"default"}""";

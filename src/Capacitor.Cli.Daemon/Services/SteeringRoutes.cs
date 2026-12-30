@@ -135,7 +135,7 @@ internal sealed class SteeringRoutes(ModAttachments attachments, LocalPermission
     async Task<SteeringHttpResponse> PermissionAsync(SteeringHttpRequest request, CancellationToken ct) {
         if (ReadHook(request) is not var (body, canonical)) return Invalid;
 
-        if (permissions is null || attachments.SteeredBy(canonical) is not (var agentId, var processKey)) return NotTaken;
+        if (permissions is null || attachments.SteeredBy(canonical) is not var (agentId, processKey)) return NotTaken;
 
         if (Interlocked.Increment(ref _held) > MaxHeldPrompts) {
             Interlocked.Decrement(ref _held);

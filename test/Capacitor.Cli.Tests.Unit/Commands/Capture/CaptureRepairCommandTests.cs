@@ -74,8 +74,9 @@ public class CaptureRepairCommandTests {
         var raw = "{\"text\":\"漢🙂" + new string('x', 70000) + "\",\"token\":\"" + secret + "\"}";
         var transcript = tmp.CreateFile("root.jsonl", raw + "\n{}\n");
         tmp.CreateFile("root/subagents/agent-child.jsonl", "{}\n");
-        var source = new RepairImportSource();
-        source.Sessions = [new(sid, HarnessId.Claude, null, null, new Dictionary<string, object?> { ["FilePath"] = transcript })];
+        var source = new RepairImportSource {
+            Sessions = [new(sid, HarnessId.Claude, null, null, new Dictionary<string, object?> { ["FilePath"] = transcript })],
+        };
         using var output = ConsoleOutput.StartFullCapture();
         var command = new CaptureRepairCommand(Resolutions.At(server.Url!, Config.Root), new FixedCapacitorHttpClient(), TimeProvider.System);
         await Assert.That(await command.HandleAsync(sid, dryRun, [source])).IsEqualTo(gaps == 0 ? 0 : 2);

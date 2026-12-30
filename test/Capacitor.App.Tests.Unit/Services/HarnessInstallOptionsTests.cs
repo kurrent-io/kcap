@@ -11,7 +11,7 @@ public class HarnessInstallOptionsTests {
     [Arguments("Kiro", "--skip-kiro-mcp --skip-kiro-skills")]
     [Arguments("MistralVibe", "--skip-mistral-vibe-mcp --skip-mistral-vibe-skills")]
     [Arguments("Muse", "--skip-muse-mcp --skip-muse-skills")]
-    [Arguments("Grok", "--skip-grok-skills")]
+    [Arguments("Grok", "--skip-grok-mcp --skip-grok-skills")]
     [Arguments("Gemini", "--skip-gemini-mcp --skip-gemini-skills --skip-gemini-instructions")]
     [Arguments("Copilot", "--skip-copilot-mcp --skip-copilot-skills --skip-copilot-instructions")]
     public async Task Recording_without_tools_skips_exactly_the_vendors_tool_parts(string vendor, string expected) =>

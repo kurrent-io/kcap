@@ -39,6 +39,9 @@ sealed class SpyHostedAgentRuntimeFactory(string vendor) : IHostedAgentRuntimeFa
     /// today); defaults to the interface's worktree answer.</summary>
     public AttachmentPlacement Placement { get; init; } = AttachmentPlacement.Worktree;
 
+    /// <summary>Stands in for a runtime with no containment for a directory it does not own (Pi today).</summary>
+    public bool RequiresOwnedWorktree { get; init; }
+
     public AttachmentPlacement AttachmentPlacementFor(LaunchKind kind) => Placement;
 
     public int                  StartCalls  { get; private set; }

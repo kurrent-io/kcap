@@ -185,11 +185,12 @@ public sealed class ChatBookmarks : ReactiveObject {
     void MarkMessages() {
         foreach (var row in _marked) row.Bookmark = null;
         _marked.Clear();
-        foreach (var bookmark in _all)
+        foreach (var bookmark in _all) {
             if (bookmark.Quote is null && _sources.TryGetValue(bookmark, out var row) && row.Bookmark is null) {
                 row.Bookmark = bookmark;
                 _marked.Add(row);
             }
+        }
     }
 
     static string Tidy(string text) =>

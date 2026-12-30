@@ -1858,6 +1858,28 @@ public class PullRequestContextViewModelTests {
         }
     });
 
+    /// The page cache can trail a push by longer than the one immediate retry allows.
+    [Test]
+    public Task Unified_checks_stopped_behind_a_new_commit_load_at_a_later_poll() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        try {
+            h.Source.TotalPages = 1;
+            h.Push();
+            await h.Show();
+            h.Vm.SetReaderVisible(true);
+            var page = h.Vm.SetUnifiedReader(true)!;
+            h.Source.PageFailure = _ => (PullRequestReadKind.Restart, null, "head_changed", null);
+            page.Checks.FirstCommand.Execute(null);
+            await WaitUntilAsync(() => h.Vm is { IsReading: false } && h.Vm.UnifiedSection("checks") is { Stopped: true }, what: "checks stopped");
+            await Assert.That(page.Checks.Rows).IsEmpty();
+
+            h.Source.PageFailure = null;
+            h.Time.Advance(TimeSpan.FromSeconds(26));
+            await WaitUntilAsync(() => !h.Vm.IsReading && page.Checks.Rows.Count == 1, what: "checks loaded by the poll");
+            await Assert.That(page.Checks.Note).IsEmpty();
+        } finally { await h.Dispose(); }
+    });
+
     /// Polls and manual refreshes that run while the PR tab is hidden keep their signals so returning
     /// to the page renews stale one-page groups and checks without pulling paged snapshots out from under the reader.
     [Test]
@@ -2264,7 +2286,7 @@ public class PullRequestContextViewModelTests {
         await WaitUntilAsync(() => !h.Vm.IsProbing, what: "refused probe settled");
 
         h.Presence.OnNext(Agent("agent", "claude", hasTerminal: false, sessionId: "another-session", branch: "feature"));
-        await WaitUntilAsync(() => h.Vm is { CanReveal: true, IsReading: false } && h.Vm.Selected?.Subject.Number == 3, what: "new session reader");
+        await WaitUntilAsync(() => h.Vm is { CanReveal: true, IsReading: false, Selected.Subject.Number: 3 }, what: "new session reader");
         var before = h.Source.OverviewNumbers.Count;
         h.Vm.ProbeChoices();
         await WaitUntilAsync(() => !h.Vm.IsProbing && h.Source.OverviewNumbers.Skip(before).Contains(1), what: "probe in the new session");
@@ -2308,11 +2330,12 @@ public class PullRequestContextViewModelTests {
         h.Push(); await h.Show();
         var before = h.Source.OverviewNumbers.Count;
         var release = new TaskCompletionSource();
-        for (var i = 0; i < 3; i++)
+        for (var i = 0; i < 3; i++) {
             h.Source.OverviewResponses.Enqueue(async (subject, _) => {
                 if (subject.Number == 2) await release.Task;
                 return h.Source.Overview(subject);
             });
+        }
         h.Vm.ProbeChoices();
         await WaitUntilAsync(() => h.Source.OverviewNumbers.Skip(before).Contains(2), what: "probe of 2 started");
 

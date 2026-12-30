@@ -21,8 +21,6 @@ public static class MistralVibeExtension {
             : null;
 
     public static Struct ToolCall(string agentId) {
-        var block = new Struct();
-        block.Fields[AgentId] = Value.ForString(agentId);
-        return block;
+        return new Struct { Fields = { [AgentId] = Value.ForString(agentId) } };
     }
 }

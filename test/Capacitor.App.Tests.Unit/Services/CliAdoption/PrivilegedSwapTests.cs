@@ -7,7 +7,7 @@ using Capacitor.Cli.Core;
 
 namespace Capacitor.App.Tests.Unit.Services.CliAdoption;
 
-[RunOn(OS.MacOs), UnsupportedOSPlatform("windows"), ParallelLimiter<SubprocessLimit>]
+[RunOn(OS.MacOS), UnsupportedOSPlatform("windows"), ParallelLimiter<SubprocessLimit>]
 public class PrivilegedSwapTests {
     const string Prompt = "kcap wants to remove the npm install of kcap that every account on this Mac shares.";
 

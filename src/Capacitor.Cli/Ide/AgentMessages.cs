@@ -219,9 +219,10 @@ internal sealed class AgentMessages : IDisposable {
 
     void Publish() {
         var queue = new Dictionary<string, IReadOnlyList<QueuedInputItem>>(StringComparer.Ordinal);
-        foreach (var (session, items) in _bySession)
+        foreach (var (session, items) in _bySession) {
             if (_established.Contains(session) && AgentOf(session) is { } id && _watched.ContainsKey(id))
                 queue[id] = items;
+        }
 
         _changes.OnNext(new(queue.ToFrozenDictionary(StringComparer.Ordinal), _held.ToFrozenDictionary(StringComparer.Ordinal)));
     }

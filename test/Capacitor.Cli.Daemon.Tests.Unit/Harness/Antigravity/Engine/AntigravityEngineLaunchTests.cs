@@ -37,7 +37,6 @@ public class AntigravityEngineLaunchTests {
         public AntigravityAppEngine? Engine = Installed;
         public int                   Finds;
         public bool                  SignedIn = true;
-        public string                Models   = Catalog;
         public HomeSnapshot?         AtStart;
 
         /// <summary>Answers a call in place of the healthy engine when it returns non-null.</summary>
@@ -49,7 +48,7 @@ public class AntigravityEngineLaunchTests {
         public Rig() =>
             Client.Handler = (method, _, _) => Override?.Invoke(method) ?? Task.FromResult(method switch {
                 "GetAuthStatus"             => EngineFrames.Json(SignedIn ? """{"authResult":{"hasValidAuth":true}}""" : """{"authResult":{}}"""),
-                "GetCascadeModelConfigData" => EngineFrames.Json(Models),
+                "GetCascadeModelConfigData" => EngineFrames.Json(Catalog),
                 "GetMcpServerStates"        => EngineFrames.Json("""{"states":[{"spec":{"serverName":"kcap-flow-result"},"tools":[{}]}]}"""),
                 "StartCascade"              => EngineFrames.Json("""{"cascadeId":"cascade-new"}"""),
                 "GetCascadeTrajectory"      => EngineFrames.Json("""{"numTotalSteps":1,"trajectory":{"trajectoryId":"traj-1"}}"""),

@@ -85,7 +85,7 @@ public static class RecordingStore {
 
     static string? Physical(string? directory) => string.IsNullOrEmpty(directory) ? null : AccountDirectory.Normalize(directory);
 
-    static bool Digits(string? segment, int length) => segment is { } s && s.Length == length && s.All(char.IsAsciiDigit);
+    static bool Digits(string? segment, int length) => segment?.Length == length && segment.All(char.IsAsciiDigit);
 
     static bool SameDirectory(string registered, string store) {
         try {

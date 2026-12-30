@@ -9,7 +9,7 @@ public sealed record HtmlToken(HtmlTokenKind Kind, string Name, string Text, IRe
 
     public static HtmlToken OfComment(string text) => new(HtmlTokenKind.Comment, "", text, FrozenDictionary<string, string>.Empty);
 
-    public string? Attribute(string name) => Attributes.TryGetValue(name, out var value) ? value : null;
+    public string? Attribute(string name) => Attributes.GetValueOrDefault(name);
 
     public bool IsWhitespace => Kind == HtmlTokenKind.Text && string.IsNullOrWhiteSpace(Text);
 }

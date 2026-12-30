@@ -58,7 +58,7 @@ public sealed class McpTelemetry : IAsyncDisposable {
     }
 
     // A run still waiting on a usage-data choice may discard what it holds, so it neither records nor takes.
-    static bool Live(CliTelemetry telemetry) => telemetry.Enabled && !telemetry.AwaitingChoice;
+    static bool Live(CliTelemetry telemetry) => telemetry is { Enabled: true, AwaitingChoice: false };
 
     async Task Close() {
         _ledger?.Save();

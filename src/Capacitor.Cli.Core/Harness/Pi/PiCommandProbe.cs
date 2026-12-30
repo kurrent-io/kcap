@@ -3,19 +3,19 @@ using Capacitor.Cli.Core.Accounts;
 
 namespace Capacitor.Cli.Core.Harness.Pi;
 
-/// <summary>Never sends a prompt, so no model call is made.</summary>
+/// <summary>Never sends a prompt, so no model call is made. Null when Pi could not be asked.</summary>
 public static class PiCommandProbe {
-    public static async Task<IReadOnlyList<HostedAgentCommand>> ProbeAsync(
+    public static async Task<IReadOnlyList<HostedAgentCommand>?> ProbeAsync(
             HarnessRegistry   harnesses,
             string            workingDir,
             TimeProvider      time,
             TimeSpan          timeout,
             Action<string>    log,
             CancellationToken ct) {
-        if (harnesses.ResolveLaunchable(HarnessId.Pi) is not { } exe) return [];
+        if (harnesses.ResolveLaunchable(HarnessId.Pi) is not { } exe) return null;
 
         using var process = CliProcess.TryStart(PiRpcProbe.StartInfo(exe, workingDir), log);
-        if (process is null) return [];
+        if (process is null) return null;
         process.BeginErrorReadLine();
 
         using var deadline = new CancellationTokenSource(timeout, time);
@@ -27,23 +27,28 @@ public static class PiCommandProbe {
 
             // Stdin stays open until the answer: Pi takes EOF as shutdown without finishing a command in flight.
             while (await process.StandardOutput.ReadLineAsync(linked.Token).ConfigureAwait(false) is { } line) {
-                if (Answer(line) is { } commands) return commands;
+                if (Answer(line) is { } answer) {
+                    using (answer) return PiCommands.Extract(answer.RootElement);
+                }
             }
 
-            return [];
+            return null;
         } catch (Exception ex) {
             log($"pi command probe failed: {ex.Message}");
-            return [];
+            return null;
         } finally {
             await VendorProcess.ShutDownAsync(process, time).ConfigureAwait(false);
         }
     }
 
-    static IReadOnlyList<HostedAgentCommand>? Answer(string line) {
+    /// <summary>The line answering the probe's command, or null for any other.</summary>
+    static JsonDocument? Answer(string line) {
         try {
-            using var doc = JsonDocument.Parse(line);
+            var doc = JsonDocument.Parse(line);
+            if (PiRpcProbe.Answers(doc.RootElement, PiCommands.Command)) return doc;
 
-            return PiRpcProbe.Answers(doc.RootElement, PiCommands.Command) ? PiCommands.Extract(doc.RootElement) : null;
+            doc.Dispose();
+            return null;
         } catch (JsonException) {
             return null;
         }

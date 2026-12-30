@@ -61,7 +61,7 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
             this.RaiseAndSetIfChanged(ref _selectedSessionKey, value);
             _selectedSessionKeyChanges.OnNext(value);
             _stateFilter.OnNext(StateFilter());
-            _sessions?.Keep(value is { } key && key.StartsWith("server:", StringComparison.Ordinal) ? key["server:".Length..] : null);
+            _sessions?.Keep(value is not null && value.StartsWith("server:", StringComparison.Ordinal) ? value["server:".Length..] : null);
         }
     }
 
@@ -75,7 +75,7 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
             this.RaiseAndSetIfChanged(ref _scope, value);
             this.RaisePropertyChanged(nameof(IsMine));
             this.RaisePropertyChanged(nameof(IsTeam));
-            if (_sessions is not null) _sessions.Scope = value;
+            _sessions?.Scope = value;
             this.RaisePropertyChanged(nameof(FiltersDiffer));
             this.RaisePropertyChanged(nameof(HasNarrowingFilters));
             Persist();
@@ -260,12 +260,15 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
         Persist();
     }
 
-    // A vendor this build does not offer is dropped: it could never be shown again from the list.
+    // Keyed by option: a stored member token hides its whole option, so a set saved with "grok" or "cursor"
+    // alone still hides Cursor/Grok Build. A vendor this build does not offer is dropped: it could never be
+    // shown again from the list.
     HashSet<string> KnownHarnesses(IEnumerable<string>? vendors) {
         var known = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var vendor in vendors ?? [])
-            if (Harnesses.FirstOrDefault(h => string.Equals(h.Vendor, vendor, StringComparison.OrdinalIgnoreCase)) is { } option)
+        foreach (var vendor in vendors ?? []) {
+            if (Harnesses.FirstOrDefault(h => h.Vendors.Contains(vendor, StringComparer.OrdinalIgnoreCase)) is { } option)
                 known.Add(option.Vendor);
+        }
         return known;
     }
 
@@ -306,7 +309,8 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
 
     public RailPreferences Preferences =>
         new(Scope, State, Grouping, Sort, Descending, [.. _collapsed.Order(StringComparer.Ordinal)],
-            _hiddenHarnesses.Count == 0 ? null : [.. _hiddenHarnesses.Order(StringComparer.Ordinal)]);
+            _hiddenHarnesses.Count == 0 ? null
+                : [.. Harnesses.Where(h => !IsShown(h)).SelectMany(h => h.Vendors).Order(StringComparer.Ordinal)]);
 
     readonly ObservableAsPropertyHelper<bool> _isEmpty;
     public bool IsEmpty => _isEmpty.Value;
@@ -366,13 +370,13 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
         _sort = initial.Sort;
         _descending = initial.Descending;
         _collapsed = new HashSet<string>(initial.Collapsed, StringComparer.Ordinal);
-        Harnesses = [.. HarnessRegistry.Identities.Select(h => new RailHarnessOption(
-            h.VendorId, h.Label, SetHarnessShown, ShowOnlyHarness))];
+        Harnesses = [.. HarnessRegistry.Entries.Select(e => new RailHarnessOption(
+            [.. e.Members.Select(id => id.VendorId)], e.Label, SetHarnessShown, ShowOnlyHarness))];
         foreach (var option in Harnesses) option.DisposeWith(_disposables);
         _hiddenHarnesses = KnownHarnesses(initial.HiddenHarnesses);
         foreach (var option in Harnesses) option.Sync(IsShown(option));
         _today = LocalDay(_time.GetUtcNow());
-        if (sessions is not null) sessions.Scope = _scope;
+        sessions?.Scope = _scope;
         SetScopeCommand = ReactiveCommand.Create<RailScope>(scope => Scope = scope).DisposeWith(_disposables);
         SetStateCommand = ReactiveCommand.Create<RailState>(state => State = state).DisposeWith(_disposables);
         SetGroupingCommand = ReactiveCommand.Create<RailGrouping>(grouping => Grouping = grouping).DisposeWith(_disposables);
@@ -499,7 +503,7 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
                 .ToDictionary(StringComparer.OrdinalIgnoreCase))
             .ObserveOn(RxSchedulers.MainThreadScheduler)
             .Subscribe(counts => {
-                foreach (var option in Harnesses) option.Count = counts.GetValueOrDefault(option.Vendor);
+                foreach (var option in Harnesses) option.Count = option.Vendors.Sum(v => counts.GetValueOrDefault(v));
             })
             .DisposeWith(_disposables);
         // The groups, not the directory: a state filter that leaves nothing is an empty rail too.
@@ -628,7 +632,7 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
         var state = _state;
         var selected = _selectedSessionKey;
         IReadOnlySet<string>? shown = _hiddenHarnesses.Count == 0 ? null
-            : Harnesses.Where(IsShown).Select(h => h.Vendor).ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+            : Harnesses.Where(IsShown).SelectMany(h => h.Vendors).ToFrozenSet(StringComparer.OrdinalIgnoreCase);
         return row => Admits(state, shown, row, selected);
     }
 

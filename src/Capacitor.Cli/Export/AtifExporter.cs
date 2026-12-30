@@ -8,7 +8,7 @@ using Capacitor.Models.Transcripts.Harness.Pi;
 namespace Capacitor.Cli.Export;
 
 internal static class AtifExporter {
-    public static JsonObject Convert(string sessionId, JsonObject metadata, JsonArray events, string? agentId = null) {
+    public static JsonObject Convert(string sessionId, JsonObject metadata, JsonArray events, string? agentId = null, bool includeResultEventNumber = false) {
         var steps = new JsonArray();
         // A provider may number calls within each message, so an id can return once its result has arrived.
         // The export must still give every call its own tool_call_id, so a repeated id is suffixed.
@@ -84,6 +84,8 @@ internal static class AtifExporter {
                     // ATIF already carries the call id and result text; the record adds only what has no field there.
                     ["extra"] = new JsonObject { ["kcap"] = Rest(body, call.CallId, "result") }
                 };
+                if (includeResultEventNumber && evt["event_number"] is { } resultEventNumber)
+                    result["extra"]!["kcap"]!["event_number"] = resultEventNumber.DeepClone();
                 if (AtifAction.Status(evt, body) is { } status) {
                     result["extra"]!["kcap"]!["status"] = status;
                     // The same recorded boolean, where an observation reader looks, not only under kcap.
@@ -148,7 +150,7 @@ internal static class AtifExporter {
                 // Canonical total includes cached input across vendors; input alone does not.
                 var total = Count(usage, "total_tokens");
                 var output = Count(usage, "output_tokens");
-                if (total is not null && output is not null && total >= output) metrics["prompt_tokens"] = total - output;
+                if (total >= output) metrics["prompt_tokens"] = total - output;
                 if (output is not null) metrics["completion_tokens"] = output;
                 if (Count(usage, "cached_input_tokens") is { } cached) metrics["cached_tokens"] = cached;
                 metrics["extra"] = new JsonObject { ["kcap_usage"] = UsageEcho(usage), ["cache_creation_input_tokens"] = evt["cache_creation_tokens"]?.DeepClone() };
@@ -191,7 +193,7 @@ internal static class AtifExporter {
     /// written as recorded, since there is no better name for it.
     static string AgentName(JsonObject metadata) => Text(metadata, "vendor") switch {
         null => "unknown",
-        { } vendor => HarnessNames.From(vendor) is { } id ? HarnessRegistry.LabelOf(id) : vendor,
+        { } vendor => HarnessId.From(vendor) is { } id ? HarnessRegistry.LabelOf(id) : vendor,
     };
 
     /// The recorded object without the keys the ATIF fields beside it already carry. The recorded call id

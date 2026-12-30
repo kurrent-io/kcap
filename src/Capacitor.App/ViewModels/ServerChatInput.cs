@@ -93,6 +93,7 @@ internal sealed class ServerChatInput : ChatInput {
             var outcome = await _lane.DiscardQueuedInputAsync(_agentId, dispatchId, ct);
             if (outcome.Result == HubCallResult.Ok) return QueuedDiscard.Discarded;
             if (QueuedInputDiscard.IsAlreadyTaken(outcome)) return QueuedDiscard.Taken;
+            if (QueuedInputDiscard.IsHeldBySession(outcome)) return QueuedDiscard.Held;
             Console.Error.WriteLine($"kcap: discard {dispatchId} failed: {outcome.Result}: {outcome.Reason}");
             return QueuedDiscard.Kept;
         } catch (OperationCanceledException) when (ct.IsCancellationRequested) { return QueuedDiscard.Kept; }

@@ -42,7 +42,7 @@ public static partial class CodexPrelude {
     /// `codex-user-lines.jsonl`: with content kinds, any part not the person's; without, any message
     /// opening with a marker, even with the person's words after it.
     public static bool IsPrelude(string text, IReadOnlyList<string>? contentItemKinds) =>
-        contentItemKinds is { Count: > 0 } kinds ? HasHarnessPart(kinds) : StartsWithPrelude(text);
+        contentItemKinds is { Count: > 0 } ? HasHarnessPart(contentItemKinds) : StartsWithPrelude(text);
 
     public static bool IsHuman(string text, IReadOnlyList<string>? contentItemKinds) => !IsPrelude(text, contentItemKinds);
 

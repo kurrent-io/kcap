@@ -205,6 +205,8 @@ public sealed partial class UnifiedPullRequestReader : UserControl {
             if (page.PendingJumpFocus is { } destination) {
                 PageScroll.UpdateLayout();
                 FocusDestination(destination);
+                // A section that is not on the page now must not take focus when it appears later.
+                page.AcknowledgeJumpFocus();
             }
             if (_restore) PositionAt(page.Anchor);
             _restore = false;

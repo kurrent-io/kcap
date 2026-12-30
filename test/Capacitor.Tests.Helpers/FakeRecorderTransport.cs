@@ -32,11 +32,14 @@ public sealed class FakeRecorderTransport : ISilenceableRecorderTransport {
     int _connectAttempts;
     int _connectFailures;
     int _connectsHeld;
+    int _silenceAsks;
 
     public int DrainCompletes => Volatile.Read(ref _drainCompletes);
 
     /// <summary>What <see cref="SilenceAsync"/> answers with; by default the server has answered everything.</summary>
     public Task<bool> SilenceAnswer { get; set; } = Task.FromResult(true);
+
+    public int SilenceAsks => Volatile.Read(ref _silenceAsks);
 
     /// <summary>The calls refused for a silenced session. Any of these is something that would have gone out.</summary>
     public int Refused => Volatile.Read(ref _refused);
@@ -224,6 +227,7 @@ public sealed class FakeRecorderTransport : ISilenceableRecorderTransport {
 
     public Task<bool> SilenceAsync(string sessionId) {
         lock (_gate) _silenced.Add(sessionId);
+        Interlocked.Increment(ref _silenceAsks);
 
         return SilenceAnswer;
     }

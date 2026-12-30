@@ -93,6 +93,27 @@ public class AgentOrchestratorCapabilityRefreshTests {
         await Assert.That(server.RegisterDaemonCalls).IsEqualTo(1);
     }
 
+    /// <summary>A republish asked for with nothing else changed, as a new capacity is, has only the request to go on:
+    /// one whose publication failed is sent by the next pass.</summary>
+    [Test]
+    public async Task A_republish_that_failed_is_sent_by_the_next_refresh() {
+        var factory = new StubCatalogFactory("cursor", models: null);
+        var (orch, server, _) = BuildWithCatalog(factory, initial: null, supported: true, classifyAtStartup: true);
+        await using var __ = orch;
+
+        server.RegisterDaemonThrow = new InvalidOperationException("hub is down");
+        orch.RepublishRegistration("capacity");
+        await orch.CapabilityRefreshForTest;
+        var failed = server.RegisterDaemonCalls;
+        await Assert.That(failed).IsGreaterThan(0);
+
+        server.RegisterDaemonThrow = null;
+        orch.RefreshExperimentalSettings("unrelated");
+        await orch.CapabilityRefreshForTest;
+
+        await Assert.That(server.RegisterDaemonCalls).IsEqualTo(failed + 1);
+    }
+
     [Test]
     [Arguments(false, false)]
     [Arguments(true, false)]

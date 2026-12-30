@@ -32,7 +32,7 @@ public class MistralVibeModelProbeTests {
         public JsonElement SessionNew { get; set; } = VibeSessionNew(("mistral-medium-3.5", "Mistral Medium 3.5"));
         public Action<FakeAcpAgent>? Arrange { get; set; }
         public List<FakeAcpProcess> Processes { get; } = [];
-        public List<string> WorkingDirectories { get; } = [];
+        List<string> WorkingDirectories { get; } = [];
         public int Count => Processes.Count;
 
         public (Stream, Stream, IAcpProcess) Start(string cliPath, string workingDirectory) {

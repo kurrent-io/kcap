@@ -354,5 +354,5 @@ internal sealed partial class SessionStartMemoryLeaseStore {
     [GeneratedRegex("^[0-9a-f]{64}$", RegexOptions.CultureInvariant)] private static partial Regex KeyRegex();
     [GeneratedRegex("^[0-9a-f]{32}$", RegexOptions.CultureInvariant)] private static partial Regex TokenRegex();
     [GeneratedRegex("^[0-9a-f]{64}\\.json$", RegexOptions.CultureInvariant)] private static partial Regex RecordRegex();
-    [GeneratedRegex("^[0-9a-f]{64}\\.[0-9a-f]{32}\\.tmp$", RegexOptions.CultureInvariant)] private static partial Regex TempRegex();
+    [GeneratedRegex(@"^[0-9a-f]{64}\.[0-9a-f]{32}\.tmp$", RegexOptions.CultureInvariant)] private static partial Regex TempRegex();
 }

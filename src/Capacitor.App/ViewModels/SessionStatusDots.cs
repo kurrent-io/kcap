@@ -76,7 +76,7 @@ public static class SessionStatusDots {
         // rather than a second line under the short word.
         var sentence =
             kind == AgentStatusKind.Working && !string.IsNullOrEmpty(elapsed) ? elapsed
-            : kind == AgentStatusKind.Starting && launchStage is { } stage && stage.StartsWith("Starting", StringComparison.Ordinal) ? stage
+            : kind == AgentStatusKind.Starting && launchStage is not null && launchStage.StartsWith("Starting", StringComparison.Ordinal) ? launchStage
             : kind == AgentStatusKind.DaemonDown ? "Its daemon is not running"
             : kind == AgentStatusKind.Answer ? "An answer is expected"
             : kind == AgentStatusKind.Resuming ? "Resuming after a daemon restart"

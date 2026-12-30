@@ -34,9 +34,10 @@ public sealed class ProcessWatcherSpawner(
             // The long-lived agent, not getppid(): hooks run under a transient executor that dies when the hook
             // returns, and following it either ends the session or arms nothing.
             // Copilot's follows only a process named as Copilot's, and a VS Code Local session's follows VS Code: it
-            // fires no sessionEnd, so VS Code quitting is its end.
+            // fires no sessionEnd, so VS Code quitting is its end. A Kiro Crew chat's follows Crew's gateway.
             var parentPid     = requestedParentPid
-                             ?? (vendor != "copilot"                                ? ProcessHelpers.GetCodingAgentPid(vendor)
+                             ?? (vendor == "kiro"                                   ? ProcessHelpers.GetKiroHostPid(allowFallback: true)
+                                 : vendor != "copilot"                                  ? ProcessHelpers.GetCodingAgentPid(vendor)
                                  : CopilotPaths.IsVsCodeLocalTranscript(transcriptPath) ? ProcessHelpers.GetVsCodeHostPid()
                                  :                                                        ProcessHelpers.GetCopilotHostPid());
             var arguments     = BuildSpawnArgs(key, transcriptPath, agentId, sessionIdOverride, cwd, skipTitle, parentPid, vendor);
@@ -59,10 +60,8 @@ public sealed class ProcessWatcherSpawner(
                 psi.Environment[HostedAgent.DaemonEpochVar] = run.DaemonEpoch ?? "";
             }
 
-            // The watcher outlives the hook that spawns it, so it must carry none of the
-            // agent's handles with it — an inherited hook-stdout pipe would stay open for the
-            // watcher's whole lifetime and the agent's read would never reach EOF.
-            if (starter.StartDetached(psi) is not { } pid) {
+            // Grok's hook job ends with the hook. Hosted PTY jobs instead own the watcher lifetime.
+            if (starter.StartDetached(psi, outliveJob: vendor == "grok") is not { } pid) {
                 await (request.Stderr ?? Console.Error).WriteLineAsync($"Failed to spawn watcher for {key}");
 
                 return;

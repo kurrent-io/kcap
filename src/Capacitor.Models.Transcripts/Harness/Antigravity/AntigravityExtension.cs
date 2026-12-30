@@ -10,15 +10,11 @@ public static class AntigravityExtension {
     public const string NativeName = "native_name";
 
     public static Struct ToolResultFailed() {
-        var block = new Struct();
-        block.Fields[IsError] = Value.ForBool(true);
-        return block;
+        return new Struct { Fields = { [IsError] = Value.ForBool(true) } };
     }
 
     /// The tool's own name, on a call the projection translated and on an interrupt it made from an interaction tool.
     public static Struct Native(string nativeName) {
-        var block = new Struct();
-        block.Fields[NativeName] = Value.ForString(nativeName);
-        return block;
+        return new Struct { Fields = { [NativeName] = Value.ForString(nativeName) } };
     }
 }

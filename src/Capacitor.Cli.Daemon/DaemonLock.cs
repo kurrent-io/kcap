@@ -155,7 +155,7 @@ internal sealed class DaemonLock : IDisposable {
             stream.Write(bytes, 0, bytes.Length);
             stream.Flush();
 
-            WritePidFile(pidPath);
+            WritePidFile(pidPath, instanceId);
         } catch {
             stream.Dispose();
             throw;
@@ -231,14 +231,15 @@ internal sealed class DaemonLock : IDisposable {
 
     static readonly TimeSpan RetryGap = TimeSpan.FromMilliseconds(100);
 
-    static void WritePidFile(string pidPath) {
+    static void WritePidFile(string pidPath, string instanceId) {
         // The second line is a cross-process-stable start token: on
         // Linux Process.StartTime differs between the daemon that writes it and
         // the CLI that later reads it, so we persist the kernel's boot-relative
         // starttime instead. Best-effort — a null token falls back to PID-only,
         // and the CLI's IsOurDaemon then uses a process-name check.
         var token   = ProcessStartToken.ForCurrent();
-        var content = token is not null ? $"{Environment.ProcessId}\n{token}" : Environment.ProcessId.ToString();
+        // The instance id says which resume entries are this daemon's. Never without a token, whose line a reader would take it for.
+        var content = token is not null ? $"{Environment.ProcessId}\n{token}\n{instanceId}" : Environment.ProcessId.ToString();
         File.WriteAllText(pidPath, content);
     }
 

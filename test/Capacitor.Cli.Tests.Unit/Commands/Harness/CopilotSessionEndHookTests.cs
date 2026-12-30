@@ -91,7 +91,7 @@ public class CopilotSessionEndHookTests : IDisposable {
 
     /// <summary>The end and the span close it owes are durable together: a close that cannot be recorded leaves the end
     /// out of the spool, and the finalizer carries it instead and closes the span itself.</summary>
-    [Test, RunOn(OS.Linux | OS.MacOs)]
+    [Test, RunOn(OS.Linux | OS.MacOS)]
     [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
     public async Task an_end_whose_span_close_cannot_be_recorded_is_not_spooled() {
         var paths = WatcherPaths.FromEnvironment(Config.Root);
@@ -155,7 +155,7 @@ public class CopilotSessionEndHookTests : IDisposable {
 
     /// <summary>The hook asks the watcher to stop and leaves its going to the finalizer. One that ignores the request is
     /// still running when the hook returns: a hook that waited would have killed it.</summary>
-    [Test, RunOn(OS.Linux | OS.MacOs)]
+    [Test, RunOn(OS.Linux | OS.MacOS)]
     public async Task the_hook_asks_the_watcher_to_stop_without_waiting_for_it() {
         var paths  = WatcherPaths.FromEnvironment(Config.Root);
         var marker = Config.PathTo("asked");

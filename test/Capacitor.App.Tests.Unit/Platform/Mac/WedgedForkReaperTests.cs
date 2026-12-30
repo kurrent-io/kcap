@@ -150,7 +150,7 @@ public class WedgedForkReaperTests {
     }
 
     /// Pins the libproc reads against the kernel: an execed child and this process both carry the exec flag.
-    [Test, RunOn(OS.MacOs)]
+    [Test, RunOn(OS.MacOS)]
     [SupportedOSPlatform("macos")]
     public async Task Libproc_probe_reads_the_exec_flag_of_a_real_child() {
         var probe = new LibprocChildProcessProbe();

@@ -51,7 +51,7 @@ internal static class AvaloniaSession {
 
     static void EnsureReactiveUI() {
         if (_uiScheduler is null) {
-            ReactiveUIBuilder.ResetBuilderStateForTests();
+            Splat.Builder.AppBuilder.ResetBuilderStateForTests();
             RxAppBuilder.CreateReactiveUIBuilder().WithAvalonia().WithCoreServices().BuildApp();
             // AvaloniaScheduler.Instance captures its Dispatcher at type init, which under a
             // headless session is not Dispatcher.UIThread.

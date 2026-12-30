@@ -121,7 +121,7 @@ public class ApplicationIntegrationRefreshTests {
     public async Task A_Windows_refresh_returns_the_notice_the_refresh_wrote_for_the_app() {
         var config = new ConfigRoot(Tmp.CreateDir("config"), ManagedSource.None);
         var root = Tmp.CreateDir("kcap");
-        var line = "Daemon 'a' is busy, so it still runs /gone/kcap, which this update removed; the next refresh repoints it.";
+        const string line = "Daemon 'a' is busy, so it still runs /gone/kcap, which this update removed; the next refresh repoints it.";
         var refresh = new ApplicationIntegrationRefresh(config, new Runner((_, _) => new ProcessResult(0, line + "\n", "", false)));
         refresh.Schedule(root);
 
@@ -160,7 +160,7 @@ public class ApplicationIntegrationRefreshTests {
     public async Task A_failed_Windows_refresh_keeps_the_notices_it_still_wrote() {
         var config = new ConfigRoot(Tmp.CreateDir("config"), ManagedSource.None);
         var root = Tmp.CreateDir("kcap");
-        var line = "Daemon 'a' is busy, so it still runs /gone/kcap, which this update removed; the next refresh repoints it.";
+        const string line = "Daemon 'a' is busy, so it still runs /gone/kcap, which this update removed; the next refresh repoints it.";
         var refresh = new ApplicationIntegrationRefresh(config, new Runner((_, _) => new ProcessResult(1, line + "\n", "hooks failed", false)));
         refresh.Schedule(root);
 
@@ -177,7 +177,7 @@ public class ApplicationIntegrationRefreshTests {
     public async Task A_deferred_Windows_refresh_names_what_waits_and_keeps_the_marker() {
         var config = new ConfigRoot(Tmp.CreateDir("config"), ManagedSource.None);
         var root = Tmp.CreateDir("kcap");
-        var line = "Daemon 'a' is busy, so it still runs C:\\gone\\kcap.exe, which this update removed; the next refresh repoints it.";
+        const string line = @"Daemon 'a' is busy, so it still runs C:\gone\kcap.exe, which this update removed; the next refresh repoints it.";
         var refresh = new ApplicationIntegrationRefresh(config, new Runner((_, _) => new ProcessResult(3, line + "\n", line + "\n", false)));
         refresh.Schedule(root);
 

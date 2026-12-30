@@ -16,7 +16,7 @@ internal static class CodexApprovalRequest {
             : null;
 
     /// <summary>The request carries the property with a value other than JSON null.</summary>
-    public static bool Names(JsonElement request, string property) => request.Prop(property) is { } value && !value.IsNull;
+    public static bool Names(JsonElement request, string property) => request.Prop(property) is { IsNull: false };
 
     static bool RunsLocally(JsonElement request) =>
         !Names(request, "environmentId") || request.Str("environmentId") == LocalEnvironment;

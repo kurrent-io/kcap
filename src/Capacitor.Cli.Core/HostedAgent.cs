@@ -39,6 +39,10 @@ public sealed record HostedAgent(string? AgentId, bool IsRendered, DaemonBridge 
     /// post to the agent, and inside an ACP child the daemon already records the session itself.</summary>
     public const string DaemonAgentIdVar = "KCAP_DAEMON_AGENT_ID";
 
+    /// <summary>Set to "1" on a private agent the daemon spawns for a terminal, which carries no other marker. Only
+    /// the desktop app reads it, as proof that a daemon stamped the server override beside it.</summary>
+    public const string PrivateSpawnVar = "KCAP_PRIVATE_AGENT";
+
     /// <summary>The value <see cref="RenderedVar"/> carries when the web app renders the session.</summary>
     public const string Rendered = "1";
 

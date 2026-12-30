@@ -85,7 +85,7 @@ public sealed class ConsoleOutput : IDisposable {
     // ArgumentOutOfRangeException (chunkLength). Every write and every snapshot take _gate.
     sealed class CapturedWriter : TextWriter {
         readonly StringWriter _inner;
-        readonly object       _gate = new();
+        readonly Lock         _gate = new();
 
         public CapturedWriter(string? newLine) {
             _inner = newLine is null ? new StringWriter() : new StringWriter { NewLine = newLine };

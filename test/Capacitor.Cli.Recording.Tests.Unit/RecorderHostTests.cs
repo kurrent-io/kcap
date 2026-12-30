@@ -266,7 +266,7 @@ public partial class RecorderHostTests {
 
     /// <summary>A file the system won't let anyone stamp makes the claim's beat throw for real, and only macOS lets an
     /// unprivileged test do that. The beat failing must cost the source its staleness at worst, never its recording.</summary>
-    [Test, RunOn(OS.MacOs)]
+    [Test, RunOn(OS.MacOS)]
     public async Task A_claim_file_that_refuses_a_beat_does_not_stop_the_recording() {
         var source = Source(Tmp.CreateFile("t.jsonl", $"{Prompt}\n"), "a1");
         Claims.TryTake(source.Key, "daemon", isHosted: true);
@@ -2049,7 +2049,7 @@ public partial class RecorderHostTests {
         var source = Source(Tmp.CreateFile("t.jsonl", $"{Prompt}\n"), "a1");
         var landed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         _transport.ConnectFailures = 1;
-        var host = NewHost();
+        var host = NewHost(watched: false);
 
         host.TryAdd(source);
         await Eventually(() => _ended.Count == 1, "the failed attempt");
@@ -2072,7 +2072,7 @@ public partial class RecorderHostTests {
         var source = Source(Tmp.CreateFile("t.jsonl", $"{Prompt}\n"), "a1");
         var landed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         _transport.ConnectFailures = 1;
-        var host = NewHost();
+        var host = NewHost(watched: false);
 
         host.TryAdd(source);
         await Eventually(() => _ended.Count == 1, "the failed attempt");
@@ -2094,7 +2094,7 @@ public partial class RecorderHostTests {
         var source = Source(Tmp.CreateFile("t.jsonl", $"{Prompt}\n"), "a1");
         var landed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         _transport.ConnectFailures = 1;
-        var host = NewHost();
+        var host = NewHost(watched: false);
 
         host.TryAdd(source);
         await Eventually(() => _ended.Count == 1, "the failed attempt");
@@ -2221,7 +2221,7 @@ public partial class RecorderHostTests {
         using var entered = new ManualResetEventSlim();
         using var release = new ManualResetEventSlim();
         _transport.ConnectFailures = 1;
-        var host = NewHost(factoryHook: kind => {
+        var host = NewHost(watched: false, factoryHook: kind => {
             if (kind != "context" || !adding.IsSet) return;
 
             entered.Set();
@@ -2315,7 +2315,7 @@ public partial class RecorderHostTests {
         var landed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var logged = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         _transport.ConnectFailures = 1;
-        var host = NewHost();
+        var host = NewHost(watched: false);
 
         host.TryAdd(source);
         await Eventually(() => _ended.Count == 1, "the failed attempt");

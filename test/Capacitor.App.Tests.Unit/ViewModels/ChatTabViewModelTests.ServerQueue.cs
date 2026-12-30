@@ -79,10 +79,11 @@ public partial class ChatTabViewModelTests {
     /// attached agent's among them, whose later delivery state the sender still needs.</summary>
     [Test]
     [NotInParallel("AvaloniaSession")]
-    [Arguments("Failed to invoke 'DiscardQueuedInput' due to an error on the server. HubException: The agent already has that message, so it can no longer be discarded", true)]
-    [Arguments("Failed to invoke 'DiscardQueuedInput' due to an error on the server. HubException: The terminal session already has that message, so it can no longer be discarded", false)]
-    [Arguments("Failed to invoke 'DiscardQueuedInput' due to an error on the server. NotReadyException: Could not record the discard; try again shortly", false)]
-    public async Task Discard_stops_tracking_a_message_the_server_says_the_agent_already_has(string refusal, bool retired) {
+    [Arguments("Failed to invoke 'DiscardQueuedInput' due to an error on the server. HubException: The agent already has that message, so it can no longer be discarded", true, null)]
+    [Arguments("Failed to invoke 'DiscardQueuedInput' due to an error on the server. HubException: The terminal session already has that message, so it can no longer be discarded", false, ChatTabViewModel.DiscardHeldNotice)]
+    [Arguments("Failed to invoke 'DiscardQueuedInput' due to an error on the server. HubException: The steered session already has that message, so it can no longer be discarded", false, ChatTabViewModel.DiscardHeldNotice)]
+    [Arguments("Failed to invoke 'DiscardQueuedInput' due to an error on the server. NotReadyException: Could not record the discard; try again shortly", false, "Could not discard this attempt. Try again.")]
+    public async Task Discard_stops_tracking_a_message_the_server_says_the_agent_already_has(string refusal, bool retired, string? told) {
         await RunOnUiAsync(async () => {
             var lane = new FakeServerLane();
             lane.StatusSubject.OnNext(new(ServerLaneState.Connected, Subject: "u2"));
@@ -102,6 +103,7 @@ public partial class ChatTabViewModelTests {
             queue.OnNext([taken]);
 
             await Assert.That(chat.QueuedMessages.Count).IsEqualTo(retired ? 0 : 1);
+            if (told is not null) await Assert.That(chat.ComposerHint).IsEqualTo(told);
             await chat.TeardownAsync();
         });
     }

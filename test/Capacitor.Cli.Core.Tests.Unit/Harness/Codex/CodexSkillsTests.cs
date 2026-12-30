@@ -37,6 +37,13 @@ public class CodexSkillsTests {
     }
 
     [Test]
+    public async Task Errors_are_reported_only_where_a_folder_lists_some() {
+        await Assert.That(CodexSkills.ReportsErrors(Parse("""{ "data": [ { "skills": [], "errors": [ { "message": "bad SKILL.md" } ] } ] }"""))).IsTrue();
+        await Assert.That(CodexSkills.ReportsErrors(Parse("""{ "data": [ { "skills": [], "errors": [] } ] }"""))).IsFalse();
+        await Assert.That(CodexSkills.ReportsErrors(Parse("""{ "data": [ { "name": "review" } ] }"""))).IsFalse();
+    }
+
+    [Test]
     public async Task Extract_returns_empty_for_an_unexpected_shape() {
         await Assert.That(CodexSkills.Extract(Parse("""{ "somethingElse": 1 }"""))).IsEmpty();
         await Assert.That(CodexSkills.Extract(Parse("""{ "data": [] }"""))).IsEmpty();

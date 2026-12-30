@@ -58,8 +58,8 @@ public class GeminiImportSourceTests {
     // The bootstrap is the only on-disk record of where a Gemini session ran, so discovery
     // reads it: without a cwd, capture scope cannot place the session and an allow list drops it.
     const string Bootstrap =
-        "<session_context>\\nThis is the Gemini CLI.\\n"
-      + "- **Workspace Directories:**\\n  - /work/demo\\n- **Directory Structure:**\\n</session_context>";
+        @"<session_context>\nThis is the Gemini CLI.\n"
+      + @"- **Workspace Directories:**\n  - /work/demo\n- **Directory Structure:**\n</session_context>";
 
     static string BootstrapSeed() =>
         $$$"""{"$set":{"messages":[{"id":"d0","timestamp":"t","type":"user","content":[{"text":"{{{Bootstrap}}}"}]}],"lastUpdated":"t"}}""";

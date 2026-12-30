@@ -258,7 +258,13 @@ public sealed class DesktopNotificationCoordinator : IDisposable {
             options.Count(option => option.OptionId == selected.OptionId) == 1 ? selected.OptionId : null;
     }
 
+    /// A hosted Codex's MCP call may carry a server's own question, environment and arguments, which only the card
+    /// shows, so a yes is given there. A request read back from the server names no vendor.
+    static bool NeedsCard(PendingPermissionRequest request) =>
+        request.Vendor != "claude" && request.ToolName.StartsWith("mcp__", StringComparison.Ordinal);
+
     static bool CanAnswer(PendingPermissionRequest request, string action) => !Question(request) &&
+        (action == "decline" || !NeedsCard(request)) &&
         (request.Options is not null ? OptionFor(request, action) is { Length: > 0 }
             : action == "decline" || action == "allow" && request.CanAllowOnce || action == "always" && request.CanAllowAlways);
 
@@ -269,12 +275,13 @@ public sealed class DesktopNotificationCoordinator : IDisposable {
             var live = _pendingCache.Lookup(pending.Key);
             if (!live.HasValue || !ReferenceEquals(live.Value, pending)) { Close(id); return; }
         }
-        if (action is null or "open") {
+        // A prompt can come to wait at its terminal after the notice was posted with answers, which then open the agent.
+        if (action is null or "open" || notice.Request is { } held && WaitsAtTerminal(held, row)) {
             Close(id);
             _openAgent(row);
             return;
         }
-        if (notice.Request is not { } request || WaitsAtTerminal(request, row) || !CanAnswer(request, action)) return;
+        if (notice.Request is not { } request || !CanAnswer(request, action)) return;
         notice.Busy = true;
         try {
             var outcome = request.Options is not null

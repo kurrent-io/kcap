@@ -162,7 +162,7 @@ public class ClaudeHookWorkspaceSpanTests : IDisposable {
         var spawner    = new FakeWatcherSpawner();
         var transcript = Repo.PathTo("transcript.jsonl");
 
-        await HookAsync(Hook("UserPromptSubmit", Repo.Path, $$""","transcript_path":{{JsonSerializer.Serialize(transcript)}}"""), spawner: spawner);
+        await HookAsync(Hook("UserPromptSubmit", Repo.Path, $""","transcript_path":{JsonSerializer.Serialize(transcript)}"""), spawner: spawner);
 
         var spawned = spawner.Spawned.Single();
         await Assert.That(spawned.Key).IsEqualTo(Session.Replace("-", ""));
@@ -174,7 +174,7 @@ public class ClaudeHookWorkspaceSpanTests : IDisposable {
         var spawner  = new FakeWatcherSpawner();
         var profiles = Resolutions.Of(new Profile { ServerUrl = _server.Url!, ExcludedPaths = [Repo.Path] });
 
-        await HookAsync(Hook("UserPromptSubmit", Repo.Path, $$""","transcript_path":{{JsonSerializer.Serialize(Repo.PathTo("transcript.jsonl"))}}"""), profiles, spawner);
+        await HookAsync(Hook("UserPromptSubmit", Repo.Path, $""","transcript_path":{JsonSerializer.Serialize(Repo.PathTo("transcript.jsonl"))}"""), profiles, spawner);
 
         await Assert.That(spawner.Spawned).IsEmpty();
     }
@@ -185,7 +185,7 @@ public class ClaudeHookWorkspaceSpanTests : IDisposable {
         var spawner = new FakeWatcherSpawner();
         var helper  = Repo.PathTo("..", "kcap-claude-" + Guid.NewGuid().ToString("N"));
 
-        await HookAsync(Hook("UserPromptSubmit", helper, $$""","transcript_path":{{JsonSerializer.Serialize(Repo.PathTo("transcript.jsonl"))}}"""), spawner: spawner);
+        await HookAsync(Hook("UserPromptSubmit", helper, $""","transcript_path":{JsonSerializer.Serialize(Repo.PathTo("transcript.jsonl"))}"""), spawner: spawner);
 
         await Assert.That(spawner.Spawned).IsEmpty();
     }
@@ -201,7 +201,7 @@ public class ClaudeHookWorkspaceSpanTests : IDisposable {
         WatcherHeartbeat.Touch(paths.StartedFile(Session.Replace("-", "")), DateTimeOffset.UtcNow.AddHours(-1));
         await File.WriteAllTextAsync(paths.PidFile(Session.Replace("-", "")), $"{wedged.Pid}\n{PidIdentity.Capture(wedged.Pid)}");
 
-        await HookAsync(Hook("UserPromptSubmit", Repo.Path, $$""","transcript_path":{{JsonSerializer.Serialize(Repo.PathTo("transcript.jsonl"))}}"""), spawner: spawner);
+        await HookAsync(Hook("UserPromptSubmit", Repo.Path, $""","transcript_path":{JsonSerializer.Serialize(Repo.PathTo("transcript.jsonl"))}"""), spawner: spawner);
 
         await Assert.That(spawner.Spawned).IsEmpty();
         await Assert.That(wedged.HasExited).IsFalse();

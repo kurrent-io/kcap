@@ -39,7 +39,7 @@ public class PolicyDecisionJournalTests {
     [Test]
     public async Task Unknown_call_id_with_no_pending_hash_is_an_ordinary_fresh_call() {
         var r = Journal.Consume(Sid, "never-seen", "h9");
-        await Assert.That(r).IsEqualTo(default(PolicyJournalConsume));
+        await Assert.That(r).IsEqualTo(default);
     }
 
     [Test]
@@ -73,7 +73,7 @@ public class PolicyDecisionJournalTests {
         var dir = Config.Root.Path("policy", "journal");
         Directory.CreateDirectory(dir);
         File.WriteAllText(Path.Combine(dir, $"{Sid}.json"), """{"pass_through_count":3}""");
-        await Assert.That(Journal.Consume(Sid, null, "h1")).IsEqualTo(default(PolicyJournalConsume));
+        await Assert.That(Journal.Consume(Sid, null, "h1")).IsEqualTo(default);
     }
 
     [Test]
@@ -83,13 +83,13 @@ public class PolicyDecisionJournalTests {
         var r = Journal.Consume(Sid, "call-1", "h1");
         await Assert.That(r.ExactOutcome).IsEqualTo("deny");
         await Assert.That(r.PendingAsk).IsFalse();
-        await Assert.That(Journal.Consume(Sid, "call-1", "h1")).IsEqualTo(default(PolicyJournalConsume));
+        await Assert.That(Journal.Consume(Sid, "call-1", "h1")).IsEqualTo(default);
     }
 
     [Test]
     public async Task RecordTerminal_with_no_call_id_does_nothing() {
         Journal.RecordTerminal(Sid, callId: "", outcome: "deny", inputHash: "h1");
-        await Assert.That(Journal.Consume(Sid, "", "h1")).IsEqualTo(default(PolicyJournalConsume));
+        await Assert.That(Journal.Consume(Sid, "", "h1")).IsEqualTo(default);
     }
 
     [Test]
@@ -122,7 +122,7 @@ public class PolicyDecisionJournalTests {
         await Assert.That(r.PendingAsk).IsTrue();
         await Assert.That(r.ExactOutcome).IsNull();
         await Assert.That(r.Ambiguous).IsTrue();
-        await Assert.That(Journal.Consume(Sid, null, "h2")).IsEqualTo(default(PolicyJournalConsume));
+        await Assert.That(Journal.Consume(Sid, null, "h2")).IsEqualTo(default);
     }
 
     /// <summary>A hash cannot say which of several identical calls a prompt belongs to, so a match
@@ -137,7 +137,7 @@ public class PolicyDecisionJournalTests {
         var exact = Journal.Consume(Sid, "call-1", "h1");
         await Assert.That(exact.PendingAsk).IsTrue();
         await Assert.That(exact.Ambiguous).IsFalse();
-        await Assert.That(Journal.Consume(Sid, null, "h1")).IsEqualTo(default(PolicyJournalConsume));
+        await Assert.That(Journal.Consume(Sid, null, "h1")).IsEqualTo(default);
     }
 
     [Test]
@@ -145,7 +145,7 @@ public class PolicyDecisionJournalTests {
         Journal.RecordAsk(Sid, "call-1", "h1");
         await Assert.That(Journal.Consume(Sid, null, "h1").PendingAsk).IsTrue();
         Journal.ClearTurn(Sid);
-        await Assert.That(Journal.Consume(Sid, null, "h1")).IsEqualTo(default(PolicyJournalConsume));
+        await Assert.That(Journal.Consume(Sid, null, "h1")).IsEqualTo(default);
     }
 
     /// <summary>Only an ask may be taken by hash: a journaled allow answering a later identical
@@ -154,7 +154,7 @@ public class PolicyDecisionJournalTests {
     public async Task A_terminal_recorded_with_a_call_id_is_never_consumable_by_hash_alone() {
         Journal.RecordTerminal(Sid, "call-1", "allow", "h1");
         Journal.RecordTerminal(Sid, "call-2", "deny", "h1");
-        await Assert.That(Journal.Consume(Sid, callId: null, inputHash: "h1")).IsEqualTo(default(PolicyJournalConsume));
+        await Assert.That(Journal.Consume(Sid, callId: null, inputHash: "h1")).IsEqualTo(default);
         await Assert.That(Journal.Consume(Sid, "call-1", "h1").ExactOutcome).IsEqualTo("allow");
     }
 
@@ -163,7 +163,7 @@ public class PolicyDecisionJournalTests {
     [Test]
     public async Task A_different_call_id_does_not_take_another_calls_ask() {
         Journal.RecordAsk(Sid, "call-1", "h1");
-        await Assert.That(Journal.Consume(Sid, "call-2", "h1")).IsEqualTo(default(PolicyJournalConsume));
+        await Assert.That(Journal.Consume(Sid, "call-2", "h1")).IsEqualTo(default);
         await Assert.That(Journal.Consume(Sid, "call-1", "h1").PendingAsk).IsTrue();
     }
 }

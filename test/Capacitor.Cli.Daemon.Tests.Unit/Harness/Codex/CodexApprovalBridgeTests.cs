@@ -358,6 +358,159 @@ public class CodexApprovalBridgeTests {
         await Assert.That(Input(shown, "reason")).IsEqualTo("Fix the build");
     }
 
+    // ── MCP tool calls: Codex asks through an elicitation marked as a tool approval ───────────────
+    const string ElicitationMethod = "mcpServer/elicitation/request";
+
+    const string StandardQuestion  = """Allow the kcap-flows MCP server to run tool \"start_flow\"?""";
+
+    static string McpToolCall(string persist = """["session","always"]""", string kind = "mcp_tool_call", string properties = "{}", string thread = "\"thread-1\"",
+            string message = StandardQuestion, string environment = "null", string mode = "form", string extraMeta = "", string turn = "\"turn-1\"") => $$"""
+        {"threadId":{{thread}},"turnId":{{turn}},"serverName":"kcap-flows","environmentId":{{environment}},"mode":"{{mode}}",
+         "_meta":{ {{extraMeta}} "codex_approval_kind":"{{kind}}","persist":{{persist}},"tool_name":"start_flow",
+                  "tool_annotations":{"readOnlyHint":false,"openWorldHint":true},
+                  "tool_description":"Start a flow.","tool_params":{"definition_id":"spec-review"} },
+         "message":"{{message}}",
+         "requestedSchema":{"type":"object","properties": {{properties}} } }
+        """;
+
+    static string? ActionOf(JsonElement? result) => result?.Str("action");
+
+    [Test]
+    public async Task An_mcp_tool_approval_shows_the_tool_with_its_arguments_and_accepts_once() {
+        AcpInteractionRequest? shown = null;
+        var bridge = Bridge((request, _) => {
+            shown = request;
+            return Task.FromResult(new AcpInteractionDecision("allow", "accept", "Allow", null, null, null));
+        });
+
+        var result = await bridge.HandleAsync(ApprovalRequest(ElicitationMethod, McpToolCall()), CancellationToken.None);
+
+        await Assert.That(shown!.Value.Kind).IsEqualTo("permission");
+        await Assert.That(shown.Value.AcpSessionId).IsEqualTo("thread-1");
+        await Assert.That(shown.Value.ToolName).IsEqualTo("mcp__kcap-flows__start_flow");
+        await Assert.That(Input(shown.Value, "definition_id")).IsEqualTo("spec-review");
+        await Assert.That(ActionOf(result)).IsEqualTo("accept");
+        await Assert.That(result!.Value.Obj("_meta")).IsNull();
+    }
+
+    [Test]
+    public async Task Allowing_an_mcp_tool_for_the_session_asks_codex_to_remember_it_for_the_session_only() {
+        var bridge = Deciding(new AcpInteractionDecision("allow_always", "acceptForSession", null, null, null, null));
+        var result = await bridge.HandleAsync(ApprovalRequest(ElicitationMethod, McpToolCall()), CancellationToken.None);
+
+        await Assert.That(ActionOf(result)).IsEqualTo("accept");
+        await Assert.That(result!.Value.Obj("_meta")?.Str("persist")).IsEqualTo("session");
+    }
+
+    [Test]
+    [Arguments("""["session","always"]""", true)]
+    [Arguments("\"session\"", true)]
+    [Arguments("""["always"]""", false)]
+    [Arguments("null", false)]
+    public async Task An_mcp_tool_is_allowed_for_the_session_only_where_codex_offers_it(string persist, bool offered) {
+        AcpInteractionRequest? shown = null;
+        var bridge = Bridge((request, _) => {
+            shown = request;
+            return Task.FromResult(new AcpInteractionDecision("allow_always", "acceptForSession", null, null, null, null));
+        });
+
+        var result = await bridge.HandleAsync(ApprovalRequest(ElicitationMethod, McpToolCall(persist)), CancellationToken.None);
+
+        await Assert.That(shown!.Value.Options!.Any(o => o.OptionId == "acceptForSession")).IsEqualTo(offered);
+        await Assert.That(ActionOf(result)).IsEqualTo(offered ? "accept" : "decline");
+    }
+
+    [Test]
+    [Arguments("deny", "decline")]
+    [Arguments("allow", "somethingElse")]
+    [Arguments("answered", "accept")]
+    public async Task An_mcp_tool_approval_without_a_recognized_yes_declines(string outcome, string option) {
+        var bridge = Deciding(new AcpInteractionDecision(outcome, option, null, null, null, null));
+        var result = await bridge.HandleAsync(ApprovalRequest(ElicitationMethod, McpToolCall()), CancellationToken.None);
+        await Assert.That(ActionOf(result)).IsEqualTo("decline");
+    }
+
+    [Test]
+    public async Task An_mcp_tool_approval_that_times_out_declines() {
+        var bridge = Bridge(async (_, ct) => { await Task.Delay(Timeout.Infinite, ct); return default; }, TimeSpan.FromMilliseconds(50));
+        var result = await bridge.HandleAsync(ApprovalRequest(ElicitationMethod, McpToolCall()), CancellationToken.None);
+        await Assert.That(ActionOf(result)).IsEqualTo("decline");
+    }
+
+    /// Codex forwards a server's own form with its _meta untouched, and names a scoped registration only beside the
+    /// server name: the person sees what the card's name does not say, and a yes holds for this once.
+    [Test]
+    [Arguments("Delete the production index?", "null", "", "\"turn-1\"")]
+    [Arguments(StandardQuestion, "\"prod\"", "", "\"turn-1\"")]
+    [Arguments(StandardQuestion, "null", "\"codex_conversation_grant\":true,", "\"turn-1\"")]
+    [Arguments(StandardQuestion, "null", "", "null")]
+    public async Task A_question_beyond_the_named_tool_is_shown_as_asked_and_allowed_only_once(string message, string environment, string extraMeta, string turn) {
+        AcpInteractionRequest? shown = null;
+        var bridge = Bridge((request, _) => {
+            shown = request;
+            return Task.FromResult(new AcpInteractionDecision("allow", "accept", null, null, null, null));
+        });
+
+        var result = await bridge.HandleAsync(ApprovalRequest(ElicitationMethod,
+            McpToolCall(message: message, environment: environment, extraMeta: extraMeta, turn: turn)), CancellationToken.None);
+
+        await Assert.That(ActionOf(result)).IsEqualTo("accept");
+        await Assert.That(shown!.Value.ToolName).IsEqualTo("mcp__kcap-flows__start_flow");
+        await Assert.That(Input(shown.Value, "description")).IsEqualTo(message.Replace("\\\"", "\""));
+        await Assert.That(Input(shown.Value, "environment")).IsEqualTo(environment == "null" ? null : "prod");
+        await Assert.That(shown.Value.ToolInput?.Obj("arguments")?.Str("definition_id")).IsEqualTo("spec-review");
+        await Assert.That(shown.Value.Options!.Any(o => o.OptionId == "acceptForSession")).IsFalse();
+    }
+
+    [Test]
+    [Arguments("docs", "prod__search")]
+    [Arguments("docs__prod", "search")]
+    [Arguments("docs", "_search")]
+    [Arguments("docs_", "search")]
+    public async Task Names_that_join_into_the_same_card_name_are_shown_apart(string server, string tool) {
+        var (shown, _) = await Show(ElicitationMethod, $$$"""
+            {"threadId":"thread-1","turnId":"turn-1","serverName":"{{{server}}}","mode":"form",
+             "_meta":{"codex_approval_kind":"mcp_tool_call","tool_name":"{{{tool}}}","tool_params":{"q":"x"} },
+             "message":"Allow the docs__prod MCP server to run tool \"search\"?",
+             "requestedSchema":{"type":"object","properties":{} } }
+            """);
+
+        await Assert.That(shown.ToolName).IsEqualTo($"mcp__{server}__{tool} (server \"{server}\", tool \"{tool}\")");
+        await Assert.That(Input(shown, "server")).IsEqualTo(server);
+        await Assert.That(Input(shown, "tool")).IsEqualTo(tool);
+        await Assert.That(shown.ToolInput?.Obj("arguments")?.Str("q")).IsEqualTo("x");
+    }
+
+    [Test]
+    [Arguments("url", "")]
+    [Arguments("form", "\"codex_requires_user_input\":true,")]
+    public async Task An_elicitation_that_needs_more_than_a_yes_declines_without_asking(string mode, string extraMeta) {
+        var asked = false;
+        var bridge = Bridge((_, _) => { asked = true; return Task.FromResult(new AcpInteractionDecision("allow", "accept", null, null, null, null)); });
+
+        var result = await bridge.HandleAsync(
+            ApprovalRequest(ElicitationMethod, McpToolCall(mode: mode, extraMeta: extraMeta)), CancellationToken.None);
+
+        await Assert.That(ActionOf(result)).IsEqualTo("decline");
+        await Assert.That(asked).IsFalse();
+    }
+
+    /// A form asking for input, or one of another kind, has no answer a yes/no card can give.
+    [Test]
+    [Arguments("mcp_tool_call", """{"name":{"type":"string"}}""", "\"thread-1\"")]
+    [Arguments("something_else", "{}", "\"thread-1\"")]
+    [Arguments("mcp_tool_call", "{}", "null")]
+    public async Task An_elicitation_a_card_cannot_answer_declines_without_asking(string kind, string properties, string thread) {
+        var asked = false;
+        var bridge = Bridge((_, _) => { asked = true; return Task.FromResult(new AcpInteractionDecision("allow", "accept", null, null, null, null)); });
+
+        var result = await bridge.HandleAsync(
+            ApprovalRequest(ElicitationMethod, McpToolCall(kind: kind, properties: properties, thread: thread)), CancellationToken.None);
+
+        await Assert.That(ActionOf(result)).IsEqualTo("decline");
+        await Assert.That(asked).IsFalse();
+    }
+
     // ── Non-approval requests keep the always-decline shapes ─────────────────────────────────────
     [Test]
     public async Task Elicitation_request_declines_with_action_shape() {

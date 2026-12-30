@@ -49,7 +49,7 @@ public sealed class BrowserTenantPicker(
             context.ProxyUrl!, context.Bearer!,
             Base64Url.EncodeToString(SHA256.HashData(Encoding.UTF8.GetBytes(secret))), ct);
 
-        if (prepared is null || prepared.Tenants is not { Length: > 0 }) {
+        if (prepared?.Tenants is not { Length: > 0 }) {
             return await FallBackAsync(tenants, context, ct);
         }
 

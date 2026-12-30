@@ -19,7 +19,7 @@ public class AcpHostedAgentRuntimeProtocolNegotiationTests {
 
     /// <summary>Minimal <see cref="IAcpProcess"/> stand-in — these tests never exercise process exit/terminate.</summary>
     sealed class FakeAcpProcess : IAcpProcess {
-        public int  Pid       { get; } = 4242;
+        public int  Pid       => 4242;
         public bool HasExited { get; private set; }
         public int? ExitCode  { get; private set; }
 

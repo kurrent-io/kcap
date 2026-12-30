@@ -1,3 +1,4 @@
+using Capacitor.Cli.Core.Harness.GrokBot;
 using DynamicData;
 using Capacitor.Cli.Core.Telemetry;
 using Capacitor.Telemetry.Catalog;
@@ -10,6 +11,7 @@ using System.Reactive.Disposables;
 using System.Reactive.Concurrency;
 using System.Reactive.Linq;
 using System.Reactive.Subjects;
+using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
 using Avalonia;
 using Avalonia.Controls;
@@ -249,6 +251,7 @@ public partial class App : Application {
     UpdateCoordinator? _updates;
     IDisposable? _updateCheckSubscription;
     UpdateCheckWindow? _updateCheckWindow;
+    QuitAndStopDaemonWindow? _quitAndStopDaemonWindow;
     bool _updateCheckHidden;
     UpdateCheckProgress? _updateCheckProgress;
     // Assigned by StartAsync's success path only; every one is still null on a startup failure
@@ -451,8 +454,8 @@ public partial class App : Application {
                 if (startup.WindowState == WindowState.Minimized) startup.WindowState = WindowState.Normal;
                 startup.Activate();
             });
-            if (_uninstallMode is { } uninstall) {
-                RunUninstallMode(desktop, uninstall);
+            if (_uninstallMode is not null) {
+                RunUninstallMode(desktop, _uninstallMode);
             } else {
                 ReceiveAppLinks(desktop);
                 // Install the menu before startup can show a window.
@@ -602,7 +605,7 @@ public partial class App : Application {
             var failure = _startupFailure = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             using var settled = Disposable.Create(() => failure.TrySetResult());
             // Block window recreation and hide-on-close before cleanup can yield.
-            if (_coordinator is not null) _coordinator.QuitInProgress = true;
+            _coordinator?.QuitInProgress = true;
             LatchNavigation();
             if (_wizardWindow is { IsVisible: true } wizard) wizard.Close();
             if (TakeAdoptableWindow() is { } adoptable) adoptable.Window.Close();
@@ -971,7 +974,7 @@ public partial class App : Application {
 
     async Task PrepareAppForUninstallAsync(IReadOnlyList<Window> previous) {
         _shutdownStarted = true;
-        if (_coordinator is not null) _coordinator.QuitInProgress = true;
+        _coordinator?.QuitInProgress = true;
         LatchNavigation();
         _appMenu.SetSettingsAction(null);
         _appMenu.SetCheckForUpdatesAction(null);
@@ -1258,11 +1261,13 @@ public partial class App : Application {
         _restartPending = restartPending;
         // The window is built before the nudge that fills this, which exists only in a run finishing an update.
         var daemonOnOtherInstall = new BehaviorSubject<DaemonOnOtherInstall?>(null);
+        var daemonExit = new DaemonExitWatch(_daemonStore, service.DaemonName);
+        service.Status.Subscribe(status => daemonExit.Saw(status.Identity?.Pid));
         // The surfaces show this status; the lifecycle controller keeps acting on the service's own.
         var expectedRestart = new ExpectedDaemonRestart(service.Status, restartPending.Pending, AppJustUpdated, service.RestartLoopAsync, _time,
             (expected, lasted) => LifecycleLog.Write("daemon_outage_ended", ("expected", expected ? "true" : "false"),
                 ("seconds", lasted.TotalSeconds.ToString("0.0", CultureInfo.InvariantCulture)), ("after_update", _postUpdate is null ? null : "true")),
-            livePid: () => DaemonPidLiveness.LivePid(_daemonStore, service.DaemonName), appStartsDaemon: () => _postUpdate?.DaemonStopped == true);
+            livePid: daemonExit.LivePid, appStartsDaemon: () => _postUpdate?.DaemonStopped == true);
         _expectedRestart = expectedRestart;
         var shownService = new StatusOverlayDaemonClientService(service, expectedRestart.Status);
 
@@ -1283,7 +1288,9 @@ public partial class App : Application {
                 lock (lifecycleAttention) if (ReferenceEquals(lifecycleAttention.Value, message)) lifecycleAttention.OnNext(null);
             },
             lane.RunAsync, profiles?.Resolution, () => lane.IsRetired(service.DaemonName) || lane.RestartRequired, lane.CliVersionAsync, probe);
-        lifecycle.RestartExpected = () => expectedRestart.Expected;
+        var quitDaemonStop = new QuitDaemonStop(lane, lifecycleCli, service.DaemonName, daemonExit.Read,
+            new AgentResumeCheck(_daemonStore, service.DaemonName, service.Status, _time, service.Snapshots), _time);
+        lifecycle.RestartExpected = () => quitDaemonStop.HoldsRecovery || expectedRestart.Expected;
         lifecycle.Start();
         _lifecycle = lifecycle;
         _ = MutationRequestFactory.TryBuild(MutationVerb.Repoint, ValidProfileName(profiles?.Resolution), profiles?.Resolution.ServerUrl,
@@ -1724,7 +1731,7 @@ public partial class App : Application {
                 inbox: string.IsNullOrEmpty(profiles?.Resolution.ServerUrl) ? null : new InboxApi(sessionHttp, profiles),
                 inboxSignInCompleted: serverClients.SignInCompleted,
                 nextWorkSwitchMayChange: _experimentalSaved.Merge(
-                    Window.IsActiveProperty.Changed.Where(change => change.NewValue.GetValueOrDefault()).Select(_ => Unit.Default)),
+                    WindowBase.IsActiveProperty.Changed.Where(change => change.NewValue.GetValueOrDefault()).Select(_ => Unit.Default)),
                 usage: _usage)))),
             releaseWorkspace: window => {
                 if (ReferenceEquals(_coordinator?.Window, window)) mainWindowShown.OnNext(false);
@@ -1822,13 +1829,13 @@ public partial class App : Application {
             if (notificationSink is IDesktopNotificationBadge badge) {
                 _notificationBadgeSubscription = new CompositeDisposable(
                     badge.BadgeCounts.Subscribe(count => _windowLifecycle?.SetPendingNotificationCount(count)),
-                    Window.IsActiveProperty.Changed.Where(change => change.NewValue.GetValueOrDefault())
+                    WindowBase.IsActiveProperty.Changed.Where(change => change.NewValue.GetValueOrDefault())
                         .Subscribe(_ => badge.OnActivated()));
                 if (desktop.Windows.Any(window => window.IsActive)) badge.OnActivated();
             }
             _notificationAccessPrompt = new DesktopNotificationAccessPrompt(
                 notificationAccess, notificationSettings.Changes,
-                Window.IsActiveProperty.Changed.Where(change => change.NewValue.GetValueOrDefault())
+                WindowBase.IsActiveProperty.Changed.Where(change => change.NewValue.GetValueOrDefault())
                     .Select(_ => Unit.Default),
                 () => !_shutdownStarted && desktop.Windows.Any(window => window.IsActive),
                 RxSchedulers.MainThreadScheduler);
@@ -1875,6 +1882,7 @@ public partial class App : Application {
         _trayVm = new TrayViewModel(
             shownService, _pause, actions, consent, openMainWindow: () => _coordinator.ShowMainWindow(AppOpenEntry.Tray),
             quit: () => desktop.TryShutdown(), openReviewPrompts: _promptCoordinator.ShowPromptWindow,
+            quitAndStopDaemon: () => ShowQuitAndStopDaemon(desktop, lifecycle, quitDaemonStop),
             lifecycleAttention: lifecycleAttention, shimOfferable: shimOffer.Offerable,
             installShim: shimOffer.RunManualInstallAsync, permissions: permissions,
             remote: TrayViewModel.SummaryFrom(directory, unopenedAttention.CombineLatest(
@@ -1891,6 +1899,26 @@ public partial class App : Application {
             usage: _usage);
         _tray = new TrayIconManager(this, _trayVm);
         StartupMarks.Mark("tray_created", ("executable", Environment.ProcessPath));
+    }
+
+    void ShowQuitAndStopDaemon(IClassicDesktopStyleApplicationLifetime desktop, DaemonLifecycleController lifecycle, QuitDaemonStop stop) {
+        if (_shutdownStarted || _uninstalling || _setupRestarting) return;
+        if (_quitAndStopDaemonWindow is { } open) {
+            open.Activate();
+            return;
+        }
+        var vm = new QuitAndStopDaemonViewModel(lifecycle.Activity, () => lifecycle.ResumesAgents, stop.StopAsync, () => {
+            if (!_shutdownStarted) desktop.TryShutdown();
+        });
+        var window = new QuitAndStopDaemonWindow { DataContext = vm };
+        window.Closed += (_, _) => {
+            _quitAndStopDaemonWindow = null;
+            vm.Dispose();
+        };
+        _quitAndStopDaemonWindow = window;
+        if (DialogOwner() is { } owner) window.Show(owner);
+        else window.Show();
+        window.Activate();
     }
 
     async Task SetBetaUpdatesAsync(bool enabled) {
@@ -2060,7 +2088,8 @@ public partial class App : Application {
                 (_coordinator?.Window?.DataContext as MainWindowViewModel)?.ShowHistoryImport(run);
             },
             post: action => Dispatcher.UIThread.Post(action), usage: _usage,
-            grokBotFound: () => Capacitor.Cli.Core.Harness.GrokBot.GrokBotDesktopPaths.HasChatStore(_userHome),
+            grokBotFound: () => GrokBotDesktopPaths.HasChatStore(_userHome),
+            grokMcpEnabled: () => Cli.Core.Harness.Grok.GrokConfigToml.HasEnabledKcapMcpServers(harnesses.Of<Cli.Core.Harness.Grok.GrokHarness>().Paths),
             ensureTerminalCommand: shimInstaller is null ? null : async ct => {
                 // An inconclusive probe never offers an install, as in setup.
                 if (await probe.KcapOnPathAsync(ct) != false) return null;
@@ -2609,7 +2638,7 @@ public partial class App : Application {
             DaemonLifecycleController? lifecycle = null, DaemonMutationLane? lane = null, LocalUpgradeController? upgrade = null,
             LocalSearchController? search = null, AppMenuBar? menuBar = null, MainWindowCoordinator? coordinator = null) {
         menuBar?.SetLaunchApprovalsAction(null);
-        if (coordinator is not null) coordinator.QuitInProgress = true;
+        coordinator?.QuitInProgress = true;
         shutdown.Cancel();
         desktop.MainWindow?.Close();
         desktop.MainWindow = null;
@@ -2798,7 +2827,7 @@ public partial class App : Application {
         var enabled = nextWorkEnabled ?? (() => false);
         var checkouts = new LocalRepoCheckouts(knownRepos);
         var nextWorkBand = nextWork is null ? null : new NextWorkBandViewModel(
-            nextWork, time, appServerUrl is { Length: > 0 } seenServer ? new NextWorkSeenStore(appState, seenServer) : null,
+            nextWork, time, appServerUrl is { Length: > 0 } ? new NextWorkSeenStore(appState, appServerUrl) : null,
             openUrl: openUrl, openSession: sessionId => vm?.OpenSession(sessionId, AgentOrigin.Server), notify: notifier.Notify,
             launched: _ => notifier.Notify("Agent starting. It shows in the sidebar once its daemon picks it up."),
             localDaemon: service.DaemonName, enabled: enabled,
@@ -2894,11 +2923,11 @@ public partial class App : Application {
                     return;
                 }
                 var settingsVm = new InboxSettingsViewModel(inbox, inboxChanged, inboxBell?.PassesOffered == true,
-                    () => { if (appServerUrl is { Length: > 0 } server) openUrl?.Invoke(server); });
+                    () => { if (appServerUrl is { Length: > 0 }) openUrl?.Invoke(appServerUrl); });
                 var settingsWindow = new InboxSettingsWindow { DataContext = settingsVm };
                 inboxSettings = settingsWindow;
                 settingsWindow.Closed += (_, _) => { inboxSettings = null; settingsVm.Dispose(); };
-                if (railOwner is { } owner) settingsWindow.Show(owner);
+                if (railOwner is not null) settingsWindow.Show(railOwner);
                 else settingsWindow.Show();
             }, time, inboxSignInCompleted);
             // One settings window serves one account; reopening it reads the account signed in now.
@@ -2975,7 +3004,7 @@ public partial class App : Application {
     /// Publishes the directory row key of the agent open in the main window while that window is active.
     MainWindow TrackViewedAgent(MainWindow window) {
         if (window.DataContext is not MainWindowViewModel vm) return window;
-        var subscription = window.GetObservable(Window.IsActiveProperty)
+        var subscription = window.GetObservable(WindowBase.IsActiveProperty)
             .CombineLatest(vm.WhenAnyValue(x => x.CurrentWorkspace), (active, open) => !active ? null : open switch {
                 RemoteSessionViewModel { IsSessionOnly: true } session => $"server:{session.AgentId}",
                 RemoteSessionViewModel remote => $"remote:{remote.AgentId}",
@@ -3688,7 +3717,12 @@ public partial class App : Application {
         // Navigation's twin of BeginShutdownPass rule 1, and for the same reason: applied on EVERY
         // pass, before the confirmed-pass early return, so a window the coordinator builds BETWEEN
         // the passes can neither open a workspace nor keep one attached.
-        LatchNavigation();
+        // A throw here on the confirmed pass would leave the process running with its tray icon already gone.
+        try {
+            LatchNavigation();
+        } catch (Exception ex) {
+            Console.Error.WriteLine($"kcap app failed to release its windows during shutdown: {ex}");
+        }
         if (!BeginShutdownPass(_coordinator, _shutdownConfirmed)) return;
 
         e.Cancel = true;
@@ -3702,7 +3736,48 @@ public partial class App : Application {
     internal Task StartShutdownAsync() {
         if (_shutdownStarted) return Task.CompletedTask;
         _shutdownStarted = true;
-        return DisposeAndShutdownAsync();
+        return ShutDownEvenIfDisposalFailsAsync(DisposeAndShutdownAsync, () => _shutdownConfirmed = true,
+            ApplicationLifetime as IClassicDesktopStyleApplicationLifetime, _exitCode, SettleCommittingWorkAsync, HandOverOnExit);
+    }
+
+    void HandOverOnExit() {
+        LifecycleLog.Write("app_exiting", ("exit_code", _exitCode.ToString(CultureInfo.InvariantCulture)));
+        if (!_setupRestarting && !_uninstalling) _updates?.ApplyPendingOnExit();
+    }
+
+    // A disposal that fails before the confirmed pass would otherwise leave every later quit cancelled.
+    internal static async Task ShutDownEvenIfDisposalFailsAsync(
+            Func<Task> disposeAndShutDown, Action markConfirmed, IClassicDesktopStyleApplicationLifetime? desktop, int exitCode,
+            Func<Task>? settle = null, Action? applyOnExit = null) {
+        try {
+            await disposeAndShutDown();
+        } catch (Exception ex) {
+            Console.Error.WriteLine($"kcap app failed to dispose its services during shutdown: {ex}");
+            try {
+                if (settle is not null) await Dispatcher.UIThread.InvokeAsync(settle);
+            } catch (Exception settleFailure) {
+                Console.Error.WriteLine($"kcap app failed to settle its running work during shutdown: {settleFailure}");
+            }
+            if (desktop is null) markConfirmed();
+            else await Dispatcher.UIThread.InvokeAsync(() => DisposeAndConfirmShutdownAsync(null, markConfirmed, desktop, exitCode, applyOnExit));
+        }
+    }
+
+    // TryShutdown runs the ShutdownRequested handlers and lets a window refuse to close. By now everything is
+    // disposed and the tray icon is gone, so a throw or a refusal must not keep the process alive.
+    static void ExitProcessLoop(IClassicDesktopStyleApplicationLifetime desktop, int exitCode) {
+        try {
+            if (desktop.TryShutdown(exitCode)) return;
+            Console.Error.WriteLine("kcap app: a window refused to close during shutdown; exiting anyway.");
+        } catch (Exception ex) {
+            Console.Error.WriteLine($"kcap app failed to shut down cleanly; exiting anyway: {ex}");
+        }
+        try {
+            desktop.Shutdown(exitCode);
+        } catch (Exception ex) {
+            // The forced shutdown ends the main loop even when closing a window throws.
+            Console.Error.WriteLine($"kcap app failed to close a window during shutdown: {ex}");
+        }
     }
 
     // Split out of OnShutdownRequested so a test can drive BOTH passes (the event itself needs a
@@ -3721,7 +3796,7 @@ public partial class App : Application {
     // 2. The confirmed (second) pass is let through untouched — no e.Cancel — which is what the
     //    caller's early return preserves.
     internal static bool BeginShutdownPass(MainWindowCoordinator? coordinator, bool shutdownConfirmed) {
-        if (coordinator is not null) coordinator.QuitInProgress = true;
+        coordinator?.QuitInProgress = true;
         return !shutdownConfirmed;
     }
 
@@ -3771,17 +3846,7 @@ public partial class App : Application {
         _launchApprovals?.Dispose();
         _menuBar?.SetLaunchApprovalsAction(null);
         if (_feedbackWindow is { } feedbackDialog) feedbackDialog.Close();
-        if (_reauthSettle is { } reauthSettle) await reauthSettle.ConfigureAwait(false);
-
-        await Task.WhenAll(_settingsImports.Select(run => run.CancelAsync())).ConfigureAwait(false);
-
-        // An in-flight sign-in always settles, mutations get a bounded chance
-        // to — both while the UI is still up, before teardown.
-        if (_wizardAuth is not null || _historyImport is not null || _localInstall is not null || _lifecycle is not null
-         || _lane is not null || _localUpgrade is not null || _localSearch is not null)
-            await QuiesceAppAsync(_wizardAuth, _historyImport, _localInstall, _lifecycle, _lane, QuiesceShutdownCap, _time, _localUpgrade,
-                    _localSearch)
-                .ConfigureAwait(false);
+        await SettleCommittingWorkAsync().ConfigureAwait(false);
 
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop) {
             // Quiesce may resume on a worker thread. UI disposal and the lifetime's final pass
@@ -3796,10 +3861,7 @@ public partial class App : Application {
                 if (shutdown) {
                     await DisposeUiThenConfirmShutdownAsync(ui,
                         DisposeLifecycleAndServiceAsync, () => _shutdownConfirmed = true, desktop, _exitCode,
-                        applyOnExit: () => {
-                            LifecycleLog.Write("app_exiting", ("exit_code", _exitCode.ToString(CultureInfo.InvariantCulture)));
-                            if (!_setupRestarting && !_uninstalling) _updates?.ApplyPendingOnExit();
-                        });
+                        applyOnExit: HandOverOnExit);
                 } else {
                     await DisposeUiForUninstallAsync(ui, DisposeLifecycleAndServiceAsync);
                 }
@@ -3808,6 +3870,33 @@ public partial class App : Application {
             await DisposeLifecycleAndServiceAsync();
             if (shutdown) _shutdownConfirmed = true;
         }
+    }
+
+    // Safe to run again after a disposal that failed partway: what has settled returns at once.
+    async Task SettleCommittingWorkAsync() {
+        await RunEachAsync(
+            () => { _signInWindow?.Close(); return Task.CompletedTask; },
+            () => _reauthSettle ?? Task.CompletedTask,
+            () => Task.WhenAll(_settingsImports.Select(async run => await run.CancelAsync().ConfigureAwait(false))),
+            // An in-flight sign-in always settles, mutations get a bounded chance
+            // to — both while the UI is still up, before teardown.
+            () => QuiesceAppAsync(_wizardAuth, _historyImport, _localInstall, _lifecycle, _lane, QuiesceShutdownCap, _time, _localUpgrade,
+                _localSearch)).ConfigureAwait(false);
+    }
+
+    /// <summary>Runs every step in order even when one fails, so no work that is committing loses its wait to another's
+    /// failure. Throws the first failure once all have run.</summary>
+    internal static async Task RunEachAsync(params Func<Task>[] steps) {
+        ExceptionDispatchInfo? first = null;
+        foreach (var step in steps) {
+            try {
+                await step().ConfigureAwait(false);
+            } catch (Exception ex) {
+                if (first is null) first = ExceptionDispatchInfo.Capture(ex);
+                else Console.Error.WriteLine($"kcap app: another step failed while settling its running work: {ex}");
+            }
+        }
+        first?.Throw();
     }
 
     // Runs after the UI disposables (DisposeUiThenConfirmShutdownAsync), so _home is already gone
@@ -3859,12 +3948,13 @@ public partial class App : Application {
             DaemonLifecycleController? lifecycle, DaemonMutationLane? lane, TimeSpan cap, TimeProvider time,
             LocalUpgradeController? upgrade = null, LocalSearchController? search = null) {
         var authTerminal = CancelAndAwaitAuthAsync(auth);
-        if (import is not null) await import.CancelActiveRunAsync().ConfigureAwait(false);
-        if (install is not null) await install.SettleAsync().ConfigureAwait(false);
-        if (upgrade is not null) await upgrade.SettleAsync().ConfigureAwait(false);
-        if (search is not null) await search.SettleAsync().ConfigureAwait(false);
-        await authTerminal.ConfigureAwait(false);
-        await AwaitQuiescedAsync(() => QuiesceLifecycleAndLaneAsync(lifecycle, lane), cap, time).ConfigureAwait(false);
+        await RunEachAsync(
+            () => import?.CancelActiveRunAsync() ?? Task.CompletedTask,
+            () => install?.SettleAsync() ?? Task.CompletedTask,
+            () => upgrade?.SettleAsync() ?? Task.CompletedTask,
+            () => search?.SettleAsync() ?? Task.CompletedTask,
+            () => authTerminal,
+            () => AwaitQuiescedAsync(() => QuiesceLifecycleAndLaneAsync(lifecycle, lane), cap, time)).ConfigureAwait(false);
     }
 
     // Composes the controller's QuiescedAsync with the lane's (covers main-window Start/Retry too); CancellationToken.None — the bound is AwaitQuiescedAsync's own race against Task.Delay(cap).
@@ -3951,7 +4041,7 @@ public partial class App : Application {
             } catch (Exception ex) {
                 Console.Error.WriteLine($"kcap app failed to hand the pending update to the updater: {ex}");
             }
-            desktop.TryShutdown(exitCode);
+            ExitProcessLoop(desktop, exitCode);
         }
     }
 }

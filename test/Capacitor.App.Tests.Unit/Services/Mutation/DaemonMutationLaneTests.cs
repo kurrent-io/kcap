@@ -489,8 +489,7 @@ public class DaemonMutationLaneTests {
         var paths = new Queue<string?>(["path-a", "path-b"]);
         var cliA = new FakeKcapCli();
         var cliB = new FakeKcapCli();
-        var factory = new RecordingExecutorFactory();
-        factory.Behavior = (req, _) => req.DaemonName == "daemon-a" ? cliA : cliB;
+        var factory = new RecordingExecutorFactory { Behavior = (req, _) => req.DaemonName == "daemon-a" ? cliA : cliB };
         var lane = MakeLane(factory, pinnedCli: () => paths.Dequeue(), classify: CannedSucceeded);
 
         var outcome1 = await lane.RunAsync(Req(daemonName: "daemon-a"), CancellationToken.None);
@@ -622,8 +621,7 @@ public class DaemonMutationLaneTests {
     public async Task Successive_detached_start_actions_get_different_attempt_ids() {
         var cliA = new FakeKcapCli();
         var cliB = new FakeKcapCli();
-        var factory = new RecordingExecutorFactory();
-        factory.Behavior = (req, _) => req.DaemonName == "daemon-a" ? cliA : cliB;
+        var factory = new RecordingExecutorFactory { Behavior = (req, _) => req.DaemonName == "daemon-a" ? cliA : cliB };
         var lane = MakeLane(factory, classify: CannedSucceeded);
 
         await lane.RunAsync(Req(verb: MutationVerb.DetachedStart, daemonName: "daemon-a"), CancellationToken.None);

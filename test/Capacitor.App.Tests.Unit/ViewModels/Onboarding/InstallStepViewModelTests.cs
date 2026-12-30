@@ -267,11 +267,11 @@ public class InstallStepViewModelTests {
             var install = Step(Controller(cli, LocalSetupScript.NoSetup(Config), probe));
             await EnterAndInstallAsync(install);
             var shown = (install.TryAgainVisible, install.BackVisible, install.LockedVisible,
-                await install.CanLeaveAsync(WizardNavigation.Back, CancellationToken.None));
+                CanBack: await install.CanLeaveAsync(WizardNavigation.Back, CancellationToken.None));
 
             await install.TryAgainCommand.Execute().ToTask();
 
-            return (shown.Item1, shown.Item2, shown.Item3, shown.Item4, cli.SetupLocalCallCount);
+            return (shown.TryAgainVisible, shown.BackVisible, shown.LockedVisible, shown.CanBack, cli.SetupLocalCallCount);
         });
 
         await Assert.That(tryAgain).IsTrue();
@@ -301,13 +301,13 @@ public class InstallStepViewModelTests {
             var install = Step(controller);
             await EnterAndInstallAsync(install);
             var shown = (install.CancelVisible, install.BackVisible,
-                await install.CanLeaveAsync(WizardNavigation.Back, CancellationToken.None),
-                await install.CanLeaveAsync(WizardNavigation.Next, CancellationToken.None));
+                CanBack: await install.CanLeaveAsync(WizardNavigation.Back, CancellationToken.None),
+                CanNext: await install.CanLeaveAsync(WizardNavigation.Next, CancellationToken.None));
 
             await install.CancelCommand.Execute().ToTask();
             await controller.SettleAsync();
 
-            return (shown.Item1, shown.Item2, shown.Item3, shown.Item4, install.TryAgainVisible);
+            return (shown.CancelVisible, shown.BackVisible, shown.CanBack, shown.CanNext, install.TryAgainVisible);
         });
 
         await Assert.That(cancel).IsTrue();

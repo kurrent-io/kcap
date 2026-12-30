@@ -19,7 +19,7 @@ public class AgentQuietTurnTests {
 
     // Captured when focusing the finished Claude terminal: character-set selection, shift-in,
     // bracketed paste, and mouse-reporting modes. None of these bytes represents new task output.
-    const string IdleModeFrame = "\e(B\x0f\e[?2004h\e[?1000h\e[?1002h\e[?1003h\e[?1006h";
+    const string IdleModeFrame = "\e(B\u000f\e[?2004h\e[?1000h\e[?1002h\e[?1003h\e[?1006h";
 
     [Test]
     [Arguments(false)]

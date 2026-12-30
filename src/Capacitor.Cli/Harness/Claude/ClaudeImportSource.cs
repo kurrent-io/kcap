@@ -15,11 +15,9 @@ namespace Capacitor.Cli.Harness.Claude;
 /// </summary>
 internal sealed class ClaudeImportSource(
         ConfigRoot config, string projectsDir, GitProviderRouter router, TimeProvider time) : IImportSource {
-    readonly string _projectsDir = projectsDir;
-
     public HarnessId Vendor => HarnessId.Claude;
 
-    public bool IsAvailable => Directory.Exists(_projectsDir);
+    public bool IsAvailable => Directory.Exists(projectsDir);
 
     public bool SupportsTitleGeneration => true;
 
@@ -35,7 +33,7 @@ internal sealed class ClaudeImportSource(
     public bool AttachesChildContentOnReplay => false; // chain-based: never routed
 
     public Task<IReadOnlyList<DiscoveredSession>> DiscoverAsync(DiscoveryFilters filters, CancellationToken ct) {
-        var transcripts = ImportCommand.DiscoverTranscripts(_projectsDir);
+        var transcripts = ImportCommand.DiscoverTranscripts(projectsDir);
 
         // --session filter — normalize to dashless GUID then exact-match the discovered id.
         if (filters.FilterSession is { } sessionFilter) {

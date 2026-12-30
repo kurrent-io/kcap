@@ -56,7 +56,7 @@
                                                             <Border Classes="kcapBadge" Classes.attention="{Binding StateIsAttention}" Classes.success="{Binding StateIsHealthy}"
                                                                     IsVisible="{Binding ShowsStateBadge}">
                                                                 <StackPanel Orientation="Horizontal" Spacing="5">
-                                                                    <views:AppIcon Kind="TriangleAlert" Size="12" IsVisible="{Binding StateIsAttention}" />
+                                                                    <views:AppIcon Kind="TriangleExclamationPoint" Size="12" IsVisible="{Binding StateIsAttention}" />
                                                                     <views:AppIcon Kind="CircleCheck" Size="12" IsVisible="{Binding StateIsHealthy}" />
                                                                     <TextBlock Name="AccountState" Classes="kcapStatusWord" Classes.attention="{Binding StateIsAttention}"
                                                                                Text="{Binding StateLabel}" />
@@ -132,7 +132,7 @@
                                                                 IsVisible="{Binding !ShowsStateBadge}"
                                                                 AutomationProperties.Name="{Binding StateLabel}" AutomationProperties.LandmarkType="Region">
                                                             <Grid ColumnDefinitions="16,*" ColumnSpacing="10">
-                                                                <views:AppIcon Classes="noticeIcon attention" Kind="TriangleAlert" Size="16" VerticalAlignment="Top" />
+                                                                <views:AppIcon Classes="noticeIcon attention" Kind="TriangleExclamationPoint" Size="16" VerticalAlignment="Top" />
                                                                 <StackPanel Grid.Column="1" Spacing="4">
                                                                     <TextBlock Classes="noticeTitle" Text="{Binding StateLabel}" />
                                                                     <TextBlock Classes="noticeBody" Text="{Binding StateHint}" />
@@ -189,9 +189,9 @@
                                         IsVisible="{Binding Notice, Converter={x:Static ObjectConverters.IsNotNull}}">
                                     <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
                                         <Panel VerticalAlignment="Top" Margin="0,2,0,0">
-                                            <views:AppIcon Kind="CircleAlert" Size="14" Foreground="{StaticResource KcapDangerBrush}"
+                                            <views:AppIcon Kind="CircleExclamationPoint" Size="14" Foreground="{StaticResource KcapDangerBrush}"
                                                            IsVisible="{Binding !Notice.IsWarning, FallbackValue=False}" />
-                                            <views:AppIcon Kind="TriangleAlert" Size="14" Foreground="{StaticResource KcapWarningBrush}"
+                                            <views:AppIcon Kind="TriangleExclamationPoint" Size="14" Foreground="{StaticResource KcapWarningBrush}"
                                                            IsVisible="{Binding Notice.IsWarning, FallbackValue=False}" />
                                         </Panel>
                                         <StackPanel Grid.Column="1" Spacing="2">
@@ -212,9 +212,9 @@
                     IsVisible="{Binding UnplacedNotice, Converter={x:Static ObjectConverters.IsNotNull}}">
                 <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
                     <Panel VerticalAlignment="Top" Margin="0,2,0,0">
-                        <views:AppIcon Kind="CircleAlert" Size="14" Foreground="{StaticResource KcapDangerBrush}"
+                        <views:AppIcon Kind="CircleExclamationPoint" Size="14" Foreground="{StaticResource KcapDangerBrush}"
                                        IsVisible="{Binding !UnplacedNotice.IsWarning, FallbackValue=False}" />
-                        <views:AppIcon Kind="TriangleAlert" Size="14" Foreground="{StaticResource KcapWarningBrush}"
+                        <views:AppIcon Kind="TriangleExclamationPoint" Size="14" Foreground="{StaticResource KcapWarningBrush}"
                                        IsVisible="{Binding UnplacedNotice.IsWarning, FallbackValue=False}" />
                     </Panel>
                     <StackPanel Grid.Column="1" Spacing="2">

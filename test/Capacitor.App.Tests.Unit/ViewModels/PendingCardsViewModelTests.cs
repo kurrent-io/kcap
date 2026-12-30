@@ -2,6 +2,7 @@ using System.Collections.Specialized;
 using System.Reactive.Linq;
 using System.Reactive.Subjects;
 using Avalonia.Threading;
+using Capacitor.App.Services;
 using Capacitor.App.ViewModels;
 using DynamicData;
 using static Capacitor.App.Tests.Unit.AvaloniaSession;
@@ -162,6 +163,28 @@ public class PendingCardsViewModelTests {
             entry.ServerRequestId = "srv-1";
             permissions.Cache.Refresh(entry);
 
+            await Assert.That(ReferenceEquals(cards.PendingCards.Single(), before)).IsTrue();
+        });
+    }
+
+    /// The cache changes a held entry's answerable mark in place; rebuilding the card instead would drop an answer being
+    /// typed into it.
+    [Test]
+    public async Task A_held_card_reads_a_changed_answerable_mark_without_being_rebuilt() {
+        await RunOnUiAsync(async () => {
+            var permissions = new FakePermissionService();
+            using var cards = new PendingCardsViewModel("a1", AgentOrigin.Local, Observable.Return<string?>("s1"), permissions,
+                Observable.Return<string?>(null), access: Observable.Return(AgentViewerAccess.Unrestricted with { AtTerminal = true }));
+            var entry = PermissionEntries.Entry("l1", "a1");
+            permissions.Add(entry);
+            await WaitUntilAsync(() => cards.PendingCards.Count == 1, what: "the initial card");
+            var before = cards.PendingCards.Single();
+            await Assert.That(before.OffersAnswers).IsTrue();
+
+            entry.Answerable = false;
+            permissions.Cache.Refresh(entry);
+
+            await WaitUntilAsync(() => !before.OffersAnswers, what: "the card waiting at the terminal");
             await Assert.That(ReferenceEquals(cards.PendingCards.Single(), before)).IsTrue();
         });
     }

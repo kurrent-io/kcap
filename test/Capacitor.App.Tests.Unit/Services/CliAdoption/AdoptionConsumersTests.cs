@@ -192,7 +192,7 @@ public class AdoptionConsumersTests {
         await Assert.That(Holder(install, sites: [new("/h/.codex/config.toml", null, true)])).IsNull();
     }
 
-    [Test, RunOn(OS.MacOs)]
+    [Test, RunOn(OS.MacOS)]
     public async Task This_users_processes_include_the_test_host_with_a_utc_start_time() {
         var facts = ProcessFacts.ForCurrentUser();
         var self  = facts.SingleOrDefault(p => p.Pid == Environment.ProcessId);

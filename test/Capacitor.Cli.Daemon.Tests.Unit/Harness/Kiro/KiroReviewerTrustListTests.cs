@@ -68,6 +68,17 @@ public class KiroReviewerTrustListTests {
             await Assert.That(entries).Contains($"@{reviewWire}/{tool}");
     }
 
+    /// <summary>A review of uncommitted work always gets this server beside the result channel.</summary>
+    [Test]
+    public async Task IncludesTheToolOfTheReviewContextServer() {
+        var identity = Aliasing();
+        var wire     = identity.AllowlistWireName(KcapMcpRegistry.ReviewContextServerId);
+        var entries  = KiroReviewerTrustList
+            .Build([Spec(identity.ResultChannelWireName), Spec(wire)], identity).Split(',');
+
+        await Assert.That(entries).Contains($"@{wire}/{KcapMcpRegistry.ReviewContextTool}");
+    }
+
     /// <summary>The wire names must come from the SAME identity the specs were built from. A name
     /// this identity did not produce is not resolvable, and the launch fails rather than shipping a
     /// reviewer that cannot call what it was given.</summary>

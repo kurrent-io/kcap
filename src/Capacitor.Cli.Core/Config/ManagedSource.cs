@@ -69,9 +69,10 @@ public sealed class ManagedSource {
         if (_file is not null && File.Exists(_file))
             settings = settings.Then(Read(_file, () => File.ReadAllText(_file)));
 
-        foreach (var plist in _profiles)
+        foreach (var plist in _profiles) {
             if (File.Exists(plist))
                 settings = settings.Then(Read(plist, () => PlistAsJson(plist)));
+        }
 
         return settings;
     }

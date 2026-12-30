@@ -35,9 +35,9 @@ public sealed class PermissionCardViewModel : PendingCardViewModel {
         ShowsAllowAlways = entry.Vendor == "claude" && entry.ToolName != ClaudeElicitation.ToolName && !HasOptions;
 
         _detail = root
-            .Select(r => entry.ToolInputOmitted ? "Input too large to show" : ToolDetail.From(entry.ToolInputJson, r))
+            .Select(r => entry.ToolInputOmitted ? "Input too large to show" : ToolDetail.ForPermission(entry.ToolName, entry.ToolInputJson, r))
             .ObserveOn(RxSchedulers.MainThreadScheduler)
-            .ToProperty(this, x => x.Detail, entry.ToolInputOmitted ? "Input too large to show" : ToolDetail.From(entry.ToolInputJson))
+            .ToProperty(this, x => x.Detail, entry.ToolInputOmitted ? "Input too large to show" : ToolDetail.ForPermission(entry.ToolName, entry.ToolInputJson))
             .DisposeWith(Disposables);
 
         AllowCommand       = ReactiveCommand.CreateFromTask(() => AnswerAsync(PermissionAnswer.Allow), idle);

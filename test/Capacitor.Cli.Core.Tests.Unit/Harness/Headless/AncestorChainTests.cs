@@ -325,7 +325,7 @@ public class AncestorChainTests {
 
     /// <summary>On a real ancestor, through the whole chain check: the home directory's own deny entry must keep passing.
     /// The ACL goes again afterwards, or a deny of delete would stop the temp directory's removal.</summary>
-    [Test, RunOn(OS.MacOs)]
+    [Test, RunOn(OS.MacOS)]
     [Arguments("group:everyone deny delete", null)]
     [Arguments("user:nobody allow write", "allows")]
     [Arguments("group:staff allow delete_child", "group:staff delete_child")]

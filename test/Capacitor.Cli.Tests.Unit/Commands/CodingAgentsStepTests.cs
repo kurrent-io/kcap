@@ -3,6 +3,7 @@ using Capacitor.Cli.Core.Harness.Kiro;
 using Capacitor.Cli.Core.Harness.Codex;
 using Capacitor.Cli.Core.Instructions;
 using Capacitor.Cli.Core.Mcp;
+using Capacitor.Cli.Core.Toml;
 using Capacitor.Cli.Commands;
 using Capacitor.Cli.Core.FirstRun;
 using static Capacitor.Cli.Commands.CodingAgentsStep;
@@ -11,6 +12,34 @@ using Capacitor.Cli.Core.Harness;
 namespace Capacitor.Cli.Tests.Unit.Commands;
 
 public class CodingAgentsStepTests {
+    [Test]
+    [Arguments(true, false, false, true, false)]
+    [Arguments(false, true, false, false, true)]
+    [Arguments(true, true, true, false, false)]
+    public async Task Grok_setup_honours_the_browser_choices_and_cli_opt_out(
+            bool record, bool tools, bool skipGrok, bool installsHooks, bool registersMcp) {
+        var options = new Options(false, false, false, false, NoPrompt: true, SkipGrok: skipGrok);
+        var answer = new FirstRunAgentsAnswer([new FirstRunAgentsChoice(HarnessId.Grok, Record: record, Tools: tools)],
+            DateTimeOffset.UnixEpoch, Unrecognised: 0);
+        var detected = new DetectedAgents(false, false, false, false, Grok: true);
+        var paths = TestPaths() with { GrokConfigPath = "/fake/.grok/config.toml" };
+        var installers = new InstallerCalls().AsInstallers() with {
+            CapacitorOnPath = () => installsHooks,
+            InstallGrokHooks = _ => SettingsEdit.Changed,
+            RegisterGrokMcp = () => TomlConfigFile.Outcome.Updated,
+        };
+        var sink = new Sink();
+
+        var result = await RunAsync(SetupDecisions.WithBrowserAnswer(options, answer), detected, paths,
+            installers, prompt: _ => true, writeLine: sink.Write);
+
+        await Assert.That(result.GrokHooksInstalled).IsEqualTo(installsHooks);
+        await Assert.That(result.GrokMcpRegistered).IsEqualTo(registersMcp);
+        await Assert.That(InstalledPaths(result, paths).Contains(paths.GrokConfigPath)).IsEqualTo(registersMcp);
+        if (registersMcp && !installsHooks)
+            await Assert.That(sink.Lines).Contains(line => line.Contains("Grok Build capture declined"));
+    }
+
     [Test]
     public async Task Claude_detected_and_accepted_calls_installer_with_settings_path() {
         var sink     = new Sink();
@@ -1997,6 +2026,19 @@ public class CodingAgentsStepTests {
         await Assert.That(sink.Lines).Contains(l => l.Contains("restart any running kiro session"));
     }
 
+    [Test]
+    public async Task Kiro_agent_that_cannot_be_set_up_says_to_sign_in() {
+        var sink       = new Sink();
+        var installers = new InstallerCalls().AsInstallers() with { InstallKiroHooks = _ => SettingsEdit.Failed };
+        var options    = new Options(SkipClaude: true, SkipCodex: true, SkipCursor: true, SkipCopilot: true, NoPrompt: false, SkipKiro: false);
+        var detected   = new DetectedAgents(Claude: false, Codex: false, Cursor: false, Copilot: false, Kiro: true, KiroCli: true);
+
+        var result = await RunAsync(options, detected, TestPaths(), installers, prompt: _ => true, writeLine: sink.Write);
+
+        await Assert.That(result.KiroHooksInstalled).IsFalse();
+        await Assert.That(sink.Lines).Contains(l => l.Contains("run `kiro-cli login`, then `kcap plugin install --kiro`"));
+    }
+
     /// <summary>Kiro found by its IDE or its data, with no kiro-cli to clone the default agent: the clone is not tried, the
     /// reason is said once, and the MCP servers still register.</summary>
     [Test]
@@ -3020,7 +3062,7 @@ public class CodingAgentsStepTests {
 
         public bool    LegacyCleanupCalled  { get; private set; }
         public string? LegacyCleanupArg     { get; private set; }
-        bool    LegacyCleanupReturns { get; } = true;
+        static bool    LegacyCleanupReturns => true;
 
         public bool                   EnableCodexNetworkCalled  { get; private set; }
         public CodexConfigToml.Change EnableCodexNetworkReturns { get; init; } = CodexConfigToml.Change.Updated;
@@ -3038,7 +3080,7 @@ public class CodingAgentsStepTests {
         public AgentInstructionsWriter.Change InstallCopilotInstructionsReturns { get; init; } = AgentInstructionsWriter.Change.Updated;
 
         public bool         EnableCopilotToolSearchCalled  { get; private set; }
-        SettingsEdit EnableCopilotToolSearchReturns { get; } = SettingsEdit.Changed;
+        static SettingsEdit EnableCopilotToolSearchReturns => SettingsEdit.Changed;
 
         public bool                     RegisterGeminiMcpCalled  { get; private set; }
         public JsonMcpConfigWriter.Change RegisterGeminiMcpReturns { get; init; } = JsonMcpConfigWriter.Change.Updated;
@@ -3047,10 +3089,10 @@ public class CodingAgentsStepTests {
         public AgentInstructionsWriter.Change InstallGeminiInstructionsReturns { get; init; } = AgentInstructionsWriter.Change.Updated;
 
         public bool                     RegisterAntigravityMcpCalled  { get; private set; }
-        JsonMcpConfigWriter.Change RegisterAntigravityMcpReturns { get; } = JsonMcpConfigWriter.Change.Updated;
+        static JsonMcpConfigWriter.Change RegisterAntigravityMcpReturns => JsonMcpConfigWriter.Change.Updated;
 
         public bool                          InstallAntigravityInstructionsCalled  { get; private set; }
-        AgentInstructionsWriter.Change InstallAntigravityInstructionsReturns { get; } = AgentInstructionsWriter.Change.Updated;
+        static AgentInstructionsWriter.Change InstallAntigravityInstructionsReturns => AgentInstructionsWriter.Change.Updated;
 
         // Every InstallAgentSkills(src,dst) call (the single AgentSkillsArgs only keeps the last) — so
         // tests can assert WHICH skills dirs got written (e.g. ~/.gemini/skills vs ~/.agents/skills).
@@ -3060,7 +3102,7 @@ public class CodingAgentsStepTests {
         public JsonMcpConfigWriter.Change RegisterOpenCodeMcpReturns { get; init; } = JsonMcpConfigWriter.Change.Updated;
 
         public bool                          InstallOpenCodeInstructionsCalled  { get; private set; }
-        AgentInstructionsWriter.Change InstallOpenCodeInstructionsReturns { get; } = AgentInstructionsWriter.Change.Updated;
+        static AgentInstructionsWriter.Change InstallOpenCodeInstructionsReturns => AgentInstructionsWriter.Change.Updated;
 
         public bool                     RegisterKiroMcpCalled  { get; private set; }
         public JsonMcpConfigWriter.Change RegisterKiroMcpReturns { get; init; } = JsonMcpConfigWriter.Change.Updated;

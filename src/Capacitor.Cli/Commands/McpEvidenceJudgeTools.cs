@@ -265,7 +265,7 @@ sealed class McpEvidenceJudgeTools : IDisposable {
     }
 
     (string Reference, string Source) Resolve(string token) {
-        var reference = _cites.TryGetValue(token, out var cited) ? cited : token;
+        var reference = _cites.GetValueOrDefault(token, token);
         if (!EvidenceRefText.TryParse(reference, out var parsed))
             throw new ArgumentException($"'{token}' is neither an evidence ref nor a cite handle from a page you were shown");
         return (reference, Admitted(parsed.SourceId));

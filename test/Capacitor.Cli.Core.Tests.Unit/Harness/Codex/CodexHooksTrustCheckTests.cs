@@ -18,7 +18,7 @@ public class CodexHooksTrustCheckTests {
 
     /// <summary>A trusted hash as Codex records it, keyed by the hooks file the hook came from.</summary>
     static string TrustFor(string hooksFile) => $"""
-        [hooks.state."{hooksFile.Replace("\\", "\\\\")}:session_start:0:0"]
+        [hooks.state."{hooksFile.Replace("\\", @"\\")}:session_start:0:0"]
         trusted_hash = "sha256:abc"
         """;
 

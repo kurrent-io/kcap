@@ -159,10 +159,11 @@ internal sealed class LaunchHost : IDisposable {
                 Vendors(local?.Daemon.SupportedVendors, VendorModelMaps.FromStatus(local?.Daemon.VendorModels)),
                 Accounts(accounts, _daemon.DaemonName, localEntry?.SupportsAccountLaunches == true), Attachments: true),
         ];
-        foreach (var daemon in AddressableRemote(daemons, viewers))
+        foreach (var daemon in AddressableRemote(daemons, viewers)) {
             runners.Add(new(daemon.Name, Local: false, daemon.Connected, daemon.Platform, daemon.RepoPaths ?? [],
                 Vendors(daemon.SupportedVendors, VendorModelMaps.FromRegistry(daemon.VendorModels)),
                 Accounts(accounts, daemon.Name, daemon.SupportsAccountLaunches), LaunchAttachments.IsCapable(daemon.Version)));
+        }
 
         return JsonSerializer.SerializeToNode(
             new PrepareStartResult([.. runners], features?.Contains(ILaunchClient.BaseRefFeature)), IdeJsonContext.Default.PrepareStartResult);
@@ -191,7 +192,7 @@ internal sealed class LaunchHost : IDisposable {
         lock (_lock)
             if (_account != account) throw Refused("account_changed");
         var outcome = await _launch.StartAsync(launch, ct);
-        if (!outcome.Started && launch.NextWorkTargetKey is not null && !outcome.Unauthorized && !outcome.Unconfirmed
+        if (outcome is { Started: false, Unauthorized: false, Unconfirmed: false } && launch.NextWorkTargetKey is not null
          && NextWorkTargets.Refusal(outcome.Error ?? "") is { } claim)
             throw Refused(claim.Code, claim.Sentence);
         if (!outcome.Started)
@@ -207,8 +208,8 @@ internal sealed class LaunchHost : IDisposable {
         // Shown under the lock a switch takes, so a switch either comes first and nothing shows, or after and takes it down.
         lock (_lock) {
             if (_account != account) return JsonSerializer.SerializeToNode(new StartAgentResult(agentId), IdeJsonContext.Default.StartAgentResult);
-            if (remote is { } daemon)
-                _directory.AddRemotePlaceholder(outcome.AgentId!, daemon.Name, daemon.OwnerUserId, launch.Vendor, launch.RepoPath, title, ModelOf(launch));
+            if (remote is not null)
+                _directory.AddRemotePlaceholder(outcome.AgentId!, remote.Name, remote.OwnerUserId, launch.Vendor, launch.RepoPath, title, ModelOf(launch));
             else
                 _directory.AddPlaceholder(agentId, launch.Vendor, launch.RepoPath, title, ModelOf(launch));
             // The id is one the server just minted, so a failure already held for it is this launch's, however long the
