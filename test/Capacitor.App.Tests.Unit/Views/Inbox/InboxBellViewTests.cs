@@ -184,4 +184,48 @@ public class InboxBellViewTests {
             window.Close();
         }
     });
+
+    /// Each action on a card sends its own answer, whatever its rank.
+    [Test]
+    public Task Each_card_action_sends_its_own_answer() => AvaloniaSession.RunWithNativePopupRootsAsync(async () => {
+        var api = new FakeInboxApi {
+            Count = new(InboxReadKind.Ready, new() { Count = 1 }),
+            Page = new(InboxReadKind.Ready, new() {
+                UnreadCount = 1,
+                Items = [new() {
+                    LogicalId = "n1", Version = 1, IsUnread = true, Type = "approval", Title = "Approve deploy?",
+                    UpdatedAt = DateTimeOffset.UtcNow,
+                    Buttons = [
+                        new() { Answer = "approve", Label = "Approve", Style = "primary" },
+                        new() { Answer = "later", Label = "Later", Style = "default" },
+                        new() { Answer = "reject", Label = "Reject", Style = "danger" },
+                    ],
+                }],
+            }),
+        };
+        var status = new BehaviorSubject<ServerLaneStatus>(new(ServerLaneState.Connected));
+        using var bell = new InboxBellViewModel(api, status, new Subject<RxUnit>(), _ => { }, () => { });
+        var vm = new MainWindowViewModel(new FakeDaemonClientService(), CancellationToken.None, TestActivity.New(), TimeProvider.System) { Inbox = bell };
+        var window = new MainWindow { DataContext = vm };
+        try {
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+            var bellButton = window.FindDescendantOfType<SessionRailView>()!.FindControl<Button>("RailInboxButton")!;
+            var flyout = (Flyout)bellButton.Flyout!;
+            flyout.ShowAt(bellButton);
+            Dispatcher.UIThread.RunJobs();
+
+            var panel = (InboxPanelView)flyout.Content!;
+            foreach (var label in new[] { "Approve", "Later", "Reject" }) {
+                var action = panel.GetVisualDescendants().OfType<Button>().Single(b => b.Content is string text && text == label);
+                await Assert.That(action.IsEffectivelyEnabled).IsTrue();
+                action.Command!.Execute(action.CommandParameter);
+                Dispatcher.UIThread.RunJobs();
+            }
+
+            await Assert.That(string.Join("|", api.Calls.Select(c => c.TrimEnd()))).IsEqualTo("answer n1 approve|answer n1 later|answer n1 reject");
+        } finally {
+            window.Close();
+        }
+    });
 }

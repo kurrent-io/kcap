@@ -428,10 +428,6 @@
     <Style Selector="ToggleButton.settingsDetailsToggle:pointerover TextBlock">
         <Setter Property="TextDecorations" Value="Underline" />
     </Style>
-    <Style Selector="Button.settingsCompact">
-        <Setter Property="Padding" Value="10,5" />
-        <Setter Property="FontSize" Value="{StaticResource KcapFontSizeSmall}" />
-    </Style>
 
     <!-- Fields: one outline and one focus treatment for every input on these pages. -->
     <Style Selector="TabControl.settingsSidebar TextBox.kcapField,

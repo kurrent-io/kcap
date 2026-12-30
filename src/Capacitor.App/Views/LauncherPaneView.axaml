@@ -414,18 +414,18 @@
                                                FontSize="{StaticResource KcapFontSizeBody}" LineHeight="18" TextWrapping="Wrap" VerticalAlignment="Center"
                                                IsVisible="{Binding StartError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
                                     <StackPanel Grid.Row="1" Grid.Column="1" Orientation="Horizontal">
-                                        <Button x:Name="RequestRepositoryAccessButton" Classes="kcapChip"
+                                        <Button x:Name="RequestRepositoryAccessButton" Classes="kcapChip kcapCompact"
                                                 Content="Open Privacy settings" Click="OnRequestRepositoryAccessClick"
                                                 IsVisible="{Binding CanRequestRepositoryAccess}"
-                                                HorizontalAlignment="Left" Margin="0,8,0,0" Padding="12,4" />
-                                        <Button x:Name="SendStartErrorToSupportButton" Classes="kcapChip"
+                                                HorizontalAlignment="Left" Margin="0,8,0,0" />
+                                        <Button x:Name="SendStartErrorToSupportButton" Classes="kcapChip kcapCompact"
                                                 Content="Send to Kurrent Support" Command="{Binding SendStartErrorToSupportCommand}"
                                                 IsVisible="{Binding CanSendStartErrorToSupport}"
-                                                HorizontalAlignment="Left" Margin="8,8,0,0" Padding="12,4" />
+                                                HorizontalAlignment="Left" Margin="8,8,0,0" />
                                     </StackPanel>
-                                    <Button Grid.Column="2" x:Name="UseDefaultAccountButton" Classes="kcapChip" Content="Use default"
+                                    <Button Grid.Column="2" x:Name="UseDefaultAccountButton" Classes="kcapChip kcapCompact" Content="Use default"
                                             Command="{Binding UseDefaultAccountCommand}" IsVisible="{Binding StartErrorOffersDefault}"
-                                            VerticalAlignment="Center" Margin="12,0,0,0" Padding="12,4" />
+                                            VerticalAlignment="Center" Margin="12,0,0,0" />
                                 </Grid>
                             </Border>
                         </StackPanel>
@@ -444,12 +444,11 @@
                         <TextBlock x:Name="UsageNoticeText" Text="{Binding UsageNotice.Message, FallbackValue={x:Null}}"
                                    FontSize="{StaticResource KcapFontSizeSmall}" LineHeight="18" TextWrapping="Wrap" Foreground="{StaticResource KcapMutedBrush}" />
                         <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,6,0,0">
-                            <Button x:Name="UsageNoticeTurnOffButton" Classes="kcapChip" Content="Turn off"
-                                    Padding="10,4" FontSize="{StaticResource KcapFontSizeSmall}"
+                            <Button x:Name="UsageNoticeTurnOffButton" Classes="kcapChip kcapCompact" Content="Turn off"
                                     Command="{Binding UsageNotice.TurnOffCommand, FallbackValue={x:Null}}"
                                     IsVisible="{Binding UsageNotice.CanTurnOff, FallbackValue=False}" />
-                            <Button x:Name="UsageNoticeOkButton" Classes.kcapPrimary="{Binding !UsageNotice.CanTurnOff, FallbackValue=True}" Classes.kcapGhost="{Binding UsageNotice.CanTurnOff, FallbackValue=False}" Content="Dismiss"
-                                    Padding="10,4" FontSize="{StaticResource KcapFontSizeSmall}"
+                            <Button x:Name="UsageNoticeOkButton" Classes="kcapCompact"
+                                    Classes.kcapPrimary="{Binding !UsageNotice.CanTurnOff, FallbackValue=True}" Classes.kcapGhost="{Binding UsageNotice.CanTurnOff, FallbackValue=False}" Content="Dismiss"
                                     Command="{Binding UsageNotice.AcknowledgeCommand, FallbackValue={x:Null}}" />
                         </StackPanel>
                     </StackPanel>

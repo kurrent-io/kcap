@@ -1,6 +1,5 @@
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
-using Avalonia.Layout;
 using Avalonia.VisualTree;
 using Capacitor.App.ViewModels;
 
@@ -66,14 +65,9 @@ public static class TextContextMenu {
                 rule.Bind(Border.BackgroundProperty, rule.GetResourceObservable("KcapBorderBrush"));
                 panel.Children.Add(rule);
             }
-            var button = new Button {
-                Content = row.Label,
-                HorizontalAlignment = HorizontalAlignment.Stretch,
-                HorizontalContentAlignment = HorizontalAlignment.Left,
-                Padding = new(10, 6),
-                FontSize = TypeScale.Body,
-            };
+            var button = new Button { Content = row.Label };
             button.Classes.Add("kcapGhost");
+            button.Classes.Add("kcapMenuRow");
             button.Click += (_, _) => {
                 var target = flyout.Target;
                 flyout.Hide();

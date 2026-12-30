@@ -379,8 +379,8 @@ public class ExperimentalSettingsViewModelTests {
     [Test]
     public Task An_app_only_row_shows_its_saved_switch_whatever_the_daemon_reports() => AvaloniaSession.RunOnUiAsync(async () => {
         var store = new ExperimentalSettingsStore(Config.Root);
-        await store.SetAsync("work", ExperimentalFeatures.InAppPages.Id, true, CancellationToken.None);
-        using var vm = new ExperimentalSettingsViewModel(store, "work", Connected(), [ExperimentalFeatures.InAppPages]);
+        await store.SetAsync("work", ExperimentalFeatures.LauncherNextWork.Id, true, CancellationToken.None);
+        using var vm = new ExperimentalSettingsViewModel(store, "work", Connected(), [ExperimentalFeatures.LauncherNextWork]);
         await vm.Loaded;
         var row = vm.Features.Single();
 
@@ -395,7 +395,7 @@ public class ExperimentalSettingsViewModelTests {
         await Assert.That(row.StatusText).IsEqualTo("");
 
         row.IsEnabled = false;
-        await WorkspaceFixtures.WaitUntilAsync(() => !store.Load("work").IsEnabled(ExperimentalFeatures.InAppPages.Id), what: "the save");
+        await WorkspaceFixtures.WaitUntilAsync(() => !store.Load("work").IsEnabled(ExperimentalFeatures.LauncherNextWork.Id), what: "the save");
         await Assert.That(row.StatusText).IsEqualTo("");
         await Assert.That(row.StatusIsWarning).IsFalse();
     });

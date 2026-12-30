@@ -63,7 +63,7 @@
                         <views:AppIcon Kind="ExternalLink" Size="14" Foreground="{StaticResource KcapMutedBrush}" />
                     </Button>
                     <Button x:Name="StopButton" Content="{Binding StopLabel}" Command="{Binding StopCommand}" Classes="kcapDanger"
-                            IsVisible="{Binding ShowsStop}" Padding="10,5" FontSize="{StaticResource KcapFontSizeBody}" />
+                            IsVisible="{Binding ShowsStop}" Padding="10,5" />
                     <Button x:Name="ContextShowButton" Classes="kcapGhost kcapIcon" IsVisible="False"
                             ToolTip.Tip="Show details" AutomationProperties.Name="Show details">
                         <views:AppIcon Kind="PanelRightOpen" Size="14" Foreground="{StaticResource KcapMutedBrush}" />

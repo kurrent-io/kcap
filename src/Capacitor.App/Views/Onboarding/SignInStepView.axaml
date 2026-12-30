@@ -94,10 +94,10 @@
                             <TextBlock x:Name="DeviceCodeText" Text="{Binding DeviceCode}"
                                        FontSize="{StaticResource KcapFontSizeDisplay}" FontWeight="Bold" LetterSpacing="2"
                                        Foreground="{StaticResource KcapTextBrush}" />
-                            <Button x:Name="OpenVerificationUriButton" Classes="kcapChip"
+                            <Button x:Name="OpenVerificationUriButton" Classes="kcapChip kcapCompact"
                                     Content="{Binding VerificationUri}"
                                     Command="{Binding OpenVerificationUriCommand}"
-                                    Padding="12,7" FontSize="{StaticResource KcapFontSizeSmall}" HorizontalAlignment="Left" />
+                                    HorizontalAlignment="Left" />
                         </StackPanel>
                     </Border>
                 </StackPanel>
