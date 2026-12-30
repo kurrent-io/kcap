@@ -25,6 +25,7 @@ public sealed partial class PullRequestContextViewModel : ReactiveObject {
     readonly IUrlOpener _opener;
     readonly Action _openReader;
     readonly Action<string>? _linksChanged;
+    readonly Action<PullRequestSubjectDto, PullRequestOverviewDto>? _overviewRevealed;
     readonly Func<PullRequestRepository?>? _primaryRepo;
     readonly IPullRequestReaders? _readers;
     readonly CompositeDisposable _subscriptions = new();
@@ -153,11 +154,13 @@ public sealed partial class PullRequestContextViewModel : ReactiveObject {
     public PullRequestContextViewModel(IObservable<AgentStatusDto?> presence, IPullRequestSource source, TimeProvider time, IUrlOpener opener,
         Action openReader, Action? signIn = null, Action? linkGitHub = null, IObservable<Unit>? signInCompleted = null, Func<PullRequestRepository?>? primaryRepo = null, Func<string?, string?>? readBranch = null,
         LastReads<PullRequestSnapshot>? snapshots = null, Action<string>? linksChanged = null,
+        Action<PullRequestSubjectDto, PullRequestOverviewDto>? overviewRevealed = null,
         Action<string>? requestFix = null, Func<bool>? canRequestFix = null) {
         _source = source;
         _snapshots = snapshots;
         _canRequestFix = canRequestFix ?? (() => requestFix is not null);
         _linksChanged = linksChanged;
+        _overviewRevealed = overviewRevealed;
         _readBranch = readBranch ?? GitRepository.CurrentBranch;
         _hasCustomBranchReader = readBranch is not null;
         _time = time;

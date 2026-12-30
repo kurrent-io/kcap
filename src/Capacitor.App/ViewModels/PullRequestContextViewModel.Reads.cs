@@ -126,6 +126,7 @@ public sealed partial class PullRequestContextViewModel {
                     var rollupMoved = _overview?.Checks?.Rollup != read.Data.Checks?.Rollup;
                     _overview = read.Data; _overviewRead = read;
                     var learned = Learn(choice.Subject, read.Data.Lifecycle);
+                    _overviewRevealed?.Invoke(choice.Subject, read.Data);
                     if (learned) RefreshChoiceLifecycles();
                     _snapshots?.Set(session, SnapshotOf([.. _sessionItems], read), cacheGeneration);
                     _notice = "";
@@ -467,7 +468,9 @@ public sealed partial class PullRequestContextViewModel {
                     // The selected PR's own reader owns its state, including a denial or restart since this read began.
                     if (_lifecycleEpoch == epoch && subject != _selected?.Subject && overview.CanReveal(_time)
                         && overview.Kind is PullRequestReadKind.Ready or PullRequestReadKind.Stale
-                        && overview.Data is { } data && Learn(subject, data.Lifecycle)) {
+                        && overview.Data is { } data) {
+                        _overviewRevealed?.Invoke(subject, data);
+                        if (!Learn(subject, data.Lifecycle)) return;
                         if (data.Lifecycle == "merged") RememberPick();
                         RefreshChoiceLifecycles();
                     }
