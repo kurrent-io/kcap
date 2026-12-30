@@ -20,6 +20,6 @@ public record ArtefactDto(
     [property: JsonPropertyName("shared_with")]    List<SharedGrantDto>?  SharedWith,
     [property: JsonPropertyName("url")]            string                 Url) {
     /// <summary>Null when the owner has no named account, and from a server that does not send it.</summary>
-    [JsonPropertyName("owner_display_name")]
-    public string? OwnerDisplayName { get; init; }
+    [JsonPropertyName("owner_name")]
+    public string? OwnerName { get; init; }
 }

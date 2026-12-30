@@ -6,7 +6,7 @@ namespace Capacitor.App.Tests.Unit.ViewModels;
 /// Who the reader of a page is told it comes from, for each mix of owner, publisher and missing names.
 public class PageBylineTests {
     static ArtefactDto Page(bool mine, string? owner) =>
-        new("01ec", "Poll", "u1", "org", 3, DateTimeOffset.UnixEpoch, mine, null, null, "https://srv.test/pages/01ec") { OwnerDisplayName = owner };
+        new("01ec", "Poll", "u1", "org", 3, DateTimeOffset.UnixEpoch, mine, null, null, "https://srv.test/pages/01ec") { OwnerName = owner };
 
     [Test]
     [Arguments(false, "Ada", "u1", "Ada", "Published by Ada")]
