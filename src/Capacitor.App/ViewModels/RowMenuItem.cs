@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using Lucide.Avalonia;
 
 namespace Capacitor.App.ViewModels;
@@ -8,6 +9,6 @@ public sealed record RowMenuItem(LucideIconKind Icon, string Label, Action Run,
     bool StartsGroup = false,
     string? IconBrushKey = null) {
     /// The groups in order, a divider between each two that have items.
-    public static IReadOnlyList<RowMenuItem> Grouped(params IEnumerable<IReadOnlyList<RowMenuItem>> groups) =>
-        [.. groups.Where(group => group.Count > 0).SelectMany((group, g) => group.Select((item, i) => item with { StartsGroup = g > 0 && i == 0 }))];
+    public static ReadOnlyCollection<RowMenuItem> Grouped(params IEnumerable<IReadOnlyList<RowMenuItem>> groups) =>
+        new([.. groups.Where(group => group.Count > 0).SelectMany((group, g) => group.Select((item, i) => item with { StartsGroup = g > 0 && i == 0 }))]);
 }

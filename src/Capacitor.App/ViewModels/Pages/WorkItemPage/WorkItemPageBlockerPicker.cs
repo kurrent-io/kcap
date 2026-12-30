@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using ReactiveUI.Reactive;
 
 namespace Capacitor.App.ViewModels.Pages.WorkItemPage;
@@ -9,7 +10,7 @@ public sealed class WorkItemPageBlockerPicker : ReactiveObject {
         Options = CreateOptions(partId, page);
     }
 
-    public IReadOnlyList<WorkItemPageBlockerOption> Options { get; }
+    public ReadOnlyCollection<WorkItemPageBlockerOption> Options { get; }
 
     public bool IsSearchable => Options.Count >= SearchableFromCount;
 
@@ -21,15 +22,15 @@ public sealed class WorkItemPageBlockerPicker : ReactiveObject {
         }
     } = "";
 
-    public IReadOnlyList<WorkItemPageBlockerOption> FilteredOptions =>
+    public ReadOnlyCollection<WorkItemPageBlockerOption> FilteredOptions =>
         SearchText.Trim() is { Length: > 0 } query
-            ? [.. Options.Where(option => option.Title.Contains(query, StringComparison.OrdinalIgnoreCase))]
+            ? new([.. Options.Where(option => option.Title.Contains(query, StringComparison.OrdinalIgnoreCase))])
             : Options;
 
-    static List<WorkItemPageBlockerOption> CreateOptions(string partId, WorkItemPageViewModel page) =>
-        [.. page.PartDetails
+    static ReadOnlyCollection<WorkItemPageBlockerOption> CreateOptions(string partId, WorkItemPageViewModel page) =>
+        new([.. page.PartDetails
             .Where(candidate => candidate.WorkItemId != partId)
             .Select(candidate => new WorkItemPageBlockerOption(partId, candidate, page))
             .OrderByDescending(option => option.IsSelected)
-            .ThenBy(option => option.WouldCreateCycle)];
+            .ThenBy(option => option.WouldCreateCycle)]);
 }

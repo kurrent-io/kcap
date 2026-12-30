@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using Avalonia;
 using Avalonia.Media;
 
@@ -5,10 +6,10 @@ namespace Capacitor.App.ViewModels.Pages.WorkItemPage;
 
 public sealed record WorkItemPageTreeRow(
     WorkItemPagePart Item,
-    IReadOnlyList<bool> ConnectorContinues,
+    ReadOnlyCollection<bool> ConnectorContinues,
     bool HasChildren,
     bool IsSubsequentRoot,
-    IReadOnlyList<string> AdditionalBlockerTitles
+    ReadOnlyCollection<string> AdditionalBlockerTitles
   ) {
     public const double Height = 34;
     const double IndentPerDepth = 20;

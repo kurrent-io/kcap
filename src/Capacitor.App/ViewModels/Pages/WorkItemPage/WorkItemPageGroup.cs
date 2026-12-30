@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using System.Reactive;
 using Lucide.Avalonia;
 using ReactiveUI.Reactive;
@@ -38,7 +39,7 @@ public abstract class WorkItemPageGroup : ReactiveObject {
 }
 
 public sealed class WorkItemPageStatusGroup : WorkItemPageGroup {
-    internal WorkItemPageStatusGroup(WorkStatus status, IReadOnlyList<WorkItemPagePart> parts, WorkItemPageViewModel page)
+    internal WorkItemPageStatusGroup(WorkStatus status, ReadOnlyCollection<WorkItemPagePart> parts, WorkItemPageViewModel page)
         : base(status.Wire(), status.Label(), status.Icon(), WorkItemPagePreferences.IsExpandedByDefault(status), page) {
         Status = status;
         Parts = parts;
@@ -47,7 +48,7 @@ public sealed class WorkItemPageStatusGroup : WorkItemPageGroup {
 
     public WorkStatus Status { get; }
 
-    public IReadOnlyList<WorkItemPagePart> Parts { get; }
+    public ReadOnlyCollection<WorkItemPagePart> Parts { get; }
 
     public bool IsComposing { get; }
 
@@ -55,23 +56,23 @@ public sealed class WorkItemPageStatusGroup : WorkItemPageGroup {
 }
 
 public sealed class WorkItemPageLooseEndsGroup : WorkItemPageGroup {
-    internal WorkItemPageLooseEndsGroup(IReadOnlyList<WorkItemPageLooseEnd> looseEnds, WorkItemPageViewModel page)
+    internal WorkItemPageLooseEndsGroup(ReadOnlyCollection<WorkItemPageLooseEnd> looseEnds, WorkItemPageViewModel page)
         : base("loose_ends", "Loose ends", LucideIconKind.Flag, expandedByDefault: true, page) {
         LooseEnds = looseEnds;
     }
 
-    public IReadOnlyList<WorkItemPageLooseEnd> LooseEnds { get; }
+    public ReadOnlyCollection<WorkItemPageLooseEnd> LooseEnds { get; }
 
     public override int Count => LooseEnds.Count;
 }
 
 public sealed class WorkItemPageOtherSessionsGroup : WorkItemPageGroup {
-    internal WorkItemPageOtherSessionsGroup(IReadOnlyList<WorkItemPageSession> sessions, WorkItemPageViewModel page)
+    internal WorkItemPageOtherSessionsGroup(ReadOnlyCollection<WorkItemPageSession> sessions, WorkItemPageViewModel page)
         : base("on_work_item", "Other sessions", LucideIconKind.MessagesSquare, expandedByDefault: true, page) {
         Sessions = sessions;
     }
 
-    public IReadOnlyList<WorkItemPageSession> Sessions { get; }
+    public ReadOnlyCollection<WorkItemPageSession> Sessions { get; }
 
     public override int Count => Sessions.Count;
 }

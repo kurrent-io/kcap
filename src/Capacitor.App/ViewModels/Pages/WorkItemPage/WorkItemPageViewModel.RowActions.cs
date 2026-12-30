@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using System.Reactive;
 using Lucide.Avalonia;
 using ReactiveUI.Reactive;
@@ -5,11 +6,11 @@ using ReactiveUI.Reactive;
 namespace Capacitor.App.ViewModels.Pages.WorkItemPage;
 
 public sealed partial class WorkItemPageViewModel {
-    public IReadOnlyList<RowMenuItem> CreateMenu(WorkItemPageSession session) => [
+    public ReadOnlyCollection<RowMenuItem> CreateMenu(WorkItemPageSession session) => new([
         new(LucideIconKind.X, "Remove from work item", () => _ = RemoveSessionAsync(session)),
-    ];
+    ]);
 
-    public IReadOnlyList<RowMenuItem> CreateMenu(WorkItemPagePart part, Action<WorkItemPagePart> showBlockerPicker) =>
+    public ReadOnlyCollection<RowMenuItem> CreateMenu(WorkItemPagePart part, Action<WorkItemPagePart> showBlockerPicker) =>
         RowMenuItem.Grouped(
             CreateStartItems(part),
             CreateArrangeItems(part, showBlockerPicker),
@@ -70,16 +71,12 @@ public sealed partial class WorkItemPageViewModel {
     public ReactiveCommand<Unit, Unit> ConfirmDropCommand { get; }
     public ReactiveCommand<Unit, Unit> CancelDropCommand { get; }
 
-    public Action? DropOn(object dragged, object target) {
-        if (IsBoard && dragged is not WorkItemPagePart) return null;
-
-        return dragged switch {
-            IReadOnlyList<string> sessionIds => DropSessionIds(sessionIds, target),
-            WorkItemPageSession session => DropSession(session, target),
-            WorkItemPagePart slice => DropSlice(slice, target),
-            _ => null,
-        };
-    }
+    public Action? DropOn(object dragged, object target) => dragged switch {
+        IReadOnlyList<string> sessionIds => DropSessionIds(sessionIds, target),
+        WorkItemPageSession session => DropSession(session, target),
+        WorkItemPagePart slice => DropSlice(slice, target),
+        _ => null,
+    };
 
     Action? DropSessionIds(IReadOnlyList<string> sessionIds, object target) {
         if (sessionIds is [var sessionId]) return DropSession(CreateExternalSession(sessionId), target);

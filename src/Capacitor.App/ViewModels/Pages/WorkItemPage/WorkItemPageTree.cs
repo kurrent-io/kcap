@@ -1,7 +1,9 @@
+using System.Collections.ObjectModel;
+
 namespace Capacitor.App.ViewModels.Pages.WorkItemPage;
 
-public sealed record WorkItemPageTree(IReadOnlyList<WorkItemPageTreeRow> Rows, bool HasBlockers) {
-    public static WorkItemPageTree Empty { get; } = new([], false);
+public sealed record WorkItemPageTree(ReadOnlyCollection<WorkItemPageTreeRow> Rows, bool HasBlockers) {
+    public static WorkItemPageTree Empty { get; } = new(ReadOnlyCollection<WorkItemPageTreeRow>.Empty, false);
 
     public static WorkItemPageTree Create(IReadOnlyList<WorkItemPagePart> parts) => new Builder(parts).Build();
 
@@ -24,18 +26,19 @@ public sealed record WorkItemPageTree(IReadOnlyList<WorkItemPageTreeRow> Rows, b
         }
 
         public WorkItemPageTree Build() {
-            foreach (var root in _parts.Where(part => _parentIdsByPartId[part.Id] is null)) AddSubtree(root, []);
-            foreach (var part in _parts.Where(part => !_visitedPartIds.Contains(part.Id))) AddSubtree(part, []);
-            return new(_rows, _parts.Any(part => ListKnownBlockerIds(part).Any()));
+            foreach (var root in _parts.Where(part => _parentIdsByPartId[part.Id] is null)) AddSubtree(root, ReadOnlyCollection<bool>.Empty);
+            foreach (var part in _parts.Where(part => !_visitedPartIds.Contains(part.Id))) AddSubtree(part, ReadOnlyCollection<bool>.Empty);
+            return new(_rows.AsReadOnly(), _parts.Any(part => ListKnownBlockerIds(part).Any()));
         }
 
-        void AddSubtree(WorkItemPagePart part, IReadOnlyList<bool> connectorContinues) {
+        void AddSubtree(WorkItemPagePart part, ReadOnlyCollection<bool> connectorContinues) {
             _visitedPartIds.Add(part.Id);
             var children = _childrenByParentId[part.Id].Where(child => !_visitedPartIds.Contains(child.Id)).ToList();
             var additionalBlockerTitles = ListKnownBlockerIds(part)
                 .Where(blockerId => blockerId != _parentIdsByPartId[part.Id])
                 .Select(blockerId => _partsById[blockerId].Title)
-                .ToList();
+                .ToList()
+                .AsReadOnly();
 
             _rows.Add(new(part, connectorContinues,
                 HasChildren: children.Count > 0,
@@ -43,7 +46,7 @@ public sealed record WorkItemPageTree(IReadOnlyList<WorkItemPageTreeRow> Rows, b
                 AdditionalBlockerTitles: additionalBlockerTitles));
 
             for (var i = 0; i < children.Count; i++)
-                if (!_visitedPartIds.Contains(children[i].Id)) AddSubtree(children[i], [.. connectorContinues, i < children.Count - 1]);
+                if (!_visitedPartIds.Contains(children[i].Id)) AddSubtree(children[i], new([.. connectorContinues, i < children.Count - 1]));
         }
 
         string? FindParentId(WorkItemPagePart part) => ListKnownBlockerIds(part).MaxBy(GetBlockerChainLength);

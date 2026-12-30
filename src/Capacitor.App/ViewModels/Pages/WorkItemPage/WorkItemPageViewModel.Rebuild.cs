@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using System.Reactive;
 using Capacitor.Remote.Models;
 using ReactiveUI.Reactive;
@@ -5,8 +6,6 @@ using ReactiveUI.Reactive;
 namespace Capacitor.App.ViewModels.Pages.WorkItemPage;
 
 public sealed partial class WorkItemPageViewModel {
-    static readonly WorkStatus[] StatusesInBoardOrder = [WorkStatus.Open, WorkStatus.InProgress, WorkStatus.InReview, WorkStatus.Blocked, WorkStatus.Done];
-
     readonly Dictionary<string, string> _containerIdBySessionId = new(StringComparer.Ordinal);
     Dictionary<string, AgentRow> _agentRowsBySessionId = new(StringComparer.Ordinal);
     List<string> _partOrder = [];
@@ -69,9 +68,9 @@ public sealed partial class WorkItemPageViewModel {
     void UpdateGroups(IReadOnlyList<WorkItemPagePart> parts, WorkItemPartsDto read) {
         var statusGroups = Enum.GetValues<WorkStatus>().ToDictionary(
             status => status,
-            status => new WorkItemPageStatusGroup(status: status, parts: [.. parts.Where(part => part.Status == status)], page: this));
+            status => new WorkItemPageStatusGroup(status: status, parts: new([.. parts.Where(part => part.Status == status)]), page: this));
         var looseEndsGroup = new WorkItemPageLooseEndsGroup(
-            looseEnds: [.. read.LooseEnds.Select(looseEnd => new WorkItemPageLooseEnd(looseEnd.LooseEndId, looseEnd.Text))],
+            looseEnds: new([.. read.LooseEnds.Select(looseEnd => new WorkItemPageLooseEnd(looseEnd.LooseEndId, looseEnd.Text))]),
             page: this);
         var otherSessionsGroup = new WorkItemPageOtherSessionsGroup(sessions: CreateSessions(read, WorkItemId), page: this);
 
@@ -81,8 +80,7 @@ public sealed partial class WorkItemPageViewModel {
             statusGroups[WorkStatus.Done],
             otherSessionsGroup,
         ];
-        Groups = [.. listOrder.Where(group => group.Count > 0 || group is WorkItemPageStatusGroup { IsComposing: true })];
-        Columns = [.. StatusesInBoardOrder.Select(status => statusGroups[status])];
+        Groups = new([.. listOrder.Where(group => group.Count > 0 || group is WorkItemPageStatusGroup { IsComposing: true })]);
     }
 
     List<WorkItemPagePart> CreateParts(WorkItemPartsDto read) =>
@@ -92,13 +90,13 @@ public sealed partial class WorkItemPageViewModel {
             sessions: CreateSessions(read, part.WorkItemId),
             page: this))];
 
-    IReadOnlyList<WorkItemPageSession> CreateSessions(WorkItemPartsDto read, string containerId) {
+    ReadOnlyCollection<WorkItemPageSession> CreateSessions(WorkItemPartsDto read, string containerId) {
         List<WorkItemPageSession> sessions = [];
         foreach (var sessionId in _pending.ListSessionsIn(containerId, read.Sessions, WorkItemId)) {
             _containerIdBySessionId[sessionId] = containerId;
             sessions.Add(CreateSession(sessionId, read.Sessions));
         }
-        return sessions;
+        return sessions.AsReadOnly();
     }
 
     WorkItemPageSession CreateSession(string sessionId, IReadOnlyList<WorkItemSessionDto> readSessions) {
@@ -140,9 +138,9 @@ public sealed partial class WorkItemPageViewModel {
 
     CancellationTokenSource? _pageLifetime;
 
-    public IReadOnlyList<WorkItemPageLink> Links { get; private set => this.RaiseAndSetIfChanged(ref field, value); } = [];
+    public ReadOnlyCollection<WorkItemPageLink> Links { get; private set => this.RaiseAndSetIfChanged(ref field, value); } = ReadOnlyCollection<WorkItemPageLink>.Empty;
 
-    public IReadOnlyList<WorkItemPublishedPage> Pages { get; private set => this.RaiseAndSetIfChanged(ref field, value); } = [];
+    public ReadOnlyCollection<WorkItemPublishedPage> Pages { get; private set => this.RaiseAndSetIfChanged(ref field, value); } = ReadOnlyCollection<WorkItemPublishedPage>.Empty;
 
     public PageViewerViewModel? PageViewer { get; private set => this.RaiseAndSetIfChanged(ref field, value); }
 
@@ -151,11 +149,11 @@ public sealed partial class WorkItemPageViewModel {
     public ReactiveCommand<Unit, Unit> ClosePageCommand { get; }
 
     void ShowResources(WorkItemPartsDto read) {
-        Links = [.. WorkItemPageLink.From(read.Links).Concat(read.Parts.SelectMany(part => WorkItemPageLink.From(part.Links, part.Title))).DistinctBy(link => link.Url ?? link.ShortKey)];
-        Pages = [.. read.Pages.Select(page => new WorkItemPublishedPage(page.ArtefactId,
+        Links = new([.. WorkItemPageLink.From(read.Links).Concat(read.Parts.SelectMany(part => WorkItemPageLink.From(part.Links, part.Title))).DistinctBy(link => link.Url ?? link.ShortKey)]);
+        Pages = new([.. read.Pages.Select(page => new WorkItemPublishedPage(page.ArtefactId,
             string.IsNullOrWhiteSpace(page.Title) ? "Untitled page" : page.Title,
             $"Page · v{page.LatestVersion} · {FormatRelativeTime(page.UpdatedAt)}",
-            page.Url))];
+            page.Url))]);
     }
 
     void OpenLink(WorkItemPageLink link) {

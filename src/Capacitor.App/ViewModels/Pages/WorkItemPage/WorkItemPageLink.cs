@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using Capacitor.Remote.Models;
 using Lucide.Avalonia;
 
@@ -26,7 +27,7 @@ public sealed record WorkItemPageLink(
 
     public string ToolTip => PartTitle is { } partTitle ? $"{DisplayKey} · {Subtitle} · {partTitle}" : $"{DisplayKey} · {Subtitle}";
 
-    internal static IReadOnlyList<WorkItemPageLink> From(IEnumerable<WorkItemLinkDto> links, string? partTitle = null) =>
-        [.. links.Where(link => link.LinkClass != "reference")
-            .Select(link => new WorkItemPageLink(link.ShortKey, link.Title, link.State, link.Url, partTitle, link.Kind == "pr"))];
+    internal static ReadOnlyCollection<WorkItemPageLink> From(IEnumerable<WorkItemLinkDto> links, string? partTitle = null) =>
+        new([.. links.Where(link => link.LinkClass != "reference")
+            .Select(link => new WorkItemPageLink(link.ShortKey, link.Title, link.State, link.Url, partTitle, link.Kind == "pr"))]);
 }

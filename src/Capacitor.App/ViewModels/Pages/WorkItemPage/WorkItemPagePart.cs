@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Globalization;
 using System.Reactive;
@@ -16,7 +17,7 @@ public sealed class WorkItemPagePart : ReactiveObject {
     internal WorkItemPagePart(
       WorkItemPartDetailDto read,
       WorkStatus status,
-      IReadOnlyList<WorkItemPageSession> sessions,
+      ReadOnlyCollection<WorkItemPageSession> sessions,
       WorkItemPageViewModel page
     ) {
         _page = page;
@@ -34,7 +35,7 @@ public sealed class WorkItemPagePart : ReactiveObject {
         ScrollsIntoViewWhenShown = page.PartRows.TakeReveal(Id);
 
         CanBeBlocked = page.PartDetails.Count > 1;
-        Blockers = [.. page.ListBlockers(Id)];
+        Blockers = new([.. page.ListBlockers(Id)]);
 
         _pullRequestCount = Links.Count(link => link.IsPullRequest);
         _mergedPullRequestCount = Links.Count(link => link.IsPullRequest && link.IsMerged);
@@ -64,7 +65,7 @@ public sealed class WorkItemPagePart : ReactiveObject {
 
     public bool CanBeBlocked { get; }
 
-    public IReadOnlyList<(string Id, string Title)> Blockers {
+    public ReadOnlyCollection<(string Id, string Title)> Blockers {
         get;
         private set {
             this.RaiseAndSetIfChanged(ref field, value);
@@ -73,7 +74,7 @@ public sealed class WorkItemPagePart : ReactiveObject {
         }
     }
 
-    public IReadOnlyList<string> BlockerIds => [.. Blockers.Select(blocker => blocker.Id)];
+    public ReadOnlyCollection<string> BlockerIds => new([.. Blockers.Select(blocker => blocker.Id)]);
 
     public string? BlockedByText => Blockers.Count > 0
         ? $"blocked by {string.Join(", ", Blockers.Select(blocker => blocker.Title))}"
@@ -81,11 +82,11 @@ public sealed class WorkItemPagePart : ReactiveObject {
 
     public WorkItemPageBlockerPicker BlockerPicker => field ??= CreateBlockerPicker();
 
-    public IReadOnlyList<WorkItemPageSession> Sessions { get; }
+    public ReadOnlyCollection<WorkItemPageSession> Sessions { get; }
 
     public string SessionSummary => Sessions.Count == 1 ? "1 session" : $"{Sessions.Count} sessions";
 
-    public IReadOnlyList<WorkItemPageLink> Links { get; }
+    public ReadOnlyCollection<WorkItemPageLink> Links { get; }
 
     public bool HasPullRequests => _pullRequestCount > 0;
 
@@ -129,7 +130,7 @@ public sealed class WorkItemPagePart : ReactiveObject {
         if (sender is not WorkItemPageBlockerOption option || e.PropertyName != nameof(WorkItemPageBlockerOption.IsSelected)) return;
 
         var otherBlockers = Blockers.Where(blocker => blocker.Id != option.Id);
-        Blockers = option.IsSelected ? [.. otherBlockers, (option.Id, option.Title)] : [.. otherBlockers];
+        Blockers = new(option.IsSelected ? [.. otherBlockers, (option.Id, option.Title)] : [.. otherBlockers]);
     }
 
     string? DescribePullRequests() => _pullRequestCount switch {

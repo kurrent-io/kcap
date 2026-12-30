@@ -1,4 +1,5 @@
 using System.Collections.Frozen;
+using System.Collections.ObjectModel;
 using System.Reactive;
 using System.Reactive.Disposables;
 using System.Reactive.Disposables.Fluent;
@@ -42,7 +43,6 @@ public sealed partial class WorkItemPageViewModel : ReactiveObject, IPage {
         _launcher = launcher;
 
         ShowListCommand = ReactiveCommand.Create(() => Show(WorkItemPageLayout.List)).DisposeWith(_disposables);
-        ShowBoardCommand = ReactiveCommand.Create(() => Show(WorkItemPageLayout.Board)).DisposeWith(_disposables);
         ShowTreeCommand = ReactiveCommand.Create(() => Show(WorkItemPageLayout.Tree)).DisposeWith(_disposables);
         ShowInListCommand = ReactiveCommand.Create<WorkItemPagePart>(ShowInList).DisposeWith(_disposables);
         OpenSessionCommand = ReactiveCommand.Create<WorkItemPageSession>(OpenSession).DisposeWith(_disposables);
@@ -101,9 +101,7 @@ public sealed partial class WorkItemPageViewModel : ReactiveObject, IPage {
 
     public string? Message { get; private set => this.RaiseAndSetIfChanged(ref field, value); }
 
-    public IReadOnlyList<WorkItemPageGroup> Groups { get; private set => this.RaiseAndSetIfChanged(ref field, value); } = [];
-
-    public IReadOnlyList<WorkItemPageStatusGroup> Columns { get; private set => this.RaiseAndSetIfChanged(ref field, value); } = [];
+    public ReadOnlyCollection<WorkItemPageGroup> Groups { get; private set => this.RaiseAndSetIfChanged(ref field, value); } = ReadOnlyCollection<WorkItemPageGroup>.Empty;
 
     public WorkItemPageTree Tree { get; private set => this.RaiseAndSetIfChanged(ref field, value); } = WorkItemPageTree.Empty;
 
@@ -112,17 +110,14 @@ public sealed partial class WorkItemPageViewModel : ReactiveObject, IPage {
         private set {
             this.RaiseAndSetIfChanged(ref field, value);
             this.RaisePropertyChanged(nameof(IsList));
-            this.RaisePropertyChanged(nameof(IsBoard));
             this.RaisePropertyChanged(nameof(IsTree));
         }
     }
 
     public bool IsList => Layout == WorkItemPageLayout.List;
-    public bool IsBoard => Layout == WorkItemPageLayout.Board;
     public bool IsTree => Layout == WorkItemPageLayout.Tree;
 
     public ReactiveCommand<Unit, Unit> ShowListCommand { get; }
-    public ReactiveCommand<Unit, Unit> ShowBoardCommand { get; }
     public ReactiveCommand<Unit, Unit> ShowTreeCommand { get; }
     public ReactiveCommand<WorkItemPagePart, Unit> ShowInListCommand { get; }
     public ReactiveCommand<WorkItemPageSession, Unit> OpenSessionCommand { get; }

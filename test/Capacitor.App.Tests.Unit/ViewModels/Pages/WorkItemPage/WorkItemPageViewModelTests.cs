@@ -142,7 +142,11 @@ public class WorkItemPageViewModelTests {
 
         await page.ShowTreeCommand.Execute();
         using var reopened = new WorkItemPageViewModel("w1", api, directory, TimeProvider.System, flipped);
-        await Assert.That((reopened.IsTree, reopened.IsBoard, reopened.IsList)).IsEqualTo((true, false, false));
+        await Assert.That((reopened.IsTree, reopened.IsList)).IsEqualTo((true, false));
+
+        await reopened.ShowListCommand.Execute();
+        using var again = new WorkItemPageViewModel("w1", api, directory, TimeProvider.System, flipped);
+        await Assert.That((again.IsTree, again.IsList)).IsEqualTo((false, true));
     });
 
     /// A slice moves to its new status group as soon as the change is recorded, though the read that follows still
@@ -165,30 +169,7 @@ public class WorkItemPageViewModelTests {
         await Assert.That(OnlyGroup(page).Status).IsEqualTo(WorkStatus.InProgress);
     });
 
-    /// The board leads with the sessions on no slice, then has a column for every status in workflow order, each there
-    /// even when empty, and a page opened later starts on the view the viewer last chose.
-    [Test]
-    [NotInParallel("AvaloniaSession")]
-    public Task The_board_has_a_column_per_status_and_is_remembered() => AvaloniaSession.WithImmediateRxScheduler(async () => {
-        var api = new FakeWorkItemPageApi { Parts = [FakeWorkItemPageApi.Part("p1", "done"), FakeWorkItemPageApi.Part("p2", "open"), FakeWorkItemPageApi.Part("p3", "done")] };
-        using var directory = new FakeAgentDirectory();
-        var flipped = new HashSet<string>();
-        using var page = new WorkItemPageViewModel("w1", api, directory, TimeProvider.System, flipped);
-
-        await Assert.That(page.Columns.Select(column => (column.Label, column.Count))).IsEquivalentTo([
-            ("Open", 1), ("In progress", 0), ("In review", 0), ("Blocked", 0), ("Done", 2),
-        ], TUnit.Assertions.Enums.CollectionOrdering.Matching);
-
-        await page.ShowBoardCommand.Execute();
-        using var reopened = new WorkItemPageViewModel("w1", api, directory, TimeProvider.System, flipped);
-        await Assert.That(reopened.IsBoard).IsTrue();
-
-        await reopened.ShowListCommand.Execute();
-        using var again = new WorkItemPageViewModel("w1", api, directory, TimeProvider.System, flipped);
-        await Assert.That(again.IsBoard).IsFalse();
-    });
-
-    /// A session dropped on a status lane becomes a new slice named after it, holding it, in that status.
+    /// A session dropped on a status's group becomes a new slice named after it, holding it, in that status.
     [Test]
     [NotInParallel("AvaloniaSession")]
     public Task A_session_dropped_on_a_status_becomes_a_slice_there() => AvaloniaSession.WithImmediateRxScheduler(async () => {
@@ -197,10 +178,10 @@ public class WorkItemPageViewModelTests {
         using var page = Page(api, directory);
         var session = page.Groups.OfType<WorkItemPageOtherSessionsGroup>().Single().Sessions.Single();
 
-        page.DropOn(session, page.Columns.Single(column => column.Status == WorkStatus.Blocked))!();
+        page.DropOn(session, page.Groups.OfType<WorkItemPageStatusGroup>().Single())!();
         await page.ConfirmDropCommand.Execute();
 
-        await Assert.That(api.Calls).IsEquivalentTo(["add Spike the card form", "move s9 to p9", "status p9 blocked"],
+        await Assert.That(api.Calls).IsEquivalentTo(["add Spike the card form", "move s9 to p9", "status p9 in_progress"],
             TUnit.Assertions.Enums.CollectionOrdering.Matching);
     });
 
@@ -370,30 +351,16 @@ public class WorkItemPageViewModelTests {
                 .IsEqualTo(calls);
         });
 
-    /// The board moves slices only: sessions dragged in from elsewhere don't drop on it.
-    [Test]
-    [NotInParallel("AvaloniaSession")]
-    public Task The_board_moves_slices_only() => AvaloniaSession.WithImmediateRxScheduler(async () => {
-        var api = new FakeWorkItemPageApi { Parts = [FakeWorkItemPageApi.Part("p1", "open"), FakeWorkItemPageApi.Part("p2", "open")] };
-        using var directory = new FakeAgentDirectory();
-        using var page = Page(api, directory);
-        await page.ShowBoardCommand.Execute();
-        var parts = page.Columns.SelectMany(column => column.Parts).ToList();
-        var blocked = page.Columns.Single(column => column.Status == WorkStatus.Blocked);
-
-        await Assert.That(page.DropOn(new[] { "x9" }, blocked) is null).IsTrue();
-        await Assert.That(page.DropOn(parts[0], blocked) is not null).IsTrue();
-    });
-
     /// A drop onto a group sends nothing until confirmed, and nothing at all when cancelled.
     [Test]
     [NotInParallel("AvaloniaSession")]
     public Task A_cancelled_drop_onto_a_group_sends_nothing() => AvaloniaSession.WithImmediateRxScheduler(async () => {
-        var api = new FakeWorkItemPageApi { Parts = [FakeWorkItemPageApi.Part("p1", "open")] };
+        var api = new FakeWorkItemPageApi { Parts = [FakeWorkItemPageApi.Part("p1", "open"), FakeWorkItemPageApi.Part("p2", "done")] };
         using var directory = new FakeAgentDirectory();
         using var page = Page(api, directory);
+        var groups = page.Groups.OfType<WorkItemPageStatusGroup>().ToDictionary(group => group.Status);
 
-        page.DropOn(OnlyGroup(page).Parts.Single(), page.Columns.Single(column => column.Status == WorkStatus.Done))!();
+        page.DropOn(groups[WorkStatus.Open].Parts.Single(), groups[WorkStatus.Done])!();
 
         await Assert.That(page.DropPrompt).IsNotNull();
         await page.CancelDropCommand.Execute();

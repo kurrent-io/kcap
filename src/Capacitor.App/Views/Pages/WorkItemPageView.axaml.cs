@@ -85,7 +85,7 @@ public partial class WorkItemPageView : UserControl, IRowDropSurface {
     void OnPageChanged(object? sender, PropertyChangedEventArgs e) {
         if (e.PropertyName == nameof(WorkItemPageViewModel.IsCompact)) LayOut();
         if (e.PropertyName == nameof(WorkItemPageViewModel.Layout))
-            _ = Motion.Standard.RunAsync(_page!.IsBoard ? WorkItemBoardView : _page.IsTree ? WorkItemTreeView : WorkItemGroups,
+            _ = Motion.Standard.RunAsync(_page!.IsTree ? WorkItemTreeView : WorkItemGroups,
                 CancellationToken.None, (OpacityProperty, 0d, 1d));
     }
 
@@ -177,7 +177,7 @@ public partial class WorkItemPageView : UserControl, IRowDropSurface {
         e.Handled = true;
     }
 
-    // Under the row's right end in the list, where its count shows; under a card or a tree row otherwise. Posted so
+    // Under the row's right end in the list, where its count shows; under the row itself in the tree. Posted so
     // a menu that asked for it has closed first, or the picker is dismissed with it, and the row is found by id then,
     // since a read in between replaces the rows.
     void ShowBlockerPicker(WorkItemPagePart part) => Dispatcher.UIThread.Post(() => {
@@ -203,7 +203,7 @@ public partial class WorkItemPageView : UserControl, IRowDropSurface {
 
     void IRowDropSurface.DragLeft() => Outline(null);
 
-    // The board's columns and cards mark a drop themselves.
+    // The tree's rows mark a drop themselves.
     RowDropTarget? OutlinedTargetAt(object carried, Point at) {
         var target = DropTargetAt(carried, at);
         Outline(_page?.IsList == true ? target?.Zone : null);

@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using System.Reactive;
 using System.Reactive.Linq;
 using ReactiveUI.Reactive;
@@ -118,7 +119,9 @@ public sealed partial class WorkItemPageViewModel {
 
     public WorkStatus? Composing { get; private set => this.RaiseAndSetIfChanged(ref field, value); }
 
-    public IReadOnlyList<WorkItemPageStatusOption> Statuses { get; } = [.. StatusesInBoardOrder.Select(status => new WorkItemPageStatusOption(status))];
+    public ReadOnlyCollection<WorkItemPageStatusOption> Statuses { get; } = new([
+        new(WorkStatus.Open), new(WorkStatus.InProgress), new(WorkStatus.InReview), new(WorkStatus.Blocked), new(WorkStatus.Done),
+    ]);
 
     public ReactiveCommand<WorkStatus, Unit> ComposeCommand { get; }
     public ReactiveCommand<Unit, Unit> AddPartCommand { get; }
