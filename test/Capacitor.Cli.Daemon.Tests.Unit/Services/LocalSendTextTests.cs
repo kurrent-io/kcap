@@ -135,7 +135,7 @@ public class LocalSendTextTests {
         var rt    = new FakeHostedAgentRuntime("claude", emitsTerminalOutput: true);
         var agent = AgentOrchestratorHarness.SeedAcpAgent(orch, "a1", rt);
         var commands = new ClaudeComposerCommands(
-            _ => Task.FromResult<IReadOnlyList<ClaudeCommand>>([new(new HostedAgentCommand("model", null, null), [], BuiltIn: true)]),
+            _ => Task.FromResult<IReadOnlyList<ClaudeCommand>?>([new(new HostedAgentCommand("model", null, null), [], BuiltIn: true)]),
             TimeProvider.System);
         await commands.Refresh(CancellationToken.None);
         agent.TerminalOnlyCommands = commands;

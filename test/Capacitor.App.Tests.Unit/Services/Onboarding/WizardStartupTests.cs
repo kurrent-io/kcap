@@ -1135,7 +1135,7 @@ public class WizardStartupTests {
 
             await harnesses.OnEnterAsync(CancellationToken.None);
             harnesses.Visibility = "private";
-            harnesses.Rows.Single(r => r.Label == "Cursor").Record = false;
+            harnesses.Rows.Single(r => r.Label == "Cursor/Grok Build").Record = false;
             await harnesses.CanLeaveAsync(WizardNavigation.Next, CancellationToken.None);
             await graph.History.OnEnterAsync(CancellationToken.None);
             await graph.History.Discovery;

@@ -33,7 +33,7 @@ public static class KiroKasSessions {
     public static string? Messages(string sessionDir) {
         var file = new FileInfo(MessagesPath(sessionDir));
 
-        return file.Exists && file.LinkTarget is null ? file.FullName : null;
+        return file is { Exists: true, LinkTarget: null } ? file.FullName : null;
     }
 
     static readonly EnumerationOptions RealDirectories = new() {

@@ -147,7 +147,7 @@ public class BorrowedReviewAuthBrokerTests {
     public async Task The_real_runner_takes_the_first_non_empty_line_only() {
         Skip.When(OperatingSystem.IsWindows(), "POSIX shell command");
 
-        await Assert.That(BorrowedReviewTokenCommand.Run("printf '\\n  tok-xyz  \\nnoise\\n'"))
+        await Assert.That(BorrowedReviewTokenCommand.Run(@"printf '\n  tok-xyz  \nnoise\n'"))
             .IsEqualTo("tok-xyz");
     }
 
@@ -312,7 +312,7 @@ public class BorrowedReviewAuthBrokerTests {
         Skip.When(OperatingSystem.IsWindows(), "POSIX shell command");
 
         var (token, elapsed) = Timed(() => BorrowedReviewTokenCommand.Run(
-            $"printf 'tok-first\\n'; head -c {FloodBytes} /dev/zero | tr '\\0' 'z'"));
+            $@"printf 'tok-first\n'; head -c {FloodBytes} /dev/zero | tr '\0' 'z'"));
 
         await Assert.That(token).IsEqualTo("tok-first");
         await Assert.That(elapsed).IsLessThan(BorrowedReviewTokenCommand.Timeout);

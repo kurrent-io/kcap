@@ -7,8 +7,9 @@ namespace Capacitor.Cli.Core.Harness.Pi;
 public static class PiCommands {
     public const string Command = "get_commands";
 
-    public static IReadOnlyList<HostedAgentCommand> Extract(JsonElement response) {
-        if (response.Bool("success") != true || response.Obj("data")?.Arr("commands") is not { } commands) return [];
+    /// <summary>Null when Pi did not answer with its commands.</summary>
+    public static IReadOnlyList<HostedAgentCommand>? Extract(JsonElement response) {
+        if (response.Bool("success") != true || response.Obj("data")?.Arr("commands") is not { } commands) return null;
 
         var list = new List<HostedAgentCommand>();
         foreach (var entry in commands.EnumerateArray()) {

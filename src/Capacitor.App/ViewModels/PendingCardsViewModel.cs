@@ -77,6 +77,7 @@ public sealed class PendingCardsViewModel : ReactiveObject, IDisposable {
                 { AcpQuestion: not null } => new AcpQuestionCardViewModel(p, permissions, access),
                 _ => new PermissionCardViewModel(p, permissions, root, access),
             })
+            .OnItemRefreshed(card => card.Reevaluate())
             .DisposeMany()
             .SortAndBind(out var pendingCards, Comparer<PendingCardViewModel>.Create((a, b) => {
                 var byTime = a.RequestedAt.CompareTo(b.RequestedAt);

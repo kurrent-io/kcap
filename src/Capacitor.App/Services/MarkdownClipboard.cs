@@ -90,9 +90,10 @@ public static class MarkdownClipboard {
     static string WithoutMarks(string markdown) {
         if (!ProgressiveDisclosureMarks.HasMarks(markdown)) return markdown;
         var drop = new HashSet<int>();
-        foreach (var literal in Markdown.Parse(markdown, ChatHtml).Descendants<LiteralInline>())
+        foreach (var literal in Markdown.Parse(markdown, ChatHtml).Descendants<LiteralInline>()) {
             for (var i = literal.Span.Start; i <= literal.Span.End && i < markdown.Length; i++)
                 if (markdown[i] is ProgressiveDisclosureMarks.Open or ProgressiveDisclosureMarks.Close) drop.Add(i);
+        }
         if (drop.Count == 0) return markdown;
         var text = new StringBuilder(markdown.Length - drop.Count);
         for (var i = 0; i < markdown.Length; i++)

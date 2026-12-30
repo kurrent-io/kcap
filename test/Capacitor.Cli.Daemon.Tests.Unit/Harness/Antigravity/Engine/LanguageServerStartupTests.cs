@@ -28,7 +28,7 @@ public class LanguageServerStartupTests {
     }
 
     sealed class FakeClient(Func<string, FakeClient, JsonElement> reply) : ILanguageServerClient {
-        public List<string> Calls { get; } = [];
+        List<string> Calls { get; } = [];
 
         /// <summary>Honours its token as a real HTTP call does: a call started with an expired bound fails at once.</summary>
         public Task<JsonElement> CallAsync(string method, JsonElement body, CancellationToken ct) {

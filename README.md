@@ -30,7 +30,7 @@ Install and sign in to at least one supported coding agent before setting up kca
 
 - **Claude Code**
 - **Codex CLI**
-- **Cursor**
+- **Cursor/Grok Build**
 - **GitHub Copilot CLI**
 - **Gemini CLI**
 - **AWS Kiro CLI**
@@ -38,7 +38,6 @@ Install and sign in to at least one supported coding agent before setting up kca
 - **Pi**
 - **Google Antigravity**
 - **Mistral Vibe**
-- **Grok Build**
 - **Muse Code**
 
 `kcap setup` detects installed agents and configures their hooks, extensions, and MCP servers automatically.
@@ -105,7 +104,7 @@ Once setup finishes, **start a new session** in any configured coding agent (hoo
 | `kcap daemon` | Manage the background daemon and OS auto-start service |
 | `kcap local` | Manage a local server (`status`, `start`, `stop`, `upgrade`, `logs`) |
 | `kcap import` | Backfill historical sessions from detected agents |
-| `kcap export <session>` | Export a recorded session as an ATIF trajectory for Harbor tooling |
+| `kcap export <session>` | Export a recorded session as ATIF or OpenAI messages JSONL |
 | `kcap update` | Upgrade the CLI (and local server) and refresh agent integrations |
 | `kcap uninstall` | Remove kcap hooks, services, and local configuration |
 

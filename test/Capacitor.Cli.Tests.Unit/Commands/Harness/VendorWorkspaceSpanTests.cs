@@ -129,7 +129,7 @@ public class VendorWorkspaceSpanTests : IDisposable {
 
     /// <summary>A delivery the drain could not mark would lose the span close, so the end stays spooled for a retry,
     /// which the server takes as the same end.</summary>
-    [Test, RunOn(OS.Linux | OS.MacOs)]
+    [Test, RunOn(OS.Linux | OS.MacOS)]
     [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
     public async Task A_Copilot_end_stays_spooled_when_its_delivery_cannot_be_marked() {
         var canonical = Session.Replace("-", "");
@@ -235,7 +235,7 @@ public class VendorWorkspaceSpanTests : IDisposable {
         var profiles = Resolutions.At(_server.Url!, Config.Root);
         var http     = new FixedCapacitorHttpClient();
         var watch    = new WatchCommand(Config.Root, profiles, TestHarnesses.Under(Home), http, new FixedCredentialSource(), TestWatchers.For(Config.Root, profiles, http),
-            new GitProviderRouter(), _time, TestAccounts.None, Home, new(_server.Url, Config.Root, profiles));
+            new GitProviderRouter(), _time, TestAccounts.None, Home, new(_server.Url, Config.Root, profiles), new(new(Home.PathTo("daemons"))), AuthFixtures.NewTokenStore(Config.Root));
 
         await watch.PostCopilotEndAsync(Session.Replace("-", ""), Home.CreateFile("events.jsonl", ""), Repo.Path, repository: null, "parent_exited", new WorkspaceRunCutoff(null, stoppedAt));
 
@@ -262,7 +262,7 @@ public class VendorWorkspaceSpanTests : IDisposable {
         var profiles = Resolutions.At(_server.Url!, Config.Root);
         var http     = new FixedCapacitorHttpClient();
         return new WatchCommand(Config.Root, profiles, TestHarnesses.Under(Home), http, new FixedCredentialSource(), TestWatchers.For(Config.Root, profiles, http),
-            new GitProviderRouter(), _time, TestAccounts.None, Home, new(_server.Url, Config.Root, profiles));
+            new GitProviderRouter(), _time, TestAccounts.None, Home, new(_server.Url, Config.Root, profiles), new(new(Home.PathTo("daemons"))), AuthFixtures.NewTokenStore(Config.Root));
     }
 
     /// <summary>VS Code can quit while a run's sessionStart hook is still on its way, so the stop comes before that run's
@@ -482,7 +482,7 @@ public class VendorWorkspaceSpanTests : IDisposable {
         var http     = new FixedCapacitorHttpClient();
         return new WatchCommand(Config.Root, profiles, TestHarnesses.Under(Home), http, new FixedCredentialSource(),
             TestWatchers.For(Config.Root, profiles, http), new GitProviderRouter(), _time, TestAccounts.None, Home,
-            new CapacitorServer(_server.Url!, Config.Root, profiles));
+            new CapacitorServer(_server.Url!, Config.Root, profiles), new(new(Home.PathTo("daemons"))), AuthFixtures.NewTokenStore(Config.Root));
     }
 
     /// <summary>A Codex session that dies mid-turn runs no other hook; its watcher posts the end and then

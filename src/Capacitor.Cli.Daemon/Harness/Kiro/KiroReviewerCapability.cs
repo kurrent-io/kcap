@@ -4,7 +4,6 @@ namespace Capacitor.Cli.Daemon.Harness.Kiro;
 
 internal enum KiroReviewerDecision {
     Allowed,
-    UnsupportedPlatform,
     Disabled,
     VersionUnresolved,
     VersionNoMinimum,
@@ -25,26 +24,8 @@ internal enum KiroReviewerDecision {
 /// verb raises it past a bad build.</para>
 /// </summary>
 internal static class KiroReviewerCapability {
-    /// <summary>Production entry point: reads the host platform, then defers to the pure overload.</summary>
     internal static KiroReviewerDecision Decide(
-            bool operatorEnabled, string? installedVersion, string? minimumVersion) =>
-        Decide(!OperatingSystem.IsWindows(), operatorEnabled, installedVersion, minimumVersion);
-
-    /// <summary>
-    /// The decision, with the platform passed IN rather than read from the ambient OS.
-    ///
-    /// <para>Reading <c>OperatingSystem.IsWindows()</c> here would short-circuit every non-platform arm to
-    /// <see cref="KiroReviewerDecision.UnsupportedPlatform"/> on Windows, failing the consent and version
-    /// tests there for an unrelated reason. Taking the platform as an argument makes every arm reachable
-    /// from any host, the Windows arm included.</para>
-    /// </summary>
-    internal static KiroReviewerDecision Decide(
-            bool posixHost, bool operatorEnabled, string? installedVersion, string? minimumVersion) {
-        // Windows has no 0700, so the transcript-bearing reviewer home cannot be made owner-only and
-        // the disposal requirement cannot be met. Refuse rather than advertise a reviewer whose review
-        // context is world-readable.
-        if (!posixHost) return KiroReviewerDecision.UnsupportedPlatform;
-
+            bool operatorEnabled, string? installedVersion, string? minimumVersion) {
         // Operator flag FIRST and short-circuiting. Evaluating the version probe alongside it would let
         // an installed-but-wedged vendor binary hang daemon startup on a feature the operator switched
         // off — the same trap the Gemini gate documents.
@@ -62,18 +43,13 @@ internal static class KiroReviewerCapability {
     }
 
     /// <summary>
-    /// The coded refusal an operator can act on. Separated from <see cref="Decide(bool, string?, string?)"/> so the two
+    /// The coded refusal an operator can act on. Separated from <see cref="Decide"/> so the two
     /// cannot disagree about WHY a launch was denied. The disabled text is the acceptance artifact
     /// for the risk in this type's summary, so its content is asserted, not just its presence.
     /// </summary>
     internal static string DenialReason(
             KiroReviewerDecision decision, string? installedVersion, string? minimumVersion) =>
         decision switch {
-            KiroReviewerDecision.UnsupportedPlatform =>
-                "kiro_reviewer_unsupported_platform: the Kiro unattended reviewer is POSIX-only. Its "
-              + "isolated home holds the reviewer's own transcript, and so the review context, and "
-              + "cannot be created owner-only on this platform.",
-
             KiroReviewerDecision.Disabled =>
                 "kiro_unattended_reviewer_disabled: this daemon has EXPLICITLY disabled Kiro as an "
               + "unattended review-flow reviewer. Unset KCAP_KIRO_UNATTENDED_REVIEWER in the daemon's "

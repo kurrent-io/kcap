@@ -210,7 +210,7 @@ public static partial class NextWorkLaneLogic {
         var label = rawLabel.Trim();
         if (label.Length > 0 && !IsRawId(label, targetId)) return label;
 
-        var id = targetId is { Length: > 0 } t ? t : label;
+        var id = targetId is { Length: > 0 } ? targetId : label;
         return id.Length == 0 ? KindName(kind) : $"{KindName(kind)} {id[..Math.Min(8, id.Length)]}";
     }
 

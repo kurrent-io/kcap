@@ -52,5 +52,5 @@ public sealed record FirstRunAgentsAnswer(
 
     /// <summary>The harnesses to name back to the user, in registry order.</summary>
     public IEnumerable<string> Labels =>
-        HarnessRegistry.Identities.Where(h => Records(h.Id) || Tools(h.Id)).Select(h => h.Label);
+        HarnessRegistry.Identities.Where(h => Records(h.Id) || Tools(h.Id)).Select(h => h.Label).Distinct();
 }

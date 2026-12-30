@@ -99,21 +99,20 @@ public class GrokHostedLaunchTests {
         return servers;
     }
 
-    /// <summary>A hosted Grok gets every kcap server from the daemon, on the daemon's kcap, rather than
-    /// whatever its imported Cursor config holds: Grok runs a <c>session/new</c> server in place of a
-    /// same-named imported one, so a registration left on a removed binary cannot take a tool away.</summary>
     [Test]
-    public async Task An_interactive_launch_brings_every_kcap_server_on_the_daemons_kcap() {
+    public async Task An_interactive_launch_brings_every_kcap_server() {
         var servers = await SessionNewMcpServersAsync(Ctx() with { ServerUrl = "https://kcap.example" });
 
-        var expected = KcapMcpServers.ForHarness("grok").Select(s => JsonSerializer.Serialize(new {
-            name = s.Name, command = "/usr/local/bin/kcap", args = s.Args, env = new[] { new { name = "KCAP_URL", value = "https://kcap.example" } },
+        var expected = KcapMcpServers.ForHarness("grok").Select(server => JsonSerializer.Serialize(new {
+            name = server.Name,
+            command = "/usr/local/bin/kcap",
+            args = server.Args,
+            env = new[] { new { name = "KCAP_URL", value = "https://kcap.example" } },
         }));
-        await Assert.That(servers.EnumerateArray().Select(s => s.GetRawText())).IsEquivalentTo(expected);
+        await Assert.That(servers.EnumerateArray().Select(server => server.GetRawText())).IsEquivalentTo(expected);
     }
 
-    /// <summary>The daemon's kcap set is for interactive launches only: it carries <c>kcap-flows</c>,
-    /// which would let a reviewer start a nested flow, so a review keeps exactly its own surface.</summary>
+    /// <summary>A review keeps exactly its own surface: the result channel it reports through.</summary>
     [Test]
     public async Task A_review_launch_brings_only_its_result_channel() {
         using var daemons = new TempDaemonStore();
@@ -280,7 +279,7 @@ public class GrokHostedLaunchTests {
 
     sealed class FakeAcpProcess : IAcpProcess {
         readonly TaskCompletionSource _exited = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public int  Pid       { get; } = 4242;
+        public int  Pid       => 4242;
         public bool HasExited { get; private set; }
         public int? ExitCode  { get; private set; }
         public Task WaitForExitAsync(TimeSpan? timeout = null) => _exited.Task;

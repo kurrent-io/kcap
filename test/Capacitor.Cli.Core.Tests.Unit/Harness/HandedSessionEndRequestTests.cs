@@ -53,7 +53,7 @@ public class HandedSessionEndRequestTests {
 
         HandedSessionEndRequest.Write(paths, SessionId, """{"reason":"other"}""", vendor: "codex");
 
-        await Assert.That(Directory.GetFiles(paths.Directory).Select(f => Path.GetFileName(f)!).ToList()).IsEquivalentTo([$"{SessionId}.codex-end-requested"]);
+        await Assert.That(Directory.GetFiles(paths.Directory).Select(f => Path.GetFileName(f)).ToList()).IsEquivalentTo([$"{SessionId}.codex-end-requested"]);
         await Assert.That(HandedSessionEndRequest.SessionsWithPending(paths)).IsEquivalentTo([SessionId]);
         await Assert.That(HandedSessionEndRequest.Exists(paths, SessionId)).IsTrue();
 
@@ -172,9 +172,10 @@ public class HandedSessionEndRequestTests {
     [Test]
     [Arguments("muse", true)]
     [Arguments("codex", true)]
+    [Arguments("grok", true)]
     [Arguments("claude", false)]
     [Arguments("cursor", false)]
-    public async Task Only_muse_and_codex_hand_their_end_over(string vendor, bool expected) =>
+    public async Task Only_vendors_with_end_handoffs_are_registered(string vendor, bool expected) =>
         await Assert.That(HandedSessionEndRequest.HandedOverBy(vendor)).IsEqualTo(expected);
 
     [Test]

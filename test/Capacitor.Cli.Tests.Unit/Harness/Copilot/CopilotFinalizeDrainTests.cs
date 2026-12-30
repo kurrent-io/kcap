@@ -331,7 +331,7 @@ public class CopilotFinalizeDrainRunTests : IDisposable {
 
     /// <summary>The hook only asks its watcher to stop. The one it asked, still running after the grace, is stopped, so
     /// the end does not overtake lines it has yet to send.</summary>
-    [Test, RunOn(OS.Linux | OS.MacOs)]
+    [Test, RunOn(OS.Linux | OS.MacOS)]
     public async Task StopsTheWatcherThatOutlivesTheGrace_AndEndsTheSession() {
         using var tmp = new TempDir();
         const string sessionId = "test-finalize-handed-watcher";
@@ -355,7 +355,7 @@ public class CopilotFinalizeDrainRunTests : IDisposable {
 
     /// <summary>A watcher started after the finalizer follows a resumed run, which is not this process's to stop. The
     /// end stays spooled, where the resumed run's start supersedes it.</summary>
-    [Test, RunOn(OS.Linux | OS.MacOs)]
+    [Test, RunOn(OS.Linux | OS.MacOS)]
     public async Task LeavesAWatcherStartedAfterTheFinalizerRunning() {
         using var tmp = new TempDir();
         const string sessionId = "test-finalize-resumed-watcher";

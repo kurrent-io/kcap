@@ -489,11 +489,12 @@ public class AntigravityEngineRuntimeTests {
     public async Task A_failed_permission_answer_is_retried_without_another_frame() {
         var time     = new FakeTimeProvider();
         var failures = 1;
-        var client   = new FakeEngineClient();
-        client.Handler = (method, _, _) =>
-            method == "HandleCascadeUserInteraction" && Interlocked.Decrement(ref failures) >= 0
-                ? Task.FromException<JsonElement>(new IOException("reset"))
-                : FakeEngineClient.Default(method);
+        var client   = new FakeEngineClient {
+            Handler = (method, _, _) =>
+                method == "HandleCascadeUserInteraction" && Interlocked.Decrement(ref failures) >= 0
+                    ? Task.FromException<JsonElement>(new IOException("reset"))
+                    : FakeEngineClient.Default(method),
+        };
         await using var rt = Runtime(new FakeEngineProcess(), client, Reviewer, time);
         var stream = await client.NextSubscription();
         await rt.SendUserInputAndWaitForWriteAsync("review");
@@ -510,11 +511,12 @@ public class AntigravityEngineRuntimeTests {
     [Arguments(true)]
     public async Task A_permission_answer_that_never_succeeds_fails_the_agent(bool wedged) {
         var time   = new FakeTimeProvider();
-        var client = new FakeEngineClient();
-        client.Handler = (method, _, _) =>
-            method != "HandleCascadeUserInteraction" ? FakeEngineClient.Default(method)
-          : wedged                                   ? new TaskCompletionSource<JsonElement>().Task
-          :                                            Task.FromException<JsonElement>(new IOException("reset"));
+        var client = new FakeEngineClient {
+            Handler = (method, _, _) =>
+                method != "HandleCascadeUserInteraction" ? FakeEngineClient.Default(method)
+              : wedged                                   ? new TaskCompletionSource<JsonElement>().Task
+              :                                            Task.FromException<JsonElement>(new IOException("reset")),
+        };
         await using var rt = Runtime(new FakeEngineProcess(), client, Reviewer, time);
         var stream = await client.NextSubscription();
         await rt.SendUserInputAndWaitForWriteAsync("review");

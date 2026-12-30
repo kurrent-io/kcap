@@ -24,6 +24,20 @@ public class ToolDetailTests {
     }
 
     [Test]
+    public async Task Approving_an_mcp_call_shows_every_argument_whole() {
+        var context = new string('x', 5000);
+        var detail = ToolDetail.ForPermission("mcp__kcap-flows__start_flow", $$"""{"definition_id":"spec-review","context":"{{context}}"}""");
+        await Assert.That(detail).IsEqualTo("{\n  \"definition_id\": \"spec-review\",\n  \"context\": \"" + context + "\"\n}");
+        await Assert.That(ToolDetail.ForPermission("Bash", """{"command":"ls","description":"List files"}""")).IsEqualTo("List files");
+    }
+
+    [Test]
+    public async Task An_mcp_arguments_own_line_break_cannot_pass_for_another_argument() {
+        await Assert.That(ToolDetail.ForPermission("mcp__docs__post", """{"note":"review\ndry_run: true"}"""))
+            .IsEqualTo("{\n  \"note\": \"review\\ndry_run: true\"\n}");
+    }
+
+    [Test]
     public async Task AskUserQuestion_uses_the_first_question_text() {
         await Assert.That(ToolDetail.From("""{"questions":[{"question":"Pick one","options":[{"label":"A"}]}]}"""))
             .IsEqualTo("Pick one");

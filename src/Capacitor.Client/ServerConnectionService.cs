@@ -415,7 +415,7 @@ public sealed class ServerConnectionService : IServerLane, ILaunchClient, IAsync
                 };
                 o.WebSocketFactory = ConnectWebSocketAsync;
             });
-        if (_hubLogging is { } logging) builder.ConfigureLogging(logging);
+        if (_hubLogging is not null) builder.ConfigureLogging(_hubLogging);
         var retry = new HubRetryPolicy(ex => {
             if (!IsUnauthorized(ex)) return false;
 

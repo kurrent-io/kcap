@@ -298,7 +298,7 @@ public partial class ChatTabViewSmokeTests {
             await Assert.That(list.IsEffectivelyVisible).IsTrue();
             var current = (ChatTurnOutlineEntry)list.SelectedItem!;
             await Assert.That(current.IsCurrent).IsTrue();
-            await Assert.That(current.Destination!.Row).IsSameReferenceAs(hovered.Row);
+            await Assert.That(current.Destination.Row).IsSameReferenceAs(hovered.Row);
             await Assert.That(list.Items.OfType<ChatTurnOutlineEntry>().Count(entry => entry.IsCurrent)).IsEqualTo(1);
             var selected = list.SelectedIndex;
             host.Press(PhysicalKey.ArrowUp);
@@ -308,7 +308,7 @@ public partial class ChatTabViewSmokeTests {
             var target = (ChatTurnOutlineEntry)list.Items[selected - 1]!;
             Click(host, list.ContainerFromIndex(selected - 1)!);
             await Assert.That(list.IsEffectivelyVisible).IsFalse();
-            await Assert.That(host.View.NavigatorTranscript.ContainerFromItem(target.Destination!.Row)).IsNotNull();
+            await Assert.That(host.View.NavigatorTranscript.ContainerFromItem(target.Destination.Row)).IsNotNull();
             button.Focus(NavigationMethod.Tab);
             host.Press(PhysicalKey.Enter);
             await Assert.That(list.IsKeyboardFocusWithin).IsTrue();
@@ -410,7 +410,7 @@ public partial class ChatTabViewSmokeTests {
             host.Settle();
 
             var items = host.View.FindControl<ItemsControl>("ChatItems")!;
-            double? TargetY() => items.ContainerFromItem(second.Destination!.Row)?.TranslatePoint(default, host.Scroll)?.Y;
+            double? TargetY() => items.ContainerFromItem(second.Destination.Row)?.TranslatePoint(default, host.Scroll)?.Y;
             var y = TargetY();
             await Assert.That(y).IsNotNull();
             await Assert.That(y!.Value).IsBetween(0, 16);
@@ -500,7 +500,7 @@ public partial class ChatTabViewSmokeTests {
             var navigator = Navigator(host.View);
             var list = TurnOutline(navigator);
             var latest = navigator.Latest;
-            Control Focused() => (Control)host.Window.FocusManager!.GetFocusedElement()!;
+            Control Focused() => (Control)host.Window.FocusManager.GetFocusedElement()!;
             bool Ringed() => Focused().Classes.Contains(":focus-visible");
             bool InRow(ChatItemViewModel row) =>
                 host.View.NavigatorTranscript.ContainerFromItem(row) is { } container && container.IsVisualAncestorOf(Focused());
@@ -517,7 +517,7 @@ public partial class ChatTabViewSmokeTests {
             await Assert.That(Ringed()).IsFalse();
             var clicked = (ChatTurnOutlineEntry)list.Items[list.SelectedIndex - 1]!;
             Click(host, list.ContainerFromIndex(list.SelectedIndex - 1)!);
-            await Assert.That(InRow(clicked.Destination!.Row)).IsTrue();
+            await Assert.That(InRow(clicked.Destination.Row)).IsTrue();
             await Assert.That(Ringed()).IsFalse();
             await Assert.That(latest.IsEffectivelyVisible).IsTrue();
             Click(host, latest);
@@ -534,7 +534,7 @@ public partial class ChatTabViewSmokeTests {
             var keyed = (ChatTurnOutlineEntry)list.SelectedItem!;
             host.Press(PhysicalKey.Enter);
             host.Settle();
-            await Assert.That(InRow(keyed.Destination!.Row)).IsTrue();
+            await Assert.That(InRow(keyed.Destination.Row)).IsTrue();
             await Assert.That(Ringed()).IsTrue();
             latest.Focus(NavigationMethod.Tab);
             host.Press(PhysicalKey.Enter);
@@ -567,6 +567,9 @@ public partial class ChatTabViewSmokeTests {
             host.Window.KeyTextInput("Prompt 3");
             host.Settle();
             await Assert.That(filter.IsFocused).IsTrue();
+            var clearFilter = navigator.FindControl<Button>("ClearFilterButton")!;
+            await Assert.That(clearFilter.IsEffectivelyVisible).IsTrue();
+            await Assert.That(navigator.FindControl<TextBlock>("HistoryStatus")!.Text).IsEqualTo("11 of 40");
             var shown = list.Items.OfType<ChatTurnOutlineEntry>().Select(entry => entry.Summary).ToArray();
             await Assert.That(shown).IsEquivalentTo(["Prompt 3", "Prompt 30", "Prompt 31", "Prompt 32", "Prompt 33",
                 "Prompt 34", "Prompt 35", "Prompt 36", "Prompt 37", "Prompt 38", "Prompt 39"], CollectionOrdering.Matching);
@@ -584,12 +587,24 @@ public partial class ChatTabViewSmokeTests {
 
             host.Press(PhysicalKey.Escape);
             await Assert.That(filter.Text).IsEqualTo("");
+            await Assert.That(clearFilter.IsEffectivelyVisible).IsFalse();
             await Assert.That(list.IsEffectivelyVisible).IsTrue();
+            await Assert.That(list.ItemCount).IsEqualTo(41);
+
+            host.Window.KeyTextInput("no-such-turn");
+            host.Settle();
+            var emptyText = navigator.FindControl<TextBlock>("EmptyOutlineText")!;
+            await Assert.That(emptyText.IsEffectivelyVisible).IsTrue();
+            await Assert.That(emptyText.Text).IsEqualTo("No matching turns");
+            await Assert.That(navigator.FindControl<TextBlock>("HistoryStatus")!.Text).IsEqualTo("0 matches");
+            Click(host, clearFilter);
+            await Assert.That(filter.Text).IsEqualTo("");
+            await Assert.That(emptyText.IsEffectivelyVisible).IsFalse();
             await Assert.That(list.ItemCount).IsEqualTo(41);
 
             host.Window.KeyTextInput("Prompt 12");
             host.Settle();
-            var target = ((ChatTurnOutlineEntry)list.SelectedItem!).Destination!.Row;
+            var target = ((ChatTurnOutlineEntry)list.SelectedItem!).Destination.Row;
             host.Press(PhysicalKey.Enter);
             host.Settle();
             await Assert.That(list.IsEffectivelyVisible).IsFalse();
@@ -726,15 +741,24 @@ public partial class ChatTabViewSmokeTests {
             Dispatcher.UIThread.RunJobs();
             var list = TurnOutline(navigator);
             await Assert.That(server.RequestCount).IsEqualTo(baseline);
-            await Assert.That(list.Items.OfType<ChatTurnOutlineEntry>().First(entry => entry.Destination is not null).Title).IsEqualTo("Continued turn");
-            await Assert.That(navigator.FindControl<TextBlock>("HistoryStatus")!.Text).IsEqualTo("Latest 10 turns · Earlier turns not loaded");
+            var loadEarlier = navigator.FindControl<Button>("LoadEarlierButton")!;
+            await Assert.That(list.Items.OfType<ChatTurnOutlineEntry>().First().Summary).IsEqualTo("Prompt 60");
+            await Assert.That(list.Items.OfType<ChatTurnOutlineEntry>().All(entry => !entry.Destination.Partial)).IsTrue();
+            await Assert.That(navigator.FindControl<TextBlock>("HistoryStatus")!.Text).IsEqualTo("Latest 10 turns");
+            await Assert.That(loadEarlier.IsEffectivelyVisible).IsTrue();
             window.KeyPressQwerty(PhysicalKey.Home, RawInputModifiers.None);
             window.KeyPressQwerty(PhysicalKey.ArrowUp, RawInputModifiers.None);
-            await Assert.That(((ChatTurnOutlineEntry)list.SelectedItem!).LoadsEarlier).IsTrue();
+            await Assert.That(loadEarlier.IsFocused).IsTrue();
+            window.KeyPressQwerty(PhysicalKey.ArrowDown, RawInputModifiers.None);
+            await Assert.That(list.IsKeyboardFocusWithin).IsTrue();
+            await Assert.That(list.SelectedIndex).IsEqualTo(0);
+            window.KeyPressQwerty(PhysicalKey.ArrowUp, RawInputModifiers.None);
+            await Assert.That(loadEarlier.IsFocused).IsTrue();
             window.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
-            await WaitUntilAsync(() => chat.Items.Count == 350 && list.Items.OfType<ChatTurnOutlineEntry>().All(
-                entry => !entry.LoadsEarlier), what: "the manually requested page and the outline update");
+            await WaitUntilAsync(() => chat.Items.Count == 350 && !loadEarlier.IsEffectivelyVisible,
+                what: "the manually requested page and the outline update");
             await Assert.That(server.RequestCount).IsEqualTo(baseline + 1);
+            await Assert.That(list.IsEffectivelyVisible).IsTrue();
 
             access.OnNext(SessionAccessState.Denied);
             await WaitUntilAsync(() => !navigator.IsVisible, what: "the inaccessible outline to disappear");
@@ -993,7 +1017,7 @@ public partial class ChatTabViewSmokeTests {
     public Task Navigator_without_multiple_turns_scrolls_as_a_thumb_until_a_second_turn_arrives() => RunOnUiAsync(async () => {
         var host = new Host(marks: false);
         try {
-            var paragraph = string.Join("\\n\\n", Enumerable.Repeat(
+            var paragraph = string.Join(@"\n\n", Enumerable.Repeat(
                 "Streaming output without a prompt still needs a working scrollbar while the native bar is hidden.", 32));
             var tall = "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"" + paragraph + "\"}]}}";
             var path = Tmp.CreateFile("single.jsonl", tall + "\n");

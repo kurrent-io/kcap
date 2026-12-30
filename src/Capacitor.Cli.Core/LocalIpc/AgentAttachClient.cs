@@ -19,7 +19,7 @@ public sealed class AgentAttachClient : IAsyncDisposable {
     readonly Func<byte[], CancellationToken, Task> _onOutput;
     readonly Action<string, Exception>? _diagnostics;
     readonly SemaphoreSlim _writeLock = new(1, 1);
-    readonly object _sinkLock = new();
+    readonly Lock _sinkLock = new();
 
     Socket? _socket;
     NetworkStream? _stream;

@@ -7,8 +7,8 @@ namespace Capacitor.Cli.Core.Harness.Claude;
 /// <summary>Probes a Claude harness for its slash commands WITHOUT starting a session: runs
 /// <c>claude -p --input-format stream-json</c>, sends one <c>initialize</c> control request, reads the
 /// commands off the control response, and lets the process exit at stdin EOF. No user message is sent,
-/// so no model API call is made. Best-effort — every failure returns an empty list and never throws,
-/// so a broken probe degrades the picker to "no commands" rather than touching the launch.
+/// so no model API call is made. A probe that fails returns null rather than throwing, so a caller can tell it
+/// from a Claude that lists no commands, and the launch is never touched.
 ///
 /// <para><c>KCAP_SKIP=1</c> stops the probe's SessionStart hooks from recording a phantom session (the
 /// kcap hook no-ops on it) — <c>--bare</c> would skip hooks too but also drops the plugins whose
@@ -18,9 +18,9 @@ public static class ClaudeCommandProbe {
     const string InitializeRequest =
         """{"type":"control_request","request_id":"kcap-command-probe","request":{"subtype":"initialize"}}""";
 
-    /// <summary>The commands a hosted agent takes from a composer.</summary>
+    /// <summary>The commands a hosted agent takes from a composer; null when Claude could not be asked.</summary>
     /// <param name="account">The agent's account, whose directory the probe reads commands from.</param>
-    public static async Task<IReadOnlyList<HostedAgentCommand>> ProbeAsync(
+    public static async Task<IReadOnlyList<HostedAgentCommand>?> ProbeAsync(
             HarnessRegistry   harnesses,
             string            workingDir,
             ResolvedAccount?  account,
@@ -29,10 +29,13 @@ public static class ClaudeCommandProbe {
             TimeSpan          timeout,
             Action<string>    log,
             CancellationToken ct) =>
-        ClaudeCommand.TakenFromComposer(await ListAsync(harnesses, workingDir, account, home, time, timeout, log, ct).ConfigureAwait(false));
+        await ListAsync(harnesses, workingDir, account, home, time, timeout, log, ct).ConfigureAwait(false) is { } listed
+            ? ClaudeCommand.TakenFromComposer(listed)
+            : null;
 
-    /// <summary>Every command Claude lists, the ones only its own terminal takes included.</summary>
-    public static async Task<IReadOnlyList<ClaudeCommand>> ListAsync(
+    /// <summary>Every command Claude lists, the ones only its own terminal takes included; null when Claude could not be
+    /// asked.</summary>
+    public static async Task<IReadOnlyList<ClaudeCommand>?> ListAsync(
             HarnessRegistry   harnesses,
             string            workingDir,
             ResolvedAccount?  account,
@@ -44,10 +47,10 @@ public static class ClaudeCommandProbe {
         // Resolve rather than spawn "claude" verbatim, for the same reason ClaudeCliRunner does: on
         // Windows the npm shim is claude.cmd, which a bare FileName would never find.
         var exePath = harnesses.ResolveLaunchable(HarnessId.Claude);
-        if (exePath is null) return [];
+        if (exePath is null) return null;
 
         using var process = CliProcess.TryStart(BuildStartInfo(exePath, workingDir, account, home), log);
-        if (process is null) return [];
+        if (process is null) return null;
 
         using var timeoutCts = new CancellationTokenSource(timeout, time);
         using var linkedCts  = CancellationTokenSource.CreateLinkedTokenSource(ct, timeoutCts.Token);
@@ -78,7 +81,7 @@ public static class ClaudeCommandProbe {
                 /* best-effort */
             }
 
-            return [];
+            return null;
         }
     }
 
@@ -110,7 +113,8 @@ public static class ClaudeCommandProbe {
         return psi;
     }
 
-    internal static IReadOnlyList<ClaudeCommand> ParseCommands(string stdout) {
+    /// <summary>Null when Claude exited without answering.</summary>
+    internal static IReadOnlyList<ClaudeCommand>? ParseCommands(string stdout) {
         foreach (var line in stdout.Split('\n')) {
             var trimmed = line.Trim();
             if (trimmed.Length == 0 || trimmed[0] != '{') continue;
@@ -118,7 +122,7 @@ public static class ClaudeCommandProbe {
             if (TryParseControlResponse(trimmed) is { } commands) return commands;
         }
 
-        return [];
+        return null;
     }
 
     // The initialize response is one line: {type:control_response, response:{subtype:success,

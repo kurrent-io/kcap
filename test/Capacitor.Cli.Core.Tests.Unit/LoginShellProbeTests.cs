@@ -68,7 +68,7 @@ public class LoginShellProbeTests {
         await Assert.That(runner.Calls[0].Options.Timeout).IsEqualTo(TimeSpan.FromSeconds(5));
     }
 
-    [Test, RunOn(OS.Linux | OS.MacOs)]
+    [Test, RunOn(OS.Linux | OS.MacOS)]
     public async Task A_setsid_on_PATH_runs_the_shell_without_a_controlling_terminal() {
         using var tmp = new TempDir();
         var setsid = tmp.CreateExecutable("setsid", "#!/bin/sh\n");

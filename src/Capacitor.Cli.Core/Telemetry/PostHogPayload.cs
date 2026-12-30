@@ -91,8 +91,8 @@ public static class PostHogPayload {
                 return JsonValue.Create(n);
 
             case PropertyKind.Id when kind == JsonValueKind.String && spec.Pattern is { } pattern
-                                   && scalar.GetValue<string>() is var id && Regex.Match(id, pattern) is { Success: true } m
-                                   && m.Index == 0 && m.Length == id.Length:
+                                   && scalar.GetValue<string>() is var id && Regex.Match(id, pattern) is { Success: true, Index: 0 } m
+                                   && m.Length == id.Length:
                 return JsonValue.Create(id);
 
             case PropertyKind.Enum when spec.Values is { } values:

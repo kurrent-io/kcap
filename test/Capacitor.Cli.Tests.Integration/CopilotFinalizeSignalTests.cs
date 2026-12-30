@@ -12,7 +12,7 @@ namespace Capacitor.Cli.Tests.Integration;
 /// Real-binary proof that the Copilot finalizer outlives the termination signals sent to everything VS Code started
 /// when it quits, which arrive before Copilot has written <c>session.shutdown</c>.
 /// </summary>
-[RunOn(OS.Linux | OS.MacOs)]
+[RunOn(OS.Linux | OS.MacOS)]
 public class CopilotFinalizeSignalTests : IDisposable {
     const string ShutdownLine = """{"type":"session.shutdown","data":{},"id":"evt-shutdown","timestamp":1234567890}""";
 

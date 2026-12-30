@@ -18,7 +18,7 @@ public sealed record KcapTip(string Title, string? State = null, string? Tone = 
 
     public static KcapTip Session(AgentStatusPresentation status, string? title, string? machine, string? checkout,
             string? laneNote = null) {
-        var staleFact = status.Kind == AgentStatusKind.Stale && status.Facts is [{ HasCaption: false } first, ..]
+        var staleFact = status is { Kind: AgentStatusKind.Stale, Facts: [{ HasCaption: false } first, ..] }
             ? first : null;
         var details = status.Facts
             .SelectMany(fact => Present(

@@ -681,11 +681,11 @@ public sealed class MainWindowViewModel : ReactiveObject, IActivatableViewModel 
                 .DistinctUntilChanged();
             var railEmpty = Rail?.WhenAnyValueUnsafe(r => r.IsEmpty) ?? Observable.Return(false);
             var emptyRail = sessionsPending.CombineLatest(railEmpty, (pending, empty) => (Pending: pending, Empty: empty));
-            _loadingSessions = emptyRail.Select(r => r.Pending && r.Empty)
+            _loadingSessions = emptyRail.Select(r => r is { Pending: true, Empty: true })
                 .DistinctUntilChanged()
                 .ToProperty(this, x => x.LoadingSessions, Rail is not null)
                 .DisposeWith(disposables);
-            _showsNoSessions = emptyRail.Select(r => !r.Pending && r.Empty)
+            _showsNoSessions = emptyRail.Select(r => r is { Pending: false, Empty: true })
                 .DistinctUntilChanged()
                 .ToProperty(this, x => x.ShowsNoSessions, false)
                 .DisposeWith(disposables);
@@ -1116,7 +1116,7 @@ public sealed class MainWindowViewModel : ReactiveObject, IActivatableViewModel 
         CurrentWorkspace = null;
         _rebind.Disposable = Disposable.Empty;
         _handoff.Disposable = Disposable.Empty;
-        if (Rail is not null) Rail.SelectedSessionKey = null;
+        Rail?.SelectedSessionKey = null;
         _navigation.Latch();
         if (live is not null) _trackTeardown(live.TeardownAsync);
     }
@@ -1124,7 +1124,7 @@ public sealed class MainWindowViewModel : ReactiveObject, IActivatableViewModel 
     void SwapTo(ISessionWorkspace? next) {
         var outgoing = CurrentWorkspace;
         CurrentWorkspace = next;
-        if (Rail is not null) Rail.SelectedSessionKey = KeyOf(next);
+        Rail?.SelectedSessionKey = KeyOf(next);
         _navigation.Bump();
         if (outgoing is not null) _trackTeardown(outgoing.TeardownAsync);
         _handoff.Disposable = Disposable.Empty;

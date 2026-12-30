@@ -48,6 +48,14 @@ public sealed class ChatTurnIndexTests {
         await Assert.That(index.Starts.Select(entry => entry.Detail)).IsEquivalentTo(
             ["Reply from earlier history", "Review the patch", "git status", "Resumed reply", "Try again", "Final reply"]);
         await Assert.That(index.Prompts).IsEqualTo(1);
+
+        var partialTool = new ChatTurnIndex();
+        partialTool.Append([new AssistantThinkingItem("checking"), new UserTurnItem("Next prompt")], hasOlder: true);
+        var continued = new Capacitor.App.Views.ChatTurnOutlineEntry(partialTool.Starts[0]);
+        var nextPrompt = new Capacitor.App.Views.ChatTurnOutlineEntry(partialTool.Starts[1]);
+        await Assert.That(continued.Summary).IsEqualTo("Continued turn");
+        await Assert.That(continued.IsQuiet).IsTrue();
+        await Assert.That(nextPrompt.IsQuiet).IsFalse();
     }
 
     [Test]

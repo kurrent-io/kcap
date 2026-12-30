@@ -77,7 +77,7 @@ public sealed class AgentDirectory : IAgentDirectory, IDisposable {
     public static readonly TimeSpan FinishedHold = TimeSpan.FromSeconds(90);
     readonly ITimer _graceExpiry;
     readonly IServerSessionsService? _sessions;
-    readonly object _lock = new();
+    readonly Lock _lock = new();
     readonly BehaviorSubject<bool> _onAppServer = new(false);
 
     IReadOnlyList<DaemonInfo> _daemons = [];
@@ -360,10 +360,10 @@ public sealed class AgentDirectory : IAgentDirectory, IDisposable {
     readonly Dictionary<string, RepoIdentity> _repoByPath = new(StringComparer.Ordinal);
 
     RepoIdentity RepoFor(string? repoPath) {
-        if (repoPath is not { Length: > 0 } path) return RepoIdentity.NoRepository;
-        if (_repoByPath.TryGetValue(path, out var cached)) return cached;
-        var resolved = _repoIdentity.ForLocalRoot(PlatformPaths.Normalize(_resolveLocalRepoRoot(path)));
-        _repoByPath[path] = resolved;
+        if (repoPath is not { Length: > 0 }) return RepoIdentity.NoRepository;
+        if (_repoByPath.TryGetValue(repoPath, out var cached)) return cached;
+        var resolved = _repoIdentity.ForLocalRoot(PlatformPaths.Normalize(_resolveLocalRepoRoot(repoPath)));
+        _repoByPath[repoPath] = resolved;
         return resolved;
     }
 

@@ -56,8 +56,6 @@ internal static class DaemonStatusValidator {
 /// StatusSubscribe → snapshot stream, reconnecting with backoff. All failure is DATA (the
 /// event stream); only cancellation ends the enumeration.
 public sealed class LocalControlClient(DaemonStore store, string daemonName, TimeProvider time) {
-    readonly TimeProvider _time = time;
-
     // Internal test seams: production always runs these defaults, so no public validation
     // contract exists — an invalid value is a test-authoring bug.
     internal TimeSpan[] RetryDelays { get; set; } = [
@@ -103,7 +101,7 @@ public sealed class LocalControlClient(DaemonStore store, string daemonName, Tim
         async Task<bool> WaitBackoffAsync() {
             var delay = RetryDelays[Math.Min(attempt, RetryDelays.Length - 1)];
             attempt++;
-            try { await Task.Delay(delay, _time, ct); return true; }
+            try { await Task.Delay(delay, time, ct); return true; }
             catch (OperationCanceledException) { return false; }
         }
 
@@ -121,7 +119,7 @@ public sealed class LocalControlClient(DaemonStore store, string daemonName, Tim
                     last       = null;
                     yield return new LocalControlEvent.Connecting();
                 }
-                try { await Task.Delay(StartingRetryDelay, _time, ct); } catch (OperationCanceledException) { yield break; }
+                try { await Task.Delay(StartingRetryDelay, time, ct); } catch (OperationCanceledException) { yield break; }
                 continue;
             }
 
@@ -199,7 +197,7 @@ public sealed class LocalControlClient(DaemonStore store, string daemonName, Tim
             IReadOnlyList<string> caps;
             await using (var helloConn = await DialAsync(ct)) {
                 await FrameCodec.WriteAsync(helloConn, new LocalFrame(FrameType.Hello) { Text = AcceptsStartingHello }, ct);
-                using var helloTimeoutCts = new CancellationTokenSource(HelloReplyTimeout, _time);
+                using var helloTimeoutCts = new CancellationTokenSource(HelloReplyTimeout, time);
                 using var helloLinkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct, helloTimeoutCts.Token);
                 var reply = await FrameCodec.ReadAsync(helloConn, helloLinkedCts.Token);
                 if (reply is null) return CycleOutcome.Failed(Incompat);            // hello-then-EOF heuristic
@@ -252,7 +250,7 @@ public sealed class LocalControlClient(DaemonStore store, string daemonName, Tim
     async Task<NetworkStream> DialAsync(CancellationToken ct) {
         var sock = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
         try {
-            using var timeoutCts = new CancellationTokenSource(ConnectTimeout, _time);
+            using var timeoutCts = new CancellationTokenSource(ConnectTimeout, time);
             using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct, timeoutCts.Token);
             await sock.ConnectAsync(new UnixDomainSocketEndPoint(store.SocketPath(daemonName)), linkedCts.Token);
             return new NetworkStream(sock, ownsSocket: true);
@@ -264,7 +262,7 @@ public sealed class LocalControlClient(DaemonStore store, string daemonName, Tim
     /// See <see cref="DialAsync"/> for why the timeout is a linked token, not WaitAsync.
     async Task<(DaemonStatusDto? Snapshot, string? Reason)> ReadSnapshotAsync(
             NetworkStream s, TimeSpan? timeout, CancellationToken ct) {
-        using var timeoutCts = timeout is { } t ? new CancellationTokenSource(t, _time) : null;
+        using var timeoutCts = timeout is { } t ? new CancellationTokenSource(t, time) : null;
         using var linkedCts = timeoutCts is null ? null : CancellationTokenSource.CreateLinkedTokenSource(ct, timeoutCts.Token);
         try {
             var frame = await FrameCodec.ReadAsync(s, linkedCts?.Token ?? ct);

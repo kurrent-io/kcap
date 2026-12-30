@@ -64,7 +64,7 @@ public sealed class StructuredTooltip : AvaloniaObject, IDisposable {
 
     void OnKeyDown(object? sender, KeyEventArgs e) {
         if (!_target.IsFocused) return;
-        if (e.Key == Key.F1 && e.KeyModifiers == KeyModifiers.Shift) {
+        if (e is { Key: Key.F1, KeyModifiers: KeyModifiers.Shift }) {
             ToolTip.SetIsOpen(_target, false);
             _keyboardPlacement = _target.SetValue(ToolTip.PlacementProperty, PlacementMode.Bottom, BindingPriority.Animation);
             ToolTip.SetIsOpen(_target, true);

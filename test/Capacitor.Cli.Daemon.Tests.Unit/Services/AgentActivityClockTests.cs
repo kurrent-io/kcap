@@ -463,7 +463,7 @@ public class ActivityClockTurnAndEnvelopeWiringTests {
     static readonly TimeSpan HangGuard = TimeSpan.FromSeconds(5);
 
     sealed class FakeAcpProcess : IAcpProcess {
-        public int  Pid       { get; } = 4242;
+        public int  Pid       => 4242;
         public bool HasExited { get; private set; }
         public int? ExitCode  { get; private set; }
 

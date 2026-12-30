@@ -188,7 +188,7 @@
                         </MultiBinding>
                     </views:AppIcon.IsVisible>
                 </views:AppIcon>
-                <views:AppIcon Kind="CircleAlert" Size="12" Foreground="{StaticResource KcapDangerBrush}"
+                <views:AppIcon Kind="CircleExclamationPoint" Size="12" Foreground="{StaticResource KcapDangerBrush}"
                                ToolTip.Tip="{Binding Note}" AutomationProperties.Name="{Binding Note}" IsVisible="{Binding NoteIsError}" />
             </Panel>
         </StackPanel>

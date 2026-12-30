@@ -11,11 +11,13 @@
         <ProjectReference Include="..\Capacitor.Cli.Core\Capacitor.Cli.Core.csproj" />
     </ItemGroup>
     <ItemGroup>
-        <!-- Both providers and no bundle: the daemon picks one per platform, and the CLI adds the e_sqlite3 bundle
-             itself. Neither ships a native engine from here. -->
+        <!-- Both providers and no bundle, whose initializer would choose the engine ahead of SqliteEngine. -->
+        <PackageReference Include="Eventuous.Sqlite" />
         <PackageReference Include="Microsoft.Data.Sqlite.Core" />
         <PackageReference Include="SQLitePCLRaw.core" />
         <PackageReference Include="SQLitePCLRaw.provider.e_sqlite3" />
         <PackageReference Include="SQLitePCLRaw.provider.sqlite3" />
+        <!-- The native e_sqlite3, which every executable built on this project carries beside it. macOS runs its own. -->
+        <PackageReference Include="SQLite" Condition="!$([MSBuild]::IsOSPlatform('OSX'))" />
     </ItemGroup>
 </Project>

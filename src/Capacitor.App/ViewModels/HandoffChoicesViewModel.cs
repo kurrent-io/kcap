@@ -12,7 +12,7 @@ using ReactiveUI.Reactive;
 
 namespace Capacitor.App.ViewModels;
 
-/// The hand-off strip's chips. A hand-off always launches on this machine's daemon, so the agents,
+/// The hand-off's chips. A hand-off always launches on this machine's daemon, so the agents,
 /// models and accounts are the local daemon's. An account picked here is remembered beside the
 /// launcher's, under the checkout the hand-off starts in.
 public sealed class HandoffChoicesViewModel : ReactiveObject, ILaunchChoices, IDisposable {
@@ -272,9 +272,9 @@ public sealed class HandoffChoicesViewModel : ReactiveObject, ILaunchChoices, ID
     /// The checkout the hand-off would start in, which the remembered account is read under. A pick
     /// made before it was found is the person's choice for it too.
     public void SetRepository(string? repoPath) {
-        if (repoPath is not { Length: > 0 } path || PlatformPaths.Comparer.Equals(path, RepoPath)) return;
-        RepoPath = path;
-        _accounts.EnterTarget(path, SelectedVendor, remote: false);
+        if (repoPath is not { Length: > 0 } || PlatformPaths.Comparer.Equals(repoPath, RepoPath)) return;
+        RepoPath = repoPath;
+        _accounts.EnterTarget(repoPath, SelectedVendor, remote: false);
         if (_picked is { } picked) _accounts.Pick(picked.Id);
         else ReapplyRestored();
     }
@@ -367,8 +367,10 @@ public sealed class HandoffChoicesViewModel : ReactiveObject, ILaunchChoices, ID
     }
 
     void Revalidate(IReadOnlyList<HarnessOption> options) {
-        var current = options.FirstOrDefault(o => string.Equals(o.Vendor, SelectedVendor, StringComparison.OrdinalIgnoreCase));
-        if (current is { Available: true }) return;
+        if (HostedHarnessCatalog.OptionFor(options, SelectedVendor) is { Available: true } current) {
+            SetVendor(current.Vendor);
+            return;
+        }
         SetVendor(options.Any(o => o is { Available: true, Vendor: HomeViewModel.DefaultVendor })
             ? HomeViewModel.DefaultVendor
             : options.FirstOrDefault(o => o.Available)?.Vendor ?? HomeViewModel.DefaultVendor);

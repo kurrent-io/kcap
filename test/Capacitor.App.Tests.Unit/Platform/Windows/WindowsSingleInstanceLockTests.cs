@@ -98,9 +98,9 @@ public class WindowsSingleInstanceLockTests {
         });
         held.Wait();
 
-        using (var first = new System.IO.Pipes.NamedPipeClientStream(".", $"{name}.links", System.IO.Pipes.PipeDirection.Out)) {
+        await using (var first = new System.IO.Pipes.NamedPipeClientStream(".", $"{name}.links", System.IO.Pipes.PipeDirection.Out)) {
             first.Connect(5000);
-            using (var second = new System.IO.Pipes.NamedPipeClientStream(".", $"{name}.links", System.IO.Pipes.PipeDirection.Out)) {
+            await using (var second = new System.IO.Pipes.NamedPipeClientStream(".", $"{name}.links", System.IO.Pipes.PipeDirection.Out)) {
                 second.Connect(5000);
                 second.Write("kcap://agents/second"u8);
             }

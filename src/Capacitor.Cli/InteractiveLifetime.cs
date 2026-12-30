@@ -126,7 +126,7 @@ static class InteractiveLifetime {
     // Test seam; Environment.Exit in production.
     internal static Action<int> Exit = Environment.Exit;
 
-    static readonly object DeferralLock = new();
+    static readonly Lock DeferralLock = new();
     static Deferral?       _live;
 
     /// <summary>

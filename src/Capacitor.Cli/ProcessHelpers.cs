@@ -1,3 +1,4 @@
+using Capacitor.Cli.Core.Harness.Kiro;
 using Capacitor.Cli.Core.Processes;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -565,6 +566,55 @@ static partial class ProcessHelpers {
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// The process a Kiro session ends with: the nearest <c>kiro-cli</c> or Kiro Crew gateway on the chain from
+    /// <paramref name="startPid"/>, or null. Crew runs its hooks under a sandbox wrapper that exits with the hook, so
+    /// the process-group fallback lands on that wrapper wherever Crew makes it a group leader.
+    /// </summary>
+    internal static int? ResolveKiroHostPid(
+            int                                                 startPid,
+            Func<int, (int ppid, IReadOnlyList<string> names)?> lookup,
+            Func<int, IReadOnlyList<string>>                    argvOf,
+            int                                                 maxHops = 16
+        ) {
+        var pid = startPid;
+
+        for (var hop = 0; hop < maxHops && pid > 1; hop++) {
+            if (lookup(pid) is not { } info) return null;
+            if (info.names.Any(name => AgentProcessNames.Matches(name, "kiro")) || KiroCrewGateway.Is(argvOf(pid))) return pid;
+
+            pid = info.ppid;
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// The process a Kiro hook's watcher follows: see <see cref="ResolveKiroHostPid"/>. Kept apart from
+    /// <see cref="GetCodingAgentPid(string?, bool)"/> because the gateway hosts every Crew chat, and a claim on it
+    /// would hand them all to whichever session ran a hook last.
+    /// </summary>
+    public static int? GetKiroHostPid(bool allowFallback) =>
+        GetParentPid() is { } parent && ResolveKiroHostPid(parent, GetProcessInfo, GetProcessArgs) is { } host
+            ? host
+            : GetCodingAgentPid("kiro", allowFallback);
+
+    /// <summary>The arguments of <paramref name="pid"/>, empty when they cannot be read.</summary>
+    static IReadOnlyList<string> GetProcessArgs(int pid) {
+        if (pid <= 0) return [];
+        if (OperatingSystem.IsMacOS()) return ProcessArgs.Read(pid) ?? [];
+        if (!OperatingSystem.IsWindows()) return ReadArgvLinux(pid);
+
+        var handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, (uint)pid);
+        if (handle == 0) return [];
+
+        try {
+            return SplitWindowsCommandLine(QueryCommandLine(handle));
+        } finally {
+            CloseHandle(handle);
+        }
     }
 
     /// <summary>The Copilot process above this one, or null: see <see cref="ResolveCopilotHostPid"/>.</summary>

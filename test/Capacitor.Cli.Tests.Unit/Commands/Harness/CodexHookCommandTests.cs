@@ -868,7 +868,7 @@ public class CodexHookCommandTests : IDisposable {
 
     [Test]
     public async Task Bridge_payload_adds_agent_id_beside_the_hooks_own_cwd() {
-        var node = System.Text.Json.Nodes.JsonNode.Parse("""{"session_id":"abc","cwd":"/repo","tool_name":"shell","tool_input":{"command":"ls"}}""")!;
+        var node = JsonNode.Parse("""{"session_id":"abc","cwd":"/repo","tool_name":"shell","tool_input":{"command":"ls"}}""")!;
         var bridge = CodexHookCommand.BuildBridgePayload(node, "agent-1");
         await Assert.That(bridge["agent_id"]!.GetValue<string>()).IsEqualTo("agent-1");
         await Assert.That(bridge["cwd"]!.GetValue<string>()).IsEqualTo("/repo");
@@ -882,7 +882,7 @@ public class CodexHookCommandTests : IDisposable {
     [Arguments("agent-1")]
     [Arguments(null)]
     public async Task Bridge_payload_carries_a_subagents_agent_id_as_its_subagent_id(string? hostedId) {
-        var node = System.Text.Json.Nodes.JsonNode.Parse("""{"session_id":"abc","agent_id":"01a15350-0841-7c70-95e8-30667b7a04b9","agent_type":"default","tool_name":"Bash","tool_input":{"command":"ls"}}""")!;
+        var node = JsonNode.Parse("""{"session_id":"abc","agent_id":"01a15350-0841-7c70-95e8-30667b7a04b9","agent_type":"default","tool_name":"Bash","tool_input":{"command":"ls"}}""")!;
         var bridge = CodexHookCommand.BuildBridgePayload(node, hostedId);
         await Assert.That(bridge["subagent_id"]!.GetValue<string>()).IsEqualTo("01a1535008417c7095e830667b7a04b9");
         await Assert.That(bridge["agent_id"]?.GetValue<string>()).IsEqualTo(hostedId);

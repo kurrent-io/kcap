@@ -13,9 +13,9 @@ public partial class ChatTabViewModelTests {
     const string ScheduleResultLine = """{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tw","content":"wakeup_id: x\nfire_at: y\nScheduled."}]}}""";
 
     sealed class WakeUpRig : IDisposable {
-        public FakeAgentDirectory Directory { get; } = new();
+        FakeAgentDirectory Directory { get; } = new();
         public FakeWakeUpSource Source { get; } = new();
-        public FakeTimeProvider StoreTime { get; } = new();
+        FakeTimeProvider StoreTime { get; } = new();
         public BehaviorSubject<string?> SessionId { get; } = new("s1");
         public PendingWakeUps Store { get; }
         public Harness H { get; }

@@ -6,7 +6,7 @@ using TUnit.Core.Enums;
 
 namespace Capacitor.Cli.Daemon.Tests.Unit.Services;
 
-[NotInParallel, RunOn(OS.MacOs | OS.Linux)]
+[NotInParallel, RunOn(OS.MacOS | OS.Linux)]
 public class AgentPathEnvironmentTests {
     [TempDir] public required TempDir Tmp { get; init; }
 
@@ -111,7 +111,7 @@ public class AgentPathEnvironmentTests {
         await Assert.That(launched.Stdout).IsEqualTo("launched-with-current-path");
     }
 
-    [Test, RunOn(OS.MacOs)]
+    [Test, RunOn(OS.MacOS)]
     public async Task Real_login_shell_reloads_startup_files_without_retaining_removed_directories() {
         using var path = EnvScope.Exclusive("PATH", "/usr/bin:/bin");
         using var shell = EnvScope.Exclusive("SHELL", "/bin/zsh");

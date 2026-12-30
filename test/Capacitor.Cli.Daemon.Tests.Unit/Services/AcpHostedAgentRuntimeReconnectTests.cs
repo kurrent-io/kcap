@@ -96,7 +96,7 @@ public class AcpHostedAgentRuntimeReconnectTests {
         public Action<FakeAcpAgent, int>? ConfigureCandidate { get; set; }
 
         readonly List<Task> _fakeLoops = [];
-        readonly object     _envelopeLock = new();
+        readonly Lock       _envelopeLock = new();
         Task _envelopeDrain = Task.CompletedTask;
 
         public Harness(bool withSupport = true, bool refuseOriginalTermination = false, int maxResumes = 5) {
@@ -593,6 +593,11 @@ public class AcpHostedAgentRuntimeReconnectTests {
         h.CrashOriginal();
         await Harness.PollUntilAsync(() => h.EnvelopeSnapshot().Any(e => e.Kind == AcpEventKind.SystemNote));
 
+        // The note precedes the reopen, and a crash between the two joins the first incident without counting
+        // against the cap. Only a reopened runtime delivers a prompt.
+        await h.Runtime.SendUserInputAsync("after-resume").WaitAsync(HangGuard);
+        await Harness.PollUntilAsync(() => h.Incarnations[1].Fake.ReceivedCalls.Any(c => c.Method == "session/prompt"));
+
         var terminal = h.RuntimeTerminalAsync();
 
         // The second crash exceeds the cap: finalize, no second resume.
@@ -741,14 +746,20 @@ public class AcpHostedAgentRuntimeReconnectTests {
     [Test]
     public async Task Held_turn_ack_resolves_on_resumed_delivery() {
         await using var h = new Harness();
+        var resume = new TaskCompletionSource();
+        h.ConfigureCandidate = (fake, _) => fake.HoldInitializeResponse = resume;
         await h.StartAsync();
 
+        // A send that beats the runtime to the crash is written to the dead child and acked, never resent; only a
+        // spawned candidate shows the incident is open.
         h.CrashOriginal();
+        await Harness.PollUntilAsync(() => h.CandidateSpawns >= 1);
 
-        // Enqueue while the incident is in flight: the turn parks (pre-gate admission) and its
-        // write-ack resolves only on the successful post-resume write.
+        // The turn parks (pre-gate admission) and its write-ack resolves only on the successful post-resume write.
         var ack = h.Runtime.SendUserInputAndWaitForWriteAsync("parked-during-reconnect");
+        await Assert.That(ack.IsCompleted).IsFalse();
 
+        resume.SetResult();
         await ack.WaitAsync(HangGuard);
 
         await Harness.PollUntilAsync(() => h.CandidateSpawns >= 1 && h.Incarnations[1].Fake.ReceivedCalls.Any(c =>

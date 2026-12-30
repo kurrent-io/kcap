@@ -7,7 +7,6 @@ namespace Capacitor.Cli.Core.PullRequests.Readers;
 public sealed class PullRequestReaderRegistry(IPullRequestSource sessionLinks, IReadOnlyList<IPullRequestReaderProvider> providers, TimeProvider time)
         : IPullRequestSource, IPullRequestReaders {
     readonly Lock _lock = new();
-    readonly TimeProvider _time = time;
     readonly Dictionary<string, (PullRequestRepository? Repository, string? Branch, string? SubjectKey, string? ProviderName)> _sessions = new(StringComparer.Ordinal);
     PullRequestReaderStatus[] _statuses = [.. providers.Select(_ => new PullRequestReaderStatus(PullRequestReaderStatusKind.Failed, "not_probed"))];
 
@@ -52,7 +51,7 @@ public sealed class PullRequestReaderRegistry(IPullRequestSource sessionLinks, I
             if (context is { Repository: { } fallbackRepository, Branch: { Length: > 0 } fallbackBranch }
                     && Ready().FirstOrDefault(provider => provider.Serves(fallbackRepository.Provider, fallbackRepository.Host)) is { } fallbackProvider) {
                 var discovered = Lowered(await fallbackProvider.DiscoverAsync(fallbackRepository, fallbackBranch, ct).ConfigureAwait(false));
-                if (discovered.Count > 0) return new(PullRequestReadKind.Ready, MergeAndOrder(discovered), FetchedAt: _time.GetUtcNow().UtcDateTime);
+                if (discovered.Count > 0) return new(PullRequestReadKind.Ready, MergeAndOrder(discovered), FetchedAt: time.GetUtcNow().UtcDateTime);
             }
             return links;
         }

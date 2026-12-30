@@ -1,3 +1,4 @@
+using System.Globalization;
 using Capacitor.Cli.Recording;
 using System.Collections.Frozen;
 using System.Net;
@@ -1197,7 +1198,7 @@ static class SessionImporter {
     static DateTimeOffset? ReadTimestamp(string line) {
         try {
             using var doc = JsonDocument.Parse(line);
-            return DateTimeOffset.TryParse(doc.RootElement.Str("timestamp"), out var timestamp) ? timestamp : null;
+            return DateTimeOffset.TryParse(doc.RootElement.Str("timestamp"), CultureInfo.InvariantCulture, DateTimeStyles.None, out var timestamp) ? timestamp : null;
         } catch (JsonException) {
             return null;
         }

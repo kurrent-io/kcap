@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Capacitor.Cli.Core.Harness;
@@ -45,7 +46,7 @@ public static class ImportDiscoveryRender {
                     WindowsOf(summary, r.SessionsByWindow), VendorsOf(summary, r.ByVendor ?? [])))],
                 summary.UnmatchedCount,
                 [.. summary.ByWindow.Select(w => new ImportDiscoveryWindowJson(
-                    w.Since?.ToString("yyyy-MM-dd"), w.SessionCount))],
+                    w.Since?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), w.SessionCount))],
                 [.. summary.UnmatchedFolders.Select(f => new ImportDiscoveryFolderJson(
                     f.Folder, f.Sessions,
                     f.Folder is { } named && summary.UnmatchedFolderWindows.TryGetValue(named, out var windows)
@@ -66,13 +67,13 @@ public static class ImportDiscoveryRender {
     static IReadOnlyList<ImportDiscoveryWindowJson> WindowsOf(
             ImportDiscoverySummary summary, IReadOnlyDictionary<string, int> sessionsByWindow) =>
         [.. summary.ByWindow.Select(w => new ImportDiscoveryWindowJson(
-            w.Since?.ToString("yyyy-MM-dd"), sessionsByWindow.GetValueOrDefault(w.Key)))];
+            w.Since?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), sessionsByWindow.GetValueOrDefault(w.Key)))];
 
     public static string ToText(ImportDiscoverySummary summary) {
         var lines = new List<string> { "Discovered sessions:" };
 
         foreach (var r in summary.Repos) {
-            var last = r.LastSessionAt is { } at ? at.UtcDateTime.ToString("yyyy-MM-dd") : "unknown";
+            var last = r.LastSessionAt is { } at ? at.UtcDateTime.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) : "unknown";
 
             lines.Add($"  {r.Owner}/{r.Name}  {r.SessionCount} session{(r.SessionCount == 1 ? "" : "s")}, last {last}");
         }

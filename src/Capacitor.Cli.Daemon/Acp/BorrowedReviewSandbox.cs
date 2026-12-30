@@ -128,5 +128,5 @@ internal static class BorrowedReviewSandbox {
     // that daemon-owned paths are always tame.
     static string Subpath(string path) => $"(subpath \"{Escape(path)}\")";
     static string Literal(string path) => $"(literal \"{Escape(path)}\")";
-    static string Escape(string path)  => path.Replace("\\", "\\\\").Replace("\"", "\\\"");
+    static string Escape(string path)  => path.Replace("\\", @"\\").Replace("\"", "\\\"");
 }

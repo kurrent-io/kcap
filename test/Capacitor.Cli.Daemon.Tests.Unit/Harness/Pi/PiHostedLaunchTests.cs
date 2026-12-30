@@ -259,6 +259,7 @@ public class PiHostedLaunchTests {
             () => factory.StartAsync(Ctx(work: WorkLocation.BorrowedCwd), CancellationToken.None));
 
         await Assert.That(ex!.Message).Contains("pi_requires_owned_worktree");
+        await Assert.That(factory.RequiresOwnedWorktree).IsTrue();
     }
 
     // ── StartAsync: the happy path against a fake process ──
@@ -274,12 +275,13 @@ public class PiHostedLaunchTests {
         public int?    ExitCode    => null;
         public string? Diagnostics => null;
 
-        public List<string> Written { get; } = [];
+        // The launch writes its prompt while the pump writes the command listing.
+        public System.Collections.Concurrent.ConcurrentQueue<string> Written { get; } = [];
 
         public IAsyncEnumerable<string> ReadLinesAsync(CancellationToken ct) => _lines.Reader.ReadAllAsync(ct);
 
         public Task WriteLineAsync(string json, CancellationToken ct) {
-            Written.Add(json);
+            Written.Enqueue(json);
 
             // Answer the handshake's get_state with a fixed session id the instant it's sent, so the
             // ready barrier resolves without any real child process.

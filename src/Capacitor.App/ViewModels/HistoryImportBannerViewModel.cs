@@ -26,7 +26,7 @@ public sealed class HistoryImportBannerViewModel : ReactiveObject {
 
     public bool IsVisible => !_run.BannerDismissed;
     public bool Running => _run.Running;
-    public bool CanCancel => _run.Running && !_run.CancelRequested;
+    public bool CanCancel => _run is { Running: true, CancelRequested: false };
     /// Hiding a running import must not read as stopping it.
     public string DismissLabel => Running ? "Hide" : "Dismiss";
     public string DismissAccessibleName => Running ? "Hide history import status" : "Dismiss history import status";
@@ -44,7 +44,7 @@ public sealed class HistoryImportBannerViewModel : ReactiveObject {
     public string Status => $"{Headline} · {Detail}";
     public double Progress => _run.Progress;
     public LucideIconKind Icon => Running ? LucideIconKind.LoaderCircle
-        : _run.State is ImportRunState.Failed or ImportRunState.Cancelled ? LucideIconKind.CircleAlert
+        : _run.State is ImportRunState.Failed or ImportRunState.Cancelled ? LucideIconKind.CircleExclamationPoint
         : LucideIconKind.Check;
     public ReactiveCommand<Unit, Unit> DismissCommand { get; }
     public ReactiveCommand<Unit, Unit> CancelCommand { get; }

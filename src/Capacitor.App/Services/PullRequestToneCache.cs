@@ -11,9 +11,10 @@ using DynamicData;
 namespace Capacitor.App.Services;
 
 /// The PR tone of every listed session, keyed by session id. A row whose listing carried its PR
-/// links is marked from the row and never read here; any other the rail shows is read on a slow
-/// cadence through the same links-then-overview path the open workspace uses. A session without a
-/// tone is absent rather than mapped to None, so consumers can test membership.
+/// links is marked from the row, and only the PRs it lists without a state are read here; any other
+/// row the rail shows is read on a slow cadence through the same links-then-overview path the open
+/// workspace uses. A session without a tone is absent rather than mapped to None, so consumers can
+/// test membership.
 ///
 /// A read's titles show only within its access window; past it the summary keeps each PR's number
 /// and lifecycle, which the tone already reveals. Renewing the window instead would re-read every
@@ -42,6 +43,17 @@ public sealed class PullRequestToneCache : IDisposable {
         public long?                   ReadAt;
         /// Every PR the last read revealed is merged or closed.
         public bool                    Settled;
+        /// The PRs the session's row lists, or null when its row carried no listing.
+        public IReadOnlyList<ListedItem>? Listed;
+        /// The listed PRs the server has no state for and a reader could supply one.
+        public IReadOnlyList<PullRequestSubjectDto> Missing = [];
+        /// States read here for <see cref="Missing"/> PRs, as the listing words them.
+        public readonly Dictionary<PullRequestSubjectDto, string> Filled = [];
+
+        /// A merge is final; every other state a listing left out can still change.
+        public bool IsUnresolved(PullRequestSubjectDto subject) => Filled.GetValueOrDefault(subject) != "merged";
+
+        public string? StateOf(ListedItem item) => HasState(item) ? item.State : Filled.GetValueOrDefault(item.Subject);
 
         public void DropSummary() {
             Summary = null;
@@ -49,11 +61,15 @@ public sealed class PullRequestToneCache : IDisposable {
         }
     }
 
+    sealed record ListedItem(PullRequestSubjectDto Subject, string? Title, string? State);
+
+    static bool HasState(ListedItem item) => ListedTone(item.State) != PullRequestTone.None;
+
     readonly IPullRequestSource _source;
     readonly TimeProvider _time;
     readonly TimeSpan _refreshEvery;
     readonly TimeSpan _endedRefreshEvery;
-    readonly object _lock = new();
+    readonly Lock _lock = new();
     readonly Dictionary<string, Entry> _entries = new(StringComparer.Ordinal);
     /// Outlives a removed entry: a session listed again waits for the read it still has in flight.
     readonly HashSet<string> _inFlight = new(StringComparer.Ordinal);
@@ -63,7 +79,7 @@ public sealed class PullRequestToneCache : IDisposable {
     readonly CompositeDisposable _subscriptions = new();
     readonly CancellationTokenSource _cancel = new();
     readonly ITimer _timer;
-    /// The sessions read here; a listed session is never among them.
+    /// The sessions read here. A listed one among them is due only while its listing lacks a state.
     IReadOnlySet<string> _sessions = FrozenSet<string>.Empty;
     /// Those plus the ones the rail hides, whose entries are kept so a row shown again keeps its
     /// chip and its cadence.
@@ -99,12 +115,11 @@ public sealed class PullRequestToneCache : IDisposable {
                 Polled: rows.Where(r => r.SessionId is { Length: > 0 } && Polled(r, localOnAppServer)).ToList(),
                 IsShown: isShown))
             .Subscribe(next => {
-                var kept = next.Polled.Where(r => !next.Listed.ContainsKey(r.SessionId!)).ToList();
-                var rows = kept.Where(next.IsShown).ToList();
+                var rows = next.Polled.Where(next.IsShown).ToList();
                 lock (_lock) {
                     _listed = next.Listed;
                     MarkListed();
-                    _kept = kept.Select(r => r.SessionId!).ToFrozenSet(StringComparer.Ordinal);
+                    _kept = next.Polled.Select(r => r.SessionId!).ToFrozenSet(StringComparer.Ordinal);
                     _sessions = rows.Select(r => r.SessionId!).ToFrozenSet(StringComparer.Ordinal);
                     _slowSessions = rows.Where(r => r.Origin == AgentOrigin.Server).Select(r => r.SessionId!)
                         .Except(rows.Where(r => r.Origin != AgentOrigin.Server).Select(r => r.SessionId!))
@@ -163,8 +178,11 @@ public sealed class PullRequestToneCache : IDisposable {
 
     TimeSpan CadenceFor(string session) => _slowSessions.Contains(session) ? _endedRefreshEvery : _refreshEvery;
 
-    bool Due(string session, Entry entry, long stamp) => entry.ReadAt is not { } at
-        || (!(entry.Settled && _endedSessions.Contains(session)) && _time.GetElapsedTime(at, stamp) >= CadenceFor(session));
+    /// Under the lock. A listed session whose every PR has a final or a listed state has nothing to read.
+    static bool NothingToRead(Entry entry) => entry.Listed is not null && !entry.Missing.Any(entry.IsUnresolved);
+
+    bool Due(string session, Entry entry, long stamp) => !NothingToRead(entry) && (entry.ReadAt is not { } at
+        || (!(entry.Settled && _endedSessions.Contains(session)) && _time.GetElapsedTime(at, stamp) >= CadenceFor(session)));
 
     /// The entry a read started at <paramref name="version"/> may still write to, or null when that read is stale.
     Entry? LiveEntry(string session, long version) =>
@@ -258,7 +276,7 @@ public sealed class PullRequestToneCache : IDisposable {
         else
             foreach (var session in _sessions) {
                 var entry = _entries[session];
-                if (_inFlight.Contains(session) || entry.ReadAt is not { } at || entry.Settled && _endedSessions.Contains(session)) continue;
+                if (_inFlight.Contains(session) || NothingToRead(entry) || entry.ReadAt is not { } at || entry.Settled && _endedSessions.Contains(session)) continue;
                 var remaining = CadenceFor(session) - _time.GetElapsedTime(at, stamp);
                 if (remaining > TimeSpan.Zero) Consider(remaining);
             }
@@ -269,33 +287,59 @@ public sealed class PullRequestToneCache : IDisposable {
         _timer.Change(wait, Timeout.InfiniteTimeSpan);
     }
 
-    /// Under the lock. The listing's record has no access window, so its mark stands until the row
-    /// changes; a read still in flight for a session that became listed publishes nothing.
+    /// Under the lock. Rows re-emit whenever any session changes, so only a session becoming listed
+    /// or ceasing to be invalidates its read in flight: a listed session's read fills in one PR at a
+    /// time and stays good whatever else the listing says.
     void MarkListed() {
         var changed = false;
+        foreach (var (session, entry) in _entries) {
+            if (entry.Listed is null || _listed.ContainsKey(session)) continue;
+            entry.Version = ++_nextVersion;
+            entry.Listed  = null;
+            entry.Missing = [];
+            entry.Filled.Clear();
+            entry.ReadAt  = null;
+            entry.Settled = false;
+        }
         foreach (var (session, listed) in _listed) {
             var entry = EntryFor(session);
-            if (_inFlight.Contains(session)) entry.Version = ++_nextVersion;
-            var items = (listed.Items ?? [])
-                .Select(pr => (Subject: ListedPullRequest.Subject(pr), PullRequest: pr))
-                .Where(pr => PullRequestWire.ValidSubject(pr.Subject))
-                .DistinctBy(pr => pr.Subject).ToList();
-            var tone = PullRequestTones.Strongest(items.Select(pr => ListedTone(pr.PullRequest.State)));
-            RailPullRequestSummary? summary = items.Count == 0 ? null : new(items.Select(pr => new RailPullRequestMenuItem(
-                pr.Subject, pr.PullRequest.Title, LifecycleLabel(pr.PullRequest.State))).ToArray());
-            var nextTone = tone == PullRequestTone.None ? null : (PullRequestTone?)tone;
-            if (entry.Access is not null || entry.Tone != nextTone
-                || (entry.Summary is null ? summary is not null : summary is null || !SameSummary(entry.Summary, summary))) {
+            if (entry.Listed is null) {
                 entry.Version = ++_nextVersion;
-                entry.Tone = nextTone;
-                entry.DropSummary();
-                entry.Summary = summary;
-                changed = true;
+                entry.Settled = false;
             }
+            entry.Listed = (listed.Items ?? [])
+                .Select(pr => new ListedItem(ListedPullRequest.Subject(pr), pr.Title, pr.State))
+                .Where(item => PullRequestWire.ValidSubject(item.Subject))
+                .DistinctBy(item => item.Subject).ToList();
+            var missing = entry.Listed.Where(item => !HasState(item) && item.Subject.Provider != "unknown")
+                .Select(item => item.Subject).ToList();
+            if (missing.Except(entry.Missing).Any()) {
+                entry.ReadAt  = null;
+                entry.Settled = false;
+            }
+            entry.Missing = missing;
+            foreach (var subject in entry.Filled.Keys.Except(missing).ToList())
+                if (entry.IsUnresolved(subject) || entry.Listed.All(item => item.Subject != subject)) entry.Filled.Remove(subject);
+            changed |= Mark(entry, entry.Listed);
         }
         if (!changed) return;
         Publish();
         PublishSummaries();
+    }
+
+    /// Under the lock. Whether the entry's mark changed. The listing's record has no access window, so
+    /// its mark stands until the row or a filled-in state changes.
+    static bool Mark(Entry entry, IReadOnlyList<ListedItem> listed) {
+        var tone = PullRequestTones.Strongest(listed.Select(item => ListedTone(entry.StateOf(item))));
+        var nextTone = tone == PullRequestTone.None ? null : (PullRequestTone?)tone;
+        RailPullRequestSummary? summary = listed.Count == 0 ? null : new(listed.Select(item => new RailPullRequestMenuItem(
+            item.Subject, item.Title, LifecycleLabel(entry.StateOf(item)))).ToArray());
+        if (entry.Access is null && entry.Tone == nextTone
+            && (entry.Summary is null ? summary is null : summary is not null && SameSummary(entry.Summary, summary))) return false;
+        entry.Tone = nextTone;
+        entry.DropSummary();
+        entry.Summary = summary;
+        return true;
     }
 
     /// The listing carries no checks or mergeability, so an open PR reads as an overview without them does.
@@ -329,10 +373,10 @@ public sealed class PullRequestToneCache : IDisposable {
     }
 
     /// A read in flight when another session was refused sends nothing more until the hold lapses,
-    /// and goes again whole after it.
+    /// and goes again whole after it. One whose session is not the viewer's to read any more stops too.
     bool Held(string session, long version) {
         lock (_lock) {
-            if (_time.GetUtcNow().UtcDateTime >= _heldUntil) return false;
+            if (_time.GetUtcNow().UtcDateTime >= _heldUntil && _kept.Contains(session)) return false;
             if (LiveEntry(session, version) is { } entry) entry.ReadAt = null;
             return true;
         }
@@ -349,6 +393,15 @@ public sealed class PullRequestToneCache : IDisposable {
             if (capability.Kind != PullRequestCapabilityKind.Supported) {
                 // Signed out, or a server without overviews, is a verdict; an unreachable one is not.
                 if (capability.Kind != PullRequestCapabilityKind.Unavailable) Clear(session, version);
+                return;
+            }
+            IReadOnlyList<PullRequestSubjectDto>? missing;
+            lock (_lock) {
+                if (LiveEntry(session, version) is not { } entry) return;
+                missing = entry.Listed is null ? null : entry.Missing.Where(entry.IsUnresolved).ToList();
+            }
+            if (missing is not null) {
+                await FillInAsync(session, version, missing, ct).ConfigureAwait(false);
                 return;
             }
             if (Held(session, version)) return;
@@ -392,6 +445,45 @@ public sealed class PullRequestToneCache : IDisposable {
         }
     }
 
+    /// Reads the states a listing left out. The listing has already shown these PRs, so a PR that
+    /// cannot be read stays with an unknown state rather than leaving the row.
+    async Task FillInAsync(string session, long version, IReadOnlyList<PullRequestSubjectDto> missing, CancellationToken ct) {
+        var missed = false;
+        foreach (var subject in missing) {
+            if (Held(session, version)) return;
+            lock (_lock) {
+                if (LiveEntry(session, version) is not { } live) return;
+                // The listing may have gained the state while the PRs before this one were read.
+                if (!live.Missing.Contains(subject)) continue;
+            }
+            var read = await _source.OverviewAsync(session, subject, ct).ConfigureAwait(false);
+            if (Refused(read) is { } until) {
+                Hold(session, version, until);
+                return;
+            }
+            var state = !read.CanReveal(_time) ? null
+                : read.Data is { Lifecycle: "open", IsDraft: true } ? "draft" : read.Data!.Lifecycle;
+            missed |= state is null;
+            if (state is not null || Revokes(read)) FillIn(session, version, subject, state);
+        }
+        lock (_lock) {
+            if (!missed && LiveEntry(session, version) is { } entry)
+                entry.Settled = entry.Missing.All(s => entry.Filled.GetValueOrDefault(s) is "merged" or "closed");
+        }
+    }
+
+    void FillIn(string session, long version, PullRequestSubjectDto subject, string? state) {
+        lock (_lock) {
+            // The listing may have gained the state, or dropped the PR, while it was being read.
+            if (LiveEntry(session, version) is not { Listed: { } listed } entry || !entry.Missing.Contains(subject)) return;
+            if (state is null) entry.Filled.Remove(subject);
+            else entry.Filled[subject] = state;
+            if (!Mark(entry, listed)) return;
+            Publish();
+            PublishSummaries();
+        }
+    }
+
     /// Every PR of the session read: its tone, and a summary held for as long as all of them stay revealable.
     void Settle(string session, long version, List<(PullRequestLinkDto Link, PullRequestRead<PullRequestOverviewDto> Read)> revealed) {
         lock (_lock) {
@@ -425,9 +517,15 @@ public sealed class PullRequestToneCache : IDisposable {
     void Clear(string session, long version) {
         lock (_lock) {
             if (LiveEntry(session, version) is not { } entry) return;
-            entry.Tone = null;
             entry.Settled = false;
-            entry.DropSummary();
+            if (entry.Listed is { } listed) {
+                // The listing itself is not in question, only the states read here.
+                entry.Filled.Clear();
+                Mark(entry, listed);
+            } else {
+                entry.Tone = null;
+                entry.DropSummary();
+            }
             Publish();
             PublishSummaries();
         }

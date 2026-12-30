@@ -263,7 +263,7 @@ public class AgentOrchestratorJournalTests {
     sealed class FailingWithCodexPreflightFactory : IHostedAgentRuntimeFactory {
         public string CliPath => "x"; public string Vendor => "cursor"; public bool SupportsUnattended => false;
         public TranscriptJournal? LastJournal { get; private set; }
-        public bool Opens { get; init; } = true;
+        bool Opens { get; init; } = true;
         public bool IsAvailable() => true;
         public Task<HostedRuntimeStart> StartAsync(RuntimeStartContext ctx, CancellationToken ct) {
             LastJournal = ctx.Journal;

@@ -76,7 +76,7 @@ public static class ContextPaneSizing {
         };
         content.HideRequested += (_, _) => {
             fit.Hidden();
-            if (panes is not null) panes.ContextCollapsed = true;
+            panes?.ContextCollapsed = true;
         };
         showButton.Click += (_, _) => {
             if (panes is null) return;

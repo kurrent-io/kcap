@@ -43,6 +43,8 @@ internal sealed class AntigravityRuntimeRouter(AntigravityHostedAgentRuntimeFact
 
     public bool BorrowedReviewRequiresIndependentSnapshot => Route.BorrowedReviewRequiresIndependentSnapshot;
 
+    public bool RequiresOwnedWorktree => Route.RequiresOwnedWorktree;
+
     public bool ReviewFlowRedirectsHome => Route.ReviewFlowRedirectsHome;
 
     public IReviewerModelResolver? ReviewerModelResolver => Route.ReviewerModelResolver;

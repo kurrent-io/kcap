@@ -5,53 +5,35 @@ using SQLitePCL;
 namespace Capacitor.Cli.Sqlite;
 
 /// <summary>
-/// The SQLite engine <c>kcap-daemon</c> runs, chosen once per process before its first connection and then frozen,
-/// so nothing that runs later can switch it under an open connection.
-///
-/// <para>On macOS it is the operating system's own library. The daemon is signed with the hardened runtime and no
-/// entitlements, so library validation refuses an e_sqlite3 that Apple did not sign and kcap's team did not either.
-/// Elsewhere it is e_sqlite3, resolved by <see cref="SqliteNativeResolver"/> as <c>kcap</c> resolves it.</para>
-///
-/// <para><c>kcap</c> must not call this: its e_sqlite3 bundle sets the provider on the first connection, and choosing
-/// here first would move it to another engine.</para>
+/// The SQLite engine of the process, chosen before its first connection and then frozen, so nothing that runs later can
+/// switch it under an open connection. On macOS it is the operating system's own library, which the hardened runtime's
+/// library validation admits. Elsewhere it is the e_sqlite3 shipped beside the binary.
 /// </summary>
 public static class SqliteEngine {
     const string SystemLibrary = "/usr/lib/libsqlite3.dylib";
 
-    // A failed load, off macOS usually a download the network refused, waits this long before the next attempt, so an
-    // offline daemon does not fetch on every read.
-    static readonly TimeSpan RetryGap = TimeSpan.FromMinutes(15);
-
     static readonly Lock Gate = new();
 
-    static bool            _chosen;
-    static bool            _systemResolverSet;
-    static DateTimeOffset? _retryAt;
+    static volatile bool _chosen;
+    static          bool _systemResolverSet;
 
-    /// <summary>Whether the engine is loaded. False when loading it failed: the caller reads nothing, and a later call
-    /// tries again once the retry gap has passed.</summary>
-    public static bool TryUsePlatformLibrary(TimeProvider time) {
+    /// <summary>Loads the engine unless it is loaded already. Call it before anything opens a connection.</summary>
+    /// <exception cref="DllNotFoundException">The library is missing or cannot be loaded.</exception>
+    public static void Use() {
+        if (_chosen) return;
+
         lock (Gate) {
-            if (_chosen) return true;
-            if (_retryAt is { } retryAt && time.GetUtcNow() < retryAt) return false;
+            if (_chosen) return;
 
-            try {
-                if (OperatingSystem.IsMacOS()) {
-                    UseSystemLibrary();
-                    raw.SetProvider(new SQLite3Provider_sqlite3());
-                } else {
-                    SqliteNativeResolver.Register();
-                    raw.SetProvider(new SQLite3Provider_e_sqlite3());
-                }
-
-                raw.FreezeProvider();
-
-                return _chosen = true;
-            } catch (Exception) {
-                _retryAt = time.GetUtcNow() + RetryGap;
-
-                return false;
+            if (OperatingSystem.IsMacOS()) {
+                UseSystemLibrary();
+                raw.SetProvider(new SQLite3Provider_sqlite3());
+            } else {
+                raw.SetProvider(new SQLite3Provider_e_sqlite3());
             }
+
+            raw.FreezeProvider();
+            _chosen = true;
         }
     }
 

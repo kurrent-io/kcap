@@ -57,7 +57,7 @@ public static class InputWire {
 
     /// STJ source-gen leaves a missing member null and `{}` decodes fine; emptiness is the handler's call.
     public static bool IsStructurallyValid(SendTextDto? dto) =>
-        dto is not null && dto.AgentId is not null && dto.Text is not null;
+        dto?.AgentId is not null && dto.Text is not null;
 
     public const int  MaxAttachmentsPerPrompt = 10;
     /// The server's own per-file cap.
@@ -67,7 +67,7 @@ public static class InputWire {
     public static bool IsValidAttachmentId(string? id) => id is { Length: 32 } && Guid.TryParseExact(id, "N", out _);
 
     public static bool IsStructurallyValid(SendTextWithAttachmentsDto? dto) =>
-        dto is not null && dto.AgentId is not null && dto.Text is not null && dto.AttachmentIds is not null;
+        dto?.AgentId is not null && dto.Text is not null && dto.AttachmentIds is not null;
 }
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.SnakeCaseLower)]

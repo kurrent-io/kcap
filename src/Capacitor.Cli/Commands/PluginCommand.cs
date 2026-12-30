@@ -48,6 +48,8 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
         var exit = args[1] switch {
             "install" => await Install(args),
             "remove"  => await Remove(args),
+            "install-recording" when RecordingTarget(args) => await Install(args),
+            "remove-recording" when RecordingTarget(args)  => await Remove(args),
             _         => PrintUsage()
         };
         return args.Contains("--strict-refresh") && _refreshFailed ? 1 : exit;
@@ -99,13 +101,12 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
 
     const string ToolsOnlyFlag = "--tools-only";
 
+    static bool RecordingTarget(string[] args) => args is [_, _, "--cursor" or "--grok"];
+
     Task<int> InstallHarness(string[] args) {
         if (args.Contains(ToolsOnlyFlag)) {
             if (args.Contains("--codex"))
                 return RefuseToolsOnlyAsync("Codex", "its hooks and skills install as one unit");
-
-            if (args.Contains("--grok"))
-                return RefuseToolsOnlyAsync("Grok Build", "kcap installs no tools for it; Grok Build loads the ones set up for Claude Code");
 
             if (!ExclusiveTargetFlags.Any(args.Contains))
                 return RefuseToolsOnlyAsync("Claude Code", "its MCP servers and skills ship inside the plugin that records sessions");
@@ -129,7 +130,7 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
     async Task<int> RefuseToolsOnlyAsync(string vendor, string reason) {
         await env.Stderr.WriteLineAsync(
             $"--tools-only is not supported for {vendor}: {reason}. "
-          + "It applies to --cursor, --copilot, --gemini, --kiro, --pi, --opencode, --antigravity, --mistral-vibe and --muse."
+          + "It applies to --cursor, --copilot, --gemini, --kiro, --pi, --opencode, --antigravity, --mistral-vibe, --grok and --muse."
         );
 
         return 1;
@@ -992,12 +993,14 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
             );
         }
 
+        if (args[1] == "install-recording") return 0;
+
         if (!args.Contains("--skip-cursor-mcp"))
             await RegisterCursorMcpServersAsync();
 
         await SharedSkillsAsync(HarnessId.Cursor, args, refreshOnly);
 
-        if (toolsOnly && !refreshOnly) await NoteCaptureSkippedAsync("Cursor");
+        if (toolsOnly && !refreshOnly) await NoteCaptureSkippedAsync(CursorHarness.Name);
 
         return 0;
     }
@@ -1049,9 +1052,8 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
             }
         }
 
-        // Cursor is user-scope only (no --project split like Codex), so the kcap MCP
-        // entries are always unregistered here, independent of whether hooks.json
-        // existed — the two files are unrelated on disk.
+        if (args[1] == "remove-recording") return hooksFailed ? 1 : 0;
+
         var mcpChange = HarnessMcpProjections.Cursor.Unregister(cursor.UserMcpJson, env.Home);
         var mcpFailed = mcpChange == JsonMcpConfigWriter.Change.Failed;
 
@@ -1650,7 +1652,7 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
             if (AgentsSkillsInstaller.IsInstalled(dir))
                 await env.Stdout.WriteLineAsync(
                     $"Agent skills kept ({dir}): still used by {ConsumerNames(release.Remaining)}. "
-                  + $"{HarnessRegistry.LabelOf(vendor)} reads the same shared folder, so it can still load them until the last integration using them is removed.");
+                  + $"{HarnessRegistry.NameOf(vendor)} reads the same shared folder, so it can still load them until the last integration using them is removed.");
 
             return release.Removal;
         }
@@ -1676,9 +1678,9 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
     }
 
     static string ConsumerNames(IEnumerable<string> consumers) =>
-        string.Join(", ", consumers.Select(c => HarnessNames.From(c) is { } id
-            ? HarnessRegistry.LabelOf(id)
-            : c == SharedSkillsConsumers.Explicit ? "the standalone `kcap plugin install --skills`" : c));
+        string.Join(", ", consumers.Select(c => HarnessId.From(c) is { } id
+            ? HarnessRegistry.NameOf(id)
+            : c == SharedSkillsConsumers.Explicit ? "the standalone `kcap plugin install --skills`" : c).Distinct());
 
     /// <summary>
     /// A skills tree only one vendor reads, under that vendor's skip flag: a fresh install with the flag
@@ -2113,6 +2115,10 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
 
     const string KiroAgentName = "kcap";
 
+    /// <summary>A signed-out kiro-cli refuses the <c>agent create</c> that kcap's agent is cloned with.</summary>
+    internal const string KiroSignInHint =
+        "If kiro-cli is signed out, run `kiro-cli login`, then `kcap plugin install --kiro`.";
+
     async Task<int> InstallKiro(string[] args) {
         var kiro = env.Harnesses.Of<KiroHarness>().Paths;
         var crew = env.Harnesses.Of<KiroHarness>().Crew;
@@ -2126,7 +2132,7 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
         // The MCP file and ~/.kiro/skills are independent of the agent clone, so `--skip-kiro-hooks`,
         // --tools-only, or a clone that failed for want of kiro-cli leaves them installed without it.
         var kiroAlreadyInstalled = KiroHooksInstaller.IsInstalled(agentPath);
-        var crewAlreadyInstalled = KiroCrewHookInstaller.IsInstalled(crew.SpawnHookScript);
+        var crewAlreadyInstalled = KiroCrewHookInstaller.IsInstalled(crew.SpawnHook);
         var toolsOnly            = ToolsOnly(args, refreshOnly, kiroAlreadyInstalled || crewAlreadyInstalled);
 
         if (refreshOnly && !kiroAlreadyInstalled && !crewAlreadyInstalled
@@ -2185,13 +2191,11 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
                         + "undo with: kcap plugin remove --kiro"
                 );
             } else {
-                // The agent clone needs kiro-cli on PATH; if it's missing the clone fails. Warn, but
-                // still register the independent MCP file below rather than bailing.
+                // Warn, but still register the independent MCP file below rather than bailing.
                 hooksFailed = true;
                 await env.Stderr.WriteLineAsync(
-                    $"Warning: could not set up the Kiro '{KiroAgentName}' agent (is '{KiroHarness.CliBinary}' on PATH? "
-                  + "it's needed to clone your current default agent so tool access is preserved). "
-                  + "Continuing with MCP registration.");
+                    $"Warning: could not set up the Kiro '{KiroAgentName}' agent, so kiro-cli sessions are not stored. "
+                  + $"{KiroSignInHint} Continuing with MCP registration.");
             }
         }
 
@@ -2210,7 +2214,7 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
 
         // Without kiro-cli, Crew's sessions are all there is to store, so its hook is a whole install.
         if (cliMissing) {
-            var crewStored = KiroCrewHookInstaller.IsInstalled(crew.SpawnHookScript);
+            var crewStored = KiroCrewHookInstaller.IsInstalled(crew.SpawnHook);
             var line       = CodingAgentsStep.KiroCliMissingLine(args.Contains("--skip-kiro-mcp"), skipSkills, crewStored);
             hooksFailed = !crewStored;
 
@@ -2253,26 +2257,26 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
             return;
         }
 
-        var wiredBefore = KiroCrewHookInstaller.IsInstalled(crew.SpawnHookScript) || KiroCrewHookInstaller.WasRemoved(crew.SpawnHookScript);
+        var wiredBefore = KiroCrewHookInstaller.IsInstalled(crew.SpawnHook) || KiroCrewHookInstaller.WasRemoved(crew.SpawnHook);
         var kcapDir     = env.Binaries.Resolve("kcap") is { } kcap ? Path.GetDirectoryName(kcap) : null;
 
-        var outcome = refreshOnly && KiroCrewHookInstaller.WasRemoved(crew.SpawnHookScript)
+        var outcome = refreshOnly && KiroCrewHookInstaller.WasRemoved(crew.SpawnHook)
             ? KiroCrewHookInstaller.Outcome.Unchanged
-            : KiroCrewHookInstaller.Install(crew.SpawnHookScript, kcapDir);
+            : KiroCrewHookInstaller.Install(crew.SpawnHook, kcapDir);
 
         switch (outcome) {
             case KiroCrewHookInstaller.Outcome.Written:
                 await env.Stdout.WriteLineAsync(
-                    $"Kiro Crew hook installed ({crew.SpawnHookScript}). Restart Kiro Crew so its agents pick it up.");
+                    $"Kiro Crew hook installed ({crew.SpawnHook}). Restart Kiro Crew so its agents pick it up.");
                 break;
             case KiroCrewHookInstaller.Outcome.Unowned:
                 await env.Stderr.WriteLineAsync(
-                    $"Warning: {crew.SpawnHookScript} exists and was not written by kcap, so Kiro Crew sessions are not recorded. "
+                    $"Warning: {crew.SpawnHook} exists and was not written by kcap, so Kiro Crew sessions are not recorded. "
                   + "Move it aside and re-run: kcap plugin install --kiro");
                 break;
             case KiroCrewHookInstaller.Outcome.Failed:
                 _refreshFailed = true;
-                await env.Stderr.WriteLineAsync($"Warning: could not write the Kiro Crew hook to {crew.SpawnHookScript}.");
+                await env.Stderr.WriteLineAsync($"Warning: could not write the Kiro Crew hook to {crew.SpawnHook}.");
                 break;
         }
 
@@ -2340,13 +2344,13 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
         var crew       = env.Harnesses.Of<KiroHarness>().Crew;
         var crewFailed = false;
 
-        switch (KiroCrewHookInstaller.Remove(crew.SpawnHookScript)) {
+        switch (KiroCrewHookInstaller.Remove(crew.SpawnHook)) {
             case KiroCrewHookInstaller.Outcome.Removed:
-                await env.Stdout.WriteLineAsync($"Kiro Crew hook removed ({crew.SpawnHookScript}).");
+                await env.Stdout.WriteLineAsync($"Kiro Crew hook removed ({crew.SpawnHook}).");
                 break;
             case KiroCrewHookInstaller.Outcome.Failed:
                 crewFailed = true;
-                await env.Stderr.WriteLineAsync($"Could not remove the Kiro Crew hook at {crew.SpawnHookScript}.");
+                await env.Stderr.WriteLineAsync($"Could not remove the Kiro Crew hook at {crew.SpawnHook}.");
                 break;
         }
 
@@ -2426,7 +2430,7 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
                 // The resolved path, not the bare name: CreateProcess appends only .exe, so a name
                 // the probe matched through PATHEXT would still fail to launch.
                 if (harnesses.ResolveExecutable(HarnessId.Kiro) is not { } kiroCli) return false;
-                if (RunKiroCli(kiroCli, "agent", "create", KiroAgentName, "--from", recordedDefault) != 0
+                if (RunKiroCli(stderr, kiroCli, "agent", "create", KiroAgentName, "--from", recordedDefault) != 0
                  || !File.Exists(agentJsonPath))
                     return false;
             }
@@ -2496,7 +2500,7 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
     internal static string KiroSettingsPathFor(string agentJsonPath) =>
         Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(agentJsonPath)!)!, "settings", "cli.json");
 
-    static int RunKiroCli(string kiroCliPath, params string[] arguments) {
+    static int RunKiroCli(TextWriter stderr, string kiroCliPath, params string[] arguments) {
         try {
             // ArgumentList (not a concatenated string) so a default-agent name with
             // whitespace/quotes survives as ONE argument — `ProcessStartInfo(file,
@@ -2508,14 +2512,11 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
                 CreateNoWindow         = true,
             };
             foreach (var arg in arguments) psi.ArgumentList.Add(arg);
-            // `kiro-cli agent create --from` opens $EDITOR on the new agent file and
-            // blocks until it's closed — fatal for an unattended install, and Kiro
-            // has no --no-edit flag. Point the editor at a no-op so the clone is
-            // written and the command returns immediately: `true` exits 0 without
-            // touching the file. Override both EDITOR and VISUAL — Kiro falls back to
-            // its built-in vi when they're unset.
-            psi.Environment["EDITOR"] = "true";
-            psi.Environment["VISUAL"] = "true";
+            // `kiro-cli agent create` opens the new agent in an editor, vi when none is set, and fails when that
+            // editor cannot start or exits non-zero. It has no flag to skip it, so the editor is one that does nothing.
+            var noEditor = OperatingSystem.IsWindows() ? "cmd /c rem" : "true";
+            psi.Environment["EDITOR"] = noEditor;
+            psi.Environment["VISUAL"] = noEditor;
 
             using var p = Process.Start(psi);
             if (p is null) return -1;
@@ -2531,7 +2532,10 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
             }
 
             _ = p.StandardOutput.ReadToEnd();
-            _ = p.StandardError.ReadToEnd();
+            // kiro-cli's warnings come first and its reason last.
+            var error = p.StandardError.ReadToEnd().Trim().Split('\n')[^1];
+            if (p.ExitCode != 0 && error.Length > 0) stderr.WriteLine(error);
+
             return p.ExitCode;
         } catch {
             return -1;
@@ -2777,29 +2781,49 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
     }
 
     async Task<int> InstallGrok(string[] args) {
-        var hooksPath   = GetArg(args, "--grok-hooks-path") ?? env.Harnesses.Of<GrokHarness>().Paths.KcapHooksJson;
+        var grok        = env.Harnesses.Of<GrokHarness>().Paths;
+        var hooksPath   = GetArg(args, "--grok-hooks-path") ?? grok.KcapHooksJson;
         var refreshOnly = args.Contains("--if-installed");
+        var hooksInstalled = GrokHooksInstaller.IsInstalled(hooksPath);
+        var toolsOnly = ToolsOnly(args, refreshOnly, hooksInstalled);
 
-        if (refreshOnly && !GrokHooksInstaller.IsInstalled(hooksPath)) return 0;
+        var mcpInstalled = GrokConfigToml.OwnsAnything(grok) || GrokKcapMcp.HasLedger(grok);
+        if (refreshOnly && !hooksInstalled && !mcpInstalled) return 0;
 
-        // The hook file names the bare `kcap hook --grok` command, so Grok must find kcap on PATH.
-        if (!refreshOnly && !KcapOnPath) {
+        if (!toolsOnly && !refreshOnly && !KcapOnPath) {
             await env.Stderr.WriteLineAsync(
                 "Cannot install Grok Build hooks: 'kcap' is not on PATH. " + InstallProvenance.NotOnPathHint());
             return 1;
         }
 
-        if (!GrokHooksInstaller.Install(hooksPath)) {
+        if (!toolsOnly && !GrokHooksInstaller.Install(hooksPath)) {
             _refreshFailed = true;
             await env.Stderr.WriteLineAsync($"Could not write Grok Build hooks to {hooksPath}.");
             return refreshOnly ? 0 : 1;
         }
 
-        await env.Stdout.WriteLineAsync(refreshOnly ? $"Grok Build hooks refreshed ({hooksPath})" : $"Grok Build hooks installed ({hooksPath})");
+        if (!toolsOnly)
+            await env.Stdout.WriteLineAsync(refreshOnly ? $"Grok Build hooks refreshed ({hooksPath})" : $"Grok Build hooks installed ({hooksPath})");
 
+        if (args[1] == "install-recording") return 0;
+
+        var mcp = TomlConfigFile.Outcome.Unchanged;
+        if (args.Contains("--skip-grok-mcp")) {
+            if (!refreshOnly) mcp = GrokConfigToml.UnregisterKcapMcpServers(grok);
+        } else if (!refreshOnly || mcpInstalled) {
+            mcp = GrokConfigToml.RegisterKcapMcpServers(grok, env.ResolveMcpBinaryPath);
+        }
+        if (mcp == TomlConfigFile.Outcome.Updated)
+            await env.Stdout.WriteLineAsync($"Grok Build MCP configuration updated ({grok.ConfigToml}).");
+        if (mcp == TomlConfigFile.Outcome.Failed) {
+            await env.Stderr.WriteLineAsync($"Could not update Grok Build MCP servers in {grok.ConfigToml}.");
+            _refreshFailed = true;
+        }
+
+        if (toolsOnly && !refreshOnly) await NoteCaptureSkippedAsync("Grok Build");
         await SharedSkillsAsync(HarnessId.Grok, args, refreshOnly);
 
-        return 0;
+        return mcp == TomlConfigFile.Outcome.Failed && !refreshOnly ? 1 : 0;
     }
 
     async Task<int> RemoveGrok(string[] args) {
@@ -2815,9 +2839,27 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
             hooksFailed = true;
         }
 
+        if (args[1] == "remove-recording") return hooksFailed ? 1 : 0;
+
+        var grok      = env.Harnesses.Of<GrokHarness>().Paths;
+        var mcpFailed = false;
+        switch (GrokConfigToml.UnregisterKcapMcpServers(grok)) {
+            case TomlConfigFile.Outcome.Updated:
+                await env.Stdout.WriteLineAsync($"Grok Build MCP servers removed ({grok.ConfigToml}).");
+                break;
+            case TomlConfigFile.Outcome.Failed:
+                await env.Stderr.WriteLineAsync($"Could not remove Grok Build MCP servers from {grok.ConfigToml}.");
+                mcpFailed = true;
+                break;
+        }
+        if (GrokKcapMcp.Restore(grok) == TomlConfigFile.Outcome.Failed) {
+            await env.Stderr.WriteLineAsync($"Could not restore the Grok Build MCP servers kcap disabled in {grok.ConfigToml}.");
+            mcpFailed = true;
+        }
+
         var skills = await ReleaseSharedSkillsAsync(HarnessId.Grok);
 
-        return hooksFailed || skills.HadErrors ? 1 : 0;
+        return hooksFailed || mcpFailed || skills.HadErrors ? 1 : 0;
     }
 
     async Task<int> InstallVibe(string[] args) {
@@ -3129,6 +3171,7 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
         env.Stderr.WriteLine(
             "Usage: kcap plugin <install|remove> [--project] [--codex|--cursor|--copilot|--gemini|--kiro|--pi|--opencode|--antigravity|--skills] [--tools-only] [--if-installed]"
         );
+        env.Stderr.WriteLine("       kcap plugin <install-recording|remove-recording> <--cursor|--grok>");
 
         return 1;
     }

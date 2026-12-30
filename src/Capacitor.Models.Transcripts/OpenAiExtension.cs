@@ -7,10 +7,7 @@ public static class OpenAiExtension {
     public const string Slug = "openai";
 
     public static Struct Thinking(string raw) {
-        var thinking = new Struct();
-        thinking.Fields["raw"] = Value.ForString(raw);
-        var block = new Struct();
-        block.Fields["thinking"] = Value.ForStruct(thinking);
-        return block;
+        var thinking = new Struct { Fields = { ["raw"] = Value.ForString(raw) } };
+        return new Struct { Fields = { ["thinking"] = Value.ForStruct(thinking) } };
     }
 }

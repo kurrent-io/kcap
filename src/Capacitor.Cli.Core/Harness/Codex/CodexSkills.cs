@@ -29,6 +29,11 @@ public static class CodexSkills {
         return list;
     }
 
+    /// <summary>Whether a <c>skills/list</c> answer says a folder's skills could not be read.</summary>
+    public static bool ReportsErrors(JsonElement result) =>
+        result.Arr("data") is { } data
+     && data.EnumerateArray().Any(entry => entry.IsObject && entry.Arr("errors") is { } errors && errors.GetArrayLength() > 0);
+
     static void Add(List<HostedAgentCommand> list, JsonElement entry) {
         if (!entry.IsObject || entry.Bool("enabled") == false) return;
 

@@ -17,16 +17,7 @@ namespace Capacitor.Cli.Sqlite.Harness.Antigravity;
 public sealed class AntigravityGenMetadataDb : IDisposable {
     readonly SqliteConnection _conn;
 
-    static AntigravityGenMetadataDb() => SqliteNativeResolver.Register();
-
-    AntigravityGenMetadataDb(string dbPath) {
-        _conn = new SqliteConnection(new SqliteConnectionStringBuilder {
-            DataSource = dbPath,
-            Mode       = SqliteOpenMode.ReadOnly,
-            Cache      = SqliteCacheMode.Private,
-        }.ToString());
-        _conn.Open();
-    }
+    AntigravityGenMetadataDb(string dbPath) => _conn = SqliteReadOnly.Open(dbPath, timeoutSeconds: 30);
 
     /// <summary>
     /// Reads every <c>gen_metadata</c> row with <c>idx &gt; afterIdx</c> in idx order,

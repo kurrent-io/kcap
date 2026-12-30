@@ -1,5 +1,6 @@
 using Capacitor.App.Services.LocalSetup;
 using Capacitor.Cli.Core;
+using Capacitor.Cli.Core.Files;
 using Capacitor.Cli.Core.Handoff;
 using Capacitor.Cli.Core.LocalIpc;
 
@@ -55,7 +56,7 @@ public sealed class LateBoundLocalControlOps(Func<ILocalControlOps> bind) : ILoc
 
     public Task<CommandsQueryReplyDto> QueryCommandsAsync(CommandsQueryDto query, CancellationToken ct) => bind().QueryCommandsAsync(query, ct);
 
-    public Task<Capacitor.Cli.Core.Files.FileSearchResult> QueryFilesAsync(FilesQueryDto query, CancellationToken ct) => bind().QueryFilesAsync(query, ct);
+    public Task<FileSearchResult> QueryFilesAsync(FilesQueryDto query, CancellationToken ct) => bind().QueryFilesAsync(query, ct);
 }
 
 /// <summary>
@@ -92,6 +93,8 @@ public sealed class LateBoundKcapCli(Func<IKcapCli> bind, string? cliPath) : IKc
     public Task<ProcessResult> DetachedStartAsync(string bootAttemptId, CancellationToken ct) =>
         bind().DetachedStartAsync(bootAttemptId, ct);
 
+    public Task<ProcessResult> DaemonStopAsync(bool supervised, CancellationToken ct) => bind().DaemonStopAsync(supervised, ct);
+
     public Task<ImportDiscoveryReport?> ImportDiscoverAsync(IReadOnlyList<string> vendorFlags, CancellationToken ct) =>
         bind().ImportDiscoverAsync(vendorFlags, ct);
 
@@ -111,6 +114,8 @@ public sealed class LateBoundKcapCli(Func<IKcapCli> bind, string? cliPath) : IKc
         bind().PluginInstallAsync(vendorFlag, ct, options);
 
     public Task<ProcessResult> PluginRemoveAsync(string? vendorFlag, CancellationToken ct) => bind().PluginRemoveAsync(vendorFlag, ct);
+    public Task<ProcessResult> PluginRecordingAsync(string vendorFlag, bool enabled, CancellationToken ct) =>
+        bind().PluginRecordingAsync(vendorFlag, enabled, ct);
 
     public Task<ProcessResult> AccountsAsync(MutationVerb verb, AccountArgs args, CancellationToken ct) =>
         bind().AccountsAsync(verb, args, ct);

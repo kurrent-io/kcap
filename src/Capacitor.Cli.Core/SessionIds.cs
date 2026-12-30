@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -19,6 +20,17 @@ public static class SessionIds {
     /// The id a hosted session is sent to the server under. A KAS id becomes its UUID, which the hook already
     /// stores it by, because the server refuses a hyphenated id that is not a GUID; any other id is sent as given.
     public static string ForServer(string id) => KasGuid(id) is { } kas ? kas.ToString("N") : id;
+
+    /// The canonical form of an id that may name a file as well as a session: a GUID, or OpenCode's `ses_` and letters
+    /// and digits. Anything else could be a path, so it is refused.
+    public static bool TryFileName(string? id, out string canonical) {
+        canonical = Canonical(id) ?? "";
+
+        return Guid.TryParseExact(canonical, "N", out _)
+            || canonical.Length is > 4 and <= 128 && canonical.StartsWith("ses_", StringComparison.Ordinal) && canonical.AsSpan(4).IndexOfAnyExcept(LettersAndDigits) < 0;
+    }
+
+    static readonly SearchValues<char> LettersAndDigits = SearchValues.Create("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz");
 
     static Guid? KasGuid(string id) =>
         id.StartsWith(KasPrefix, StringComparison.Ordinal) && Guid.TryParse(id.AsSpan(KasPrefix.Length), out var g) ? g : null;

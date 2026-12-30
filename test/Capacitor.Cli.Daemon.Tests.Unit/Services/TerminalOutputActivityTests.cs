@@ -5,7 +5,7 @@ namespace Capacitor.Cli.Daemon.Tests.Unit.Services;
 
 public class TerminalOutputActivityTests {
     [Test]
-    [Arguments("\e(B\x0f\e[?2004h\e[?1000h\e[?1002h\e[?1003h\e[?1006h")]
+    [Arguments("\e(B\u000f\e[?2004h\e[?1000h\e[?1002h\e[?1003h\e[?1006h")]
     [Arguments("\e[?25l\e[H\r\e[39C\e[49B\e[K\e[55;1H\e[53;3H\e[?25h")]
     [Arguments("\e]0;window title\a\e]10;rgb:ffff/ffff/ffff\e\\")]
     [Arguments("\ePterminal payload\e\\\e_hidden payload\e\\")]

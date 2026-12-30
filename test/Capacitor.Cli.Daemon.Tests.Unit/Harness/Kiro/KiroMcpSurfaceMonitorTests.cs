@@ -156,4 +156,26 @@ public class KiroMcpSurfaceMonitorTests {
         await Assert.That(KiroMcpSurfaceMonitor.For(
             AcpVendorDescriptors.Kiro, isReviewFlow: true, specs, identity)).IsNotNull();
     }
+
+    /// <summary>Kiro Crew's engine reports every server of the session in one list, at each change.</summary>
+    [Test]
+    [Arguments("""{"name":"kcap-flow-result-abc","status":"connecting"}""", false, null)]
+    [Arguments("""{"name":"kcap-flow-result-abc","status":"connected"}""", true, null)]
+    [Arguments("""{"name":"kcap-flow-result-abc","status":"failed"}""", false, "kiro_reviewer_result_channel_unavailable")]
+    [Arguments("""{"name":"kcap-flow-result-abc","status":"connected"},{"name":"kcap-flows","status":"connecting"}""", true, "kiro_reviewer_mcp_surface_unexpected")]
+    public async Task Crews_engine_is_judged_by_the_servers_it_lists(string servers, bool ready, string? violation) {
+        var m = Monitor(Channel);
+        m.Observe(new(KiroMcpSurfaceMonitor.EngineStatusMethod, JsonElement.Parse($$"""{"sessionId":"s1","servers":[{{servers}}]}""")));
+
+        await Assert.That(m.ResultChannelReady).IsEqualTo(ready);
+        await Assert.That(m.Violation?.Split(':')[0]).IsEqualTo(violation);
+    }
+
+    [Test]
+    public async Task The_engines_own_reason_for_a_failed_result_channel_is_reported() {
+        var m = Monitor(Channel);
+        m.Observe(new(KiroMcpSurfaceMonitor.EngineStatusMethod, JsonElement.Parse($$"""{"servers":[{"name":"{{Channel}}","status":"failed","errorMessage":"spawn kcap ENOENT"}]}""")));
+
+        await Assert.That(m.Violation!).Contains("spawn kcap ENOENT");
+    }
 }

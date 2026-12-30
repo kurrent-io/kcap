@@ -17,30 +17,24 @@ public sealed class CodexRolloutEvents : ITranscriptProjection {
 
     public TranscriptContext CreateContext(string sessionId, string? agentId) => new CodexRolloutContext();
 
-    public ProjectionResult Project(string line, int lineNumber, DateTimeOffset receivedAt, TranscriptContext context) {
-        if (string.IsNullOrWhiteSpace(line)) return ProjectionResult.Reject("empty line");
-        JsonDocument doc;
-        try { doc = JsonDocument.Parse(line); } catch (JsonException ex) { return ProjectionResult.Reject($"not JSON: {ex.Message}"); }
+    public ProjectionResult Project(string line, int lineNumber, DateTimeOffset receivedAt, TranscriptContext context) =>
+        TranscriptLine.Read(line, root => Project(root, line, receivedAt, (CodexRolloutContext)context));
 
-        using (doc) {
-            var root = doc.RootElement;
-            if (!root.IsObject) return ProjectionResult.Reject("not a JSON object");
-            if (root.Str("type") is not { } type) return ProjectionResult.Empty;
+    internal static ProjectionResult Project(JsonElement root, string line, DateTimeOffset receivedAt, CodexRolloutContext ctx) {
+        if (root.Str("type") is not { } type) return ProjectionResult.Empty;
 
-            var ctx       = (CodexRolloutContext)context;
-            var (at, raw) = TranscriptTime.Resolve(root.Str("timestamp"), receivedAt);
-            var rec       = new Record(TranscriptIds.CodexRecord(line), at, raw);
-            var payload   = root.Obj("payload");
+        var (at, raw) = TranscriptTime.Resolve(root.Str("timestamp"), receivedAt);
+        var rec       = new Record(TranscriptIds.CodexRecord(line), at, raw);
+        var payload   = root.Obj("payload");
 
-            return type switch {
-                "session_meta"  => payload is { } p ? SessionMeta(p, rec) : ProjectionResult.Empty,
-                "turn_context"  => TurnContext(payload, ctx),
-                "response_item" => payload is { } p ? ResponseItem(p, rec, ctx) : ProjectionResult.Empty,
-                "event_msg"     => payload is { } p ? EventMsg(p, rec, ctx) : ProjectionResult.Empty,
-                "compacted"     => Compacted(payload, rec),
-                _               => ProjectionResult.Empty,
-            };
-        }
+        return type switch {
+            "session_meta"  => payload is { } p ? SessionMeta(p, rec) : ProjectionResult.Empty,
+            "turn_context"  => TurnContext(payload, ctx),
+            "response_item" => payload is { } p ? ResponseItem(p, rec, ctx) : ProjectionResult.Empty,
+            "event_msg"     => payload is { } p ? EventMsg(p, rec, ctx) : ProjectionResult.Empty,
+            "compacted"     => Compacted(payload, rec),
+            _               => ProjectionResult.Empty,
+        };
     }
 
     readonly record struct Record(Guid Id, DateTimeOffset At, string? Raw) {
@@ -64,8 +58,10 @@ public sealed class CodexRolloutEvents : ITranscriptProjection {
                 ? new CodexGit { CommitHash = git.Str("commit_hash"), Branch = git.Str("branch"), RepositoryUrl = git.Str("repository_url") }
                 : null,
         };
-        var evt = new SessionStarted { Timestamp = rec.Ts };
-        evt.Extensions[CodexExtension.Slug] = CodexExtension.Pack(ext, CodexJsonContext.Default.CodexSessionExtension);
+        var evt = new SessionStarted {
+            Timestamp = rec.Ts,
+            Extensions = { [CodexExtension.Slug] = CodexExtension.Pack(ext, CodexJsonContext.Default.CodexSessionExtension) },
+        };
         return ProjectionResult.Of([rec.Event(evt)]);
     }
 
@@ -153,10 +149,14 @@ public sealed class CodexRolloutEvents : ITranscriptProjection {
         var text = payload.Arr("content") is { } blocks ? MessageText(blocks) : "";
         if (text.Length == 0) return ProjectionResult.Empty;
 
-        var evt = new AssistantTextGenerated { Content = text, Timestamp = rec.Ts };
-        evt.Extensions[CodexExtension.Slug] = CodexExtension.Nest(CodexExtension.AgentMessage,
-            new CodexAgentMessageExtension { Author = payload.Str("author"), Recipient = payload.Str("recipient") },
-            CodexJsonContext.Default.CodexAgentMessageExtension);
+        var evt = new AssistantTextGenerated {
+            Content = text, Timestamp = rec.Ts,
+            Extensions = {
+                [CodexExtension.Slug] = CodexExtension.Nest(CodexExtension.AgentMessage,
+                    new CodexAgentMessageExtension { Author = payload.Str("author"), Recipient = payload.Str("recipient") },
+                    CodexJsonContext.Default.CodexAgentMessageExtension),
+            },
+        };
         return Member(rec.Event(evt), ctx);
     }
 
@@ -343,8 +343,7 @@ public sealed class CodexRolloutEvents : ITranscriptProjection {
         if (reasoning is { } r) usage.ReasoningTokens    = r;
         if (model is not null) usage.Model               = model;
         if (window is { } w) {
-            usage.AdditionalCounts = new Struct();
-            usage.AdditionalCounts.Fields["model_context_window"] = Value.ForNumber(w);
+            usage.AdditionalCounts = new Struct { Fields = { ["model_context_window"] = Value.ForNumber(w) } };
         }
         return (usage, cacheWrite);
     }

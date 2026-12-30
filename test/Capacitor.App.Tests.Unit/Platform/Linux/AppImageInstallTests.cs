@@ -42,6 +42,23 @@ public class AppImageInstallTests {
     }
 
     [Test]
+    public async Task Neither_binary_is_replaced_when_the_engine_they_load_cannot_be_copied() {
+        Tmp.CreateFile("mount/bin/kcap", "cli v2");
+        Tmp.CreateFile("mount/bin/kcap-daemon", "daemon v2");
+        Tmp.CreateFile("mount/bin/libe_sqlite3.so", "engine v2");
+        var cli    = Tmp.CreateFile("home/.local/share/kcap/desktop/bin/kcap", "cli v1");
+        var daemon = Tmp.CreateFile("home/.local/share/kcap/desktop/bin/kcap-daemon", "daemon v1");
+        Tmp.CreateDir("home/.local/share/kcap/desktop/bin/libe_sqlite3.so");
+
+        new AppImageInstall("/apps/Kcap.AppImage")
+            .TakeCliOutOfMount(_ => null, new UserHome(Tmp.PathTo("home")), Tmp.PathTo("mount"), out var failure, "1.4.0");
+
+        await Assert.That(File.ReadAllText(cli)).IsEqualTo("cli v1");
+        await Assert.That(File.ReadAllText(daemon)).IsEqualTo("daemon v1");
+        await Assert.That(failure!.DaemonCopied).IsFalse();
+    }
+
+    [Test]
     public async Task The_cli_runs_from_bin_when_the_bundle_has_one_and_beside_the_app_otherwise() {
         Tmp.CreateFile("linux/bin/kcap", "cli");
         Tmp.CreateFile("mac/kcap", "cli");
@@ -54,6 +71,7 @@ public class AppImageInstallTests {
     public async Task The_cli_and_plugin_are_copied_out_of_the_mount_and_refreshed_when_they_change() {
         Tmp.CreateFile("mount/bin/kcap", "cli v1");
         Tmp.CreateFile("mount/bin/kcap-daemon", "daemon v1");
+        Tmp.CreateFile("mount/bin/libe_sqlite3.so", "engine v1");
         Tmp.CreateFile("mount/kcap/.claude-plugin/plugin.json", "v1");
         Tmp.CreateFile("mount/kcap/hooks/old.json", "old");
         var staged = Tmp.PathTo("home", ".local", "share", "kcap", "desktop", "bin");
@@ -61,6 +79,7 @@ public class AppImageInstallTests {
 
         await Assert.That(TakeCliOutOfMount()).IsEqualTo(staged);
         await Assert.That(File.ReadAllText(Path.Combine(staged, "kcap-daemon"))).IsEqualTo("daemon v1");
+        await Assert.That(File.ReadAllText(Path.Combine(staged, "libe_sqlite3.so"))).IsEqualTo("engine v1");
         await Assert.That(File.Exists(Path.Combine(staged, "libpty_shim.so"))).IsFalse();
         await Assert.That(File.ReadAllText(Path.Combine(plugin, ".claude-plugin", "plugin.json"))).IsEqualTo("v1");
 
@@ -70,7 +89,7 @@ public class AppImageInstallTests {
         TakeCliOutOfMount();
 
         await Assert.That(File.ReadAllText(Path.Combine(staged, "kcap-daemon"))).IsEqualTo("daemon v2");
-        await Assert.That(Directory.GetFiles(staged).Length).IsEqualTo(2);
+        await Assert.That(Directory.GetFiles(staged).Length).IsEqualTo(3);
         await Assert.That(File.ReadAllText(Path.Combine(plugin, ".claude-plugin", "plugin.json"))).IsEqualTo("v2");
         await Assert.That(File.Exists(Path.Combine(plugin, "hooks", "old.json"))).IsFalse();
         await Assert.That(Directory.GetDirectories(Path.GetDirectoryName(plugin)!).Length).IsEqualTo(2);

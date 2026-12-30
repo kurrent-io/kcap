@@ -10,7 +10,7 @@
     <Grid x:Name="SplitGrid" ColumnDefinitions="*,320">
     <Border Grid.Column="0" Classes="workspaceIslandShadow">
     <Border Classes="workspaceIsland">
-    <Grid RowDefinitions="Auto,Auto,*">
+    <Grid RowDefinitions="Auto,Auto,*,Auto">
         <!-- Header: title over checkout · Chat/Terminal switch · actions.
              Harness/transport live in the work-context pane; leaving is the rail's job. -->
         <Panel x:Name="HeaderOverlay" Grid.Row="0" ZIndex="5" Classes.terminalActive="{Binding IsTerminalActive}">
@@ -118,6 +118,9 @@
             <views:SessionConnectionNotice x:Name="StartingPanel" DataContext="{Binding StartingNotice}"
                     IsVisible="{Binding $parent[views:WorkspaceView].((vm:WorkspaceViewModel)DataContext).ShowsStartingNotice}" />
         </Grid>
+        <views:SessionLimitsBar x:Name="LimitsBar" Grid.Row="3" DataContext="{Binding Chat}"
+                                IsVisible="{Binding ShowsLimitsBar, FallbackValue=False}"
+                                OverNativeContent="{Binding $parent[views:WorkspaceView].((vm:WorkspaceViewModel)DataContext).IsArtefactsActive}" />
     </Grid>
     </Border>
     </Border>

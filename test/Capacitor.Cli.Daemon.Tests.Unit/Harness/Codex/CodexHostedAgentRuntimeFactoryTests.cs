@@ -562,7 +562,7 @@ public class CodexHostedAgentRuntimeFactoryTests {
 
         await Assert.That(fake.ReceivedMethods).Contains("thread/start");
         await Assert.That(File.ReadAllText(AccountLayouts.Codex(Home, accountDir).ConfigToml))
-            .Contains($"\"{CodexPaths.NormalizeProjectKey(worktree).Replace("\\", "\\\\")}\"");
+            .Contains($"\"{CodexPaths.NormalizeProjectKey(worktree).Replace("\\", @"\\")}\"");
         await Assert.That(File.Exists(Home.PathTo(".codex", "config.toml"))).IsFalse();
     }
 

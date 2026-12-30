@@ -11,7 +11,7 @@ namespace Capacitor.App.Tests.Unit.Services.CliAdoption;
 
 /// <summary>Runs the rendered helper script as the current user against fake installs, driving its control pipe the way
 /// <see cref="PrivilegedSwap"/> does.</summary>
-[RunOn(OS.MacOs), UnsupportedOSPlatform("windows"), ParallelLimiter<SubprocessLimit>]
+[RunOn(OS.MacOS), UnsupportedOSPlatform("windows"), ParallelLimiter<SubprocessLimit>]
 public class PrivilegedSwapScriptTests {
     [TempDir] public required TempDir Tmp { get; init; }
 
@@ -384,6 +384,10 @@ public class PrivilegedSwapScriptTests {
         var signed  = await new ProcessRunner(TimeProvider.System).RunAsync(
             "/usr/bin/codesign", ["--force", "--sign", "-", daemon], new RunOptions(null, TimeSpan.FromSeconds(30)), CancellationToken.None);
         await Assert.That(signed.ExitCode).IsEqualTo(0);
+        // macOS holds a new binary's first run until it has scanned the file, and kills it if the helper renames the
+        // install meanwhile. A run that has exited is past the scan, and later ones skip it.
+        var scanned = await new ProcessRunner(TimeProvider.System).RunAsync(daemon, ["0"], new RunOptions(null, TimeSpan.FromSeconds(30)), CancellationToken.None);
+        await Assert.That(scanned.ExitCode).IsEqualTo(0);
         var started = Tmp.CreateDir("service").PathTo("kcap-daemon");
         File.CreateSymbolicLink(started, daemon);
         // Outlives the test, which ends it: a process that exits first would leave the helper nothing in use to find.

@@ -139,7 +139,7 @@ public class ProjectScopeTests {
     public async Task Forward_slash_root_matches_a_backslash_row_on_windows() {
         var scope = ScopeOf("C:/x/app");
 
-        await Assert.That(scope.Matches(Row(AgentOrigin.Local, "path:C:\\x\\app", "C:\\x\\app\\src"))).IsTrue();
+        await Assert.That(scope.Matches(Row(AgentOrigin.Local, @"path:C:\x\app", @"C:\x\app\src"))).IsTrue();
     }
 
     [Test]

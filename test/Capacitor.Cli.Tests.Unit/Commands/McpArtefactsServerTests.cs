@@ -247,6 +247,23 @@ public class McpArtefactsServerTests {
     public async Task Every_surface_about_answerable_pages_points_at_the_guide(string surface, string text) =>
         await Assert.That(text).Contains("get_page_guide").Because(surface);
 
+    public static IEnumerable<Func<(string Surface, string Text)>> PublishingSurfaces() {
+        var publish = McpArtefactsServer.BuildToolsList().Single(t => t.Name == "publish_page");
+
+        yield return () => ("server instructions", McpArtefactsServer.ServerInstructions);
+        yield return () => ("out-of-scope instructions", McpArtefactsServer.OutOfScopeInstructions);
+        yield return () => ("publish_page description", publish.Description);
+        yield return () => ("pages skill", File.ReadAllText(Path.Combine(RepoTree.SkillsSource(), "pages", "SKILL.md")));
+        yield return () => ("connect-kcap skill", File.ReadAllText(Path.Combine(RepoTree.SkillsSource(), "connect-kcap", "SKILL.md")));
+    }
+
+    /// <summary>A page coloured with fixed values ignores the viewer's theme, so every surface an agent
+    /// reads before publishing has to send it to the --kcap-* tokens.</summary>
+    [Test]
+    [MethodDataSource(nameof(PublishingSurfaces))]
+    public async Task Every_publishing_surface_steers_to_the_theme_tokens(string surface, string text) =>
+        await Assert.That(text).Contains("var(--kcap-bg)").Because(surface);
+
     [Test]
     public async Task Search_pages_requires_a_query_and_only_reads() {
         var tool = McpArtefactsServer.BuildToolsList().Single(t => t.Name == "search_pages");

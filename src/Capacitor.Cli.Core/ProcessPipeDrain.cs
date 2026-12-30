@@ -135,7 +135,7 @@ internal static partial class ProcessPipeDrain {
 
     [LibraryImport("libc", SetLastError = true)]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
-    private static partial nint read(int fd, byte[] buf, nint count);
+    private static partial nint read(int fd, [Out] byte[] buf, nint count);
 
     [StructLayout(LayoutKind.Sequential)]
     struct PollFd {
