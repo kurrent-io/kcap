@@ -1,15 +1,17 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using Capacitor.Cli.Commands;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Core.Telemetry;
 using Capacitor.Cli.Recording.PrDetection;
+using Capacitor.Telemetry.Catalog;
 using TUnit.Core.Enums;
 
 namespace Capacitor.Cli.Tests.Unit.Commands;
 
-public class McpWorkItemsServerTests {
+public partial class McpWorkItemsServerTests {
     [TempConfigRoot] public required TempConfigRoot Config { get; init; }
 
     // Resolutions.None: these tests exercise routing, not profile selection.
@@ -290,6 +292,36 @@ public class McpWorkItemsServerTests {
         await Assert.That(tool.InputSchema.Required).IsEmpty();
         await Assert.That(tool.InputSchema.Properties.Keys).IsEquivalentTo(new[] { "repo_hash", "limit" });
     }
+
+    static string Shipped(params string[] path) => File.ReadAllText(Path.Combine([RepoTree.Root(), .. path]));
+
+    public static IEnumerable<Func<(string Surface, string Text)>> GuidanceSurfaces() {
+        yield return () => ("server instructions", McpWorkItemsServer.ServerInstructions);
+        yield return () => ("out-of-scope instructions", McpWorkItemsServer.OutOfScopeInstructions);
+        yield return () => ("session-start nudge", WorkItemsNudgeEmitter.Build("s1")!);
+        yield return () => ("tool descriptions", string.Join('\n', McpWorkItemsServer.BuildToolsList().Select(t => string.Join('\n', [t.Description, .. t.InputSchema.Properties.Values.Select(a => a.Description)]))));
+        yield return () => ("work-items skill", Shipped("kcap", "skills", "work-items", "SKILL.md"));
+        yield return () => {
+            var help = Shipped("src", "Capacitor.Cli.Core", "Resources", "help-mcp.txt");
+            var from = help.IndexOf("\nmcp workitems:", StringComparison.Ordinal);
+            return ("kcap mcp help", help[from..help.IndexOf("\nmcp plans:", from, StringComparison.Ordinal)]);
+        };
+    }
+
+    [Test]
+    [MethodDataSource(nameof(GuidanceSurfaces))]
+    public async Task Guidance_names_no_tool_or_argument_the_servers_do_not_offer(string surface, string text) {
+        var arguments = McpWorkItemsServer.BuildToolsList().SelectMany(t => t.InputSchema.Properties.Keys);
+        var named     = ToolName().Matches(text).Select(m => m.Value).Except(arguments).ToList();
+
+        await Assert.That(named).IsNotEmpty().Because(surface);
+        await Assert.That(named.Except(McpServerTools.Tools)).IsEmpty().Because(surface);
+        await Assert.That(text).DoesNotContain("issue_key").Because(surface);
+        await Assert.That(text).DoesNotContain("pr_number").Because(surface);
+    }
+
+    [GeneratedRegex(@"\b(?:add|cancel|claim|close|create|declare|detach|dismiss|get|link|list|merge|release|remove|reopen|request|restore|retract|set|start|update)_[a-z_]*")]
+    private static partial Regex ToolName();
 
     [Test]
     public async Task Server_instructions_steer_unfinished_work_to_declare_loose_end() {
