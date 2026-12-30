@@ -581,6 +581,49 @@ public class SessionRailViewModelTests {
 
     [Test]
     [NotInParallel("AvaloniaSession")]
+    public async Task Only_an_open_that_goes_through_clears_the_unread_marker() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            var paints = new Queue<Action>();
+            var (directory, rail) = OpeningRail(paints, [], refuse: "refused");
+            using (directory)
+            using (rail) {
+                RailSessionViewModel Row(string id) => rail.Groups.Single().Sessions.Single(s => s.Id == id);
+                foreach (var id in new[] { "next", "refused" })
+                    foreach (var awaiting in new[] { false, true })
+                        directory.Rows.AddOrUpdate(AgentRow.FromLocal(Dto(id, "/repo") with { AwaitingInput = awaiting }, new RepoIdentity("path:/repo", "repo")));
+                await Assert.That(Row("refused").IsUnread).IsTrue();
+                await Assert.That(Row("next").IsUnread).IsTrue();
+
+                Row("refused").OpenCommand.Execute().Subscribe();
+                paints.Dequeue()();
+                await Assert.That(Row("refused").IsUnread).IsTrue();
+
+                Row("next").OpenCommand.Execute().Subscribe();
+                paints.Dequeue()();
+                await Assert.That(Row("next").IsUnread).IsFalse();
+            }
+        });
+    }
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task Signing_out_empties_the_project_list_and_keeps_the_remembered_project() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            var project = new RailProject("a", "Alpha", []);
+            var projects = new BehaviorSubject<IReadOnlyList<RailProject>?>([project]);
+            using var directory = new FakeAgentDirectory();
+            using var rail = new SessionRailViewModel(directory, _ => { }, _ => { }, TimeProvider.System, projects: projects);
+            rail.Project = project;
+            await Assert.That(rail.ProjectOptions).Count().IsEqualTo(1);
+
+            projects.OnNext(null);
+            await Assert.That(rail.ProjectOptions).IsEmpty();
+            await Assert.That(rail.Project).IsEqualTo(project);
+        });
+    }
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
     public async Task Opening_a_work_item_supersedes_a_session_open_not_yet_run() {
         await AvaloniaSession.WithImmediateRxScheduler(async () => {
             var paints = new Queue<Action>();

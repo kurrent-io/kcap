@@ -2953,10 +2953,8 @@ public partial class App : Application {
             projects: sessions is null || readProjects is null ? null : Observable.Switch(sessions.ViewerUserId
                     .DistinctUntilChanged()
                     .Select(id => id is { Length: > 0 }
-                        ? Observable.FromAsync(readProjects).Catch(Observable.Empty<IReadOnlyList<RailProject>?>())
-                        : Observable.Empty<IReadOnlyList<RailProject>?>()))
-                .Where(list => list is not null)
-                .Select(list => list!),
+                        ? Observable.FromAsync(readProjects).Where(list => list is not null).Catch(Observable.Empty<IReadOnlyList<RailProject>?>())
+                        : Observable.Return<IReadOnlyList<RailProject>?>(null))),
             readWorkItems: sessions is null ? null : readWorkItems,
             // A person's change moves the work item its session arrives with, so the listing is read again.
             workItemsChanged: sessions?.Snapshots.Select(_ => Unit.Default)

@@ -77,6 +77,7 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
     readonly BehaviorSubject<string?> _selectedSessionKeyChanges = new(null);
     readonly BehaviorSubject<string?> _selectedWorkItemChanges = new(null);
     readonly BehaviorSubject<string?> _openSessionKeyChanges = new(null);
+    readonly BehaviorSubject<string?> _frontSessionKeyChanges = new(null);
     readonly BehaviorSubject<Func<AgentRow, bool>> _workItemRowFilter;
     readonly BehaviorSubject<Func<AgentRow, bool>> _stateFilter;
     readonly BehaviorSubject<RailState> _stateChanges;
@@ -131,7 +132,11 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
         }
     }
 
-    void ShowOpen() => ShowSelected(_openWorkItemId is null ? _openSessionKey : null, _openWorkItemId);
+    void ShowOpen() {
+        var front = _openWorkItemId is null ? _openSessionKey : null;
+        ShowSelected(front, _openWorkItemId);
+        _frontSessionKeyChanges.OnNext(front);
+    }
 
     void ShowSelected(string? sessionKey, string? workItemId) {
         _selectedSessionKeyChanges.OnNext(sessionKey);
@@ -347,7 +352,6 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
     public string? ProjectInitial => _project?.Initial;
     public bool IsAllProjects => _project is null;
 
-    // Null until the first read: a remembered project is kept as it was saved until then.
     IReadOnlyList<RailProject>? _projects;
 
     IReadOnlyList<RailProjectOption> _projectOptions = [];
@@ -529,7 +533,7 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
             IObserver<Func<AgentRow, bool>>? shownRows = null,
             IObservable<IReadOnlyDictionary<string, SessionWakeUps>>? wakeUps = null,
             Func<string, Task<RailPreferences>>? bindUserPreferences = null,
-            IObservable<IReadOnlyList<RailProject>>? projects = null,
+            IObservable<IReadOnlyList<RailProject>?>? projects = null,
             Func<string, CancellationToken, Task<RailWorkItems?>>? readWorkItems = null,
             IObservable<Unit>? workItemsChanged = null,
             IObservable<IReadOnlySet<string>>? suggestedSessions = null,
@@ -766,7 +770,7 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
                     if (expanded) _collapsed.Remove(g.Key);
                     else _collapsed.Add(g.Key);
                     Persist();
-                }, ageTicks, openServerSession, _groupingChanges, _rowComparer, _sortChanges, models: models, suggested: suggested, marked: _marked, wakeUps: wakeUpMap, unreadKeys: _unreadKeys))
+                }, ageTicks, openServerSession, _groupingChanges, _rowComparer, _sortChanges, models: models, suggested: suggested, marked: _marked, wakeUps: wakeUpMap, unreadKeys: _unreadKeys, frontSessionKey: _frontSessionKeyChanges))
             .DisposeMany()
             .SortAndBind(_sessionGroupsSource, _groupComparer)
             .Subscribe()
@@ -784,7 +788,7 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
                         if (expanded) _openWorkItems.Add(key);
                         else _openWorkItems.Remove(key);
                     }, ageTicks, openServerSession, Observable.Return(RailGrouping.None), _rowComparer, _sortChanges, item,
-                    models: models, marked: _marked, wakeUps: wakeUpMap, selectedWorkItem: _selectedWorkItemChanges, openSessionKey: _openSessionKeyChanges, unreadKeys: _unreadKeys);
+                    models: models, marked: _marked, wakeUps: wakeUpMap, selectedWorkItem: _selectedWorkItemChanges, openSessionKey: _openSessionKeyChanges, unreadKeys: _unreadKeys, frontSessionKey: _frontSessionKeyChanges);
             }, (group, item) => group.UpdateWorkItem(item))
             .DisposeMany()
             .FilterOnObservable(group => group.IsListed)

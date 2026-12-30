@@ -102,7 +102,8 @@ public sealed class RailGroupViewModel : ReactiveObject, IDisposable {
             IObservable<IReadOnlySet<string>>? marked = null,
             IObservable<string?>? selectedWorkItem = null, IObservable<string?>? openSessionKey = null,
             IObservable<IReadOnlyDictionary<string, SessionWakeUps>>? wakeUps = null,
-            IObservable<SessionModelCatalog>? models = null, ISet<string>? unreadKeys = null) {
+            IObservable<SessionModelCatalog>? models = null, ISet<string>? unreadKeys = null,
+            IObservable<string?>? frontSessionKey = null) {
         Key = key;
         Kind = kind;
         WorkItemId = workItem?.Id;
@@ -142,7 +143,7 @@ public sealed class RailGroupViewModel : ReactiveObject, IDisposable {
                 // A remote row keeps its key and view model when its session changes, so the part follows the row's current session.
                 workItem is null ? null : _workItem.CombineLatest(group.WatchValue(row.Key).StartWith(row), (item, current) =>
                     item!.PartBySession.GetValueOrDefault(current.SessionId ?? "", RailWorkItem.NoPart)).DistinctUntilChanged(),
-                workItem is null ? suggested : null, marked, wakeUps, models, unreadKeys),
+                workItem is null ? suggested : null, marked, wakeUps, models, unreadKeys, frontSessionKey),
                 (vm, row) => vm.Update(row))
             .DisposeMany()
             // A status change arrives from the pending and answer feeds, not as a row update, so the

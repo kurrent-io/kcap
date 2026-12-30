@@ -146,7 +146,8 @@ public sealed class RailSessionViewModel : ReactiveObject, IDisposable {
             IObservable<IReadOnlySet<string>>? suggested = null,
             IObservable<IReadOnlySet<string>>? marked = null,
             IObservable<IReadOnlyDictionary<string, SessionWakeUps>>? wakeUps = null,
-            IObservable<SessionModelCatalog>? models = null, ISet<string>? unreadKeys = null) {
+            IObservable<SessionModelCatalog>? models = null, ISet<string>? unreadKeys = null,
+            IObservable<string?>? frontSessionKey = null) {
         _time = time;
         _row = new BehaviorSubject<AgentRow>(row).DisposeWith(_disposables);
         Id = row.Id;
@@ -204,8 +205,9 @@ public sealed class RailSessionViewModel : ReactiveObject, IDisposable {
             .Select(state => SessionStatusDots.ForRow(state.Row, state.Pending, state.Asked, state.Work, state.Model, state.WakeUp))
             .ToProperty(this, x => x.Status, initialValue: SessionStatusDots.ForRow(row, pending: false))
             .DisposeWith(_disposables);
-        _isUnread = this.WhenAnyValue(x => x.Status, x => x.IsSelected, (status, selected) => (status.Kind, selected))
-            .Scan((Unread: unreadKeys?.Contains(Key) == true, Kind: Status.Kind), (last, next) => (NextUnread(last.Unread, last.Kind, next.Kind, next.selected), next.Kind))
+        var inFront = (frontSessionKey ?? selectedSessionKey).Select(key => key == selectionKey).StartWith(false);
+        _isUnread = this.WhenAnyValue(x => x.Status).CombineLatest(inFront, (status, opened) => (status.Kind, opened))
+            .Scan((Unread: unreadKeys?.Contains(Key) == true, Kind: Status.Kind), (last, next) => (NextUnread(last.Unread, last.Kind, next.Kind, next.opened), next.Kind))
             .Select(state => state.Unread)
             .DistinctUntilChanged()
             .Do(unread => {
@@ -256,8 +258,8 @@ public sealed class RailSessionViewModel : ReactiveObject, IDisposable {
     AgentOrigin Origin() => IsServer ? AgentOrigin.Server : IsRemote ? AgentOrigin.Remote : AgentOrigin.Local;
 
     /// Opening the row or the agent progressing again clears it; progress ending in a wait on the user sets it.
-    static bool NextUnread(bool unread, AgentStatusKind last, AgentStatusKind kind, bool selected) =>
-        !selected && !kind.IsProgressing() && (unread || last.IsProgressing() && kind.WaitsOnUser());
+    static bool NextUnread(bool unread, AgentStatusKind last, AgentStatusKind kind, bool opened) =>
+        !opened && !kind.IsProgressing() && (unread || last.IsProgressing() && kind.WaitsOnUser());
 
     internal void Update(AgentRow row) {
         UpdateFields(row);
