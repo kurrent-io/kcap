@@ -2733,6 +2733,13 @@ sealed class FakeKcapCli : IKcapCli {
         return DetachedStartBehavior(ct);
     }
 
+    public readonly List<bool> DaemonStopCalls = [];
+    public Func<bool, CancellationToken, Task<ProcessResult>> DaemonStopBehavior = (_, _) => Task.FromResult(new ProcessResult(0, "", "", false));
+    public Task<ProcessResult> DaemonStopAsync(bool supervised, CancellationToken ct) {
+        DaemonStopCalls.Add(supervised);
+        return DaemonStopBehavior(supervised, ct);
+    }
+
     public int PluginInstallCallCount;
     public readonly List<string?> PluginInstallCalls = []; // call-order proof for sequential-install tests
     public readonly List<IReadOnlyList<string>> PluginInstallOptions = [];

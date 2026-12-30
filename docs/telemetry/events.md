@@ -329,7 +329,7 @@ No properties beyond the shared ones.
 
 | Property | Type | Allowed values | Description |
 | --- | --- | --- | --- |
-| `action` | enum | `stop_agent`, `open_in_web`, `review_pending`, `open_kcap`, `launch_approvals`, `pause_launches`, `resume_launches`, `settings`, `install_cli`, `finish_switching`, `check_updates`, `restart_to_update`, `quit`, `other` | The menu item chosen. |
+| `action` | enum | `stop_agent`, `open_in_web`, `review_pending`, `open_kcap`, `launch_approvals`, `pause_launches`, `resume_launches`, `settings`, `install_cli`, `finish_switching`, `check_updates`, `restart_to_update`, `quit_and_stop_daemon`, `quit`, `other` | The menu item chosen. |
 
 ## `usage_data_switched`
 

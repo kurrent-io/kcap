@@ -431,4 +431,17 @@ public class WindowsServiceManagerTests {
         await Assert.That(files.Single().Path).IsEqualTo(WindowsServiceManager.EnvironmentFilePath(Config.Root, "laptop"));
         await Assert.That(files.Single().Content).StartsWith("{");
     }
+
+    /// <summary>A daemon the service is stopping still has its pid but does not read as running, and a stop would reach it.</summary>
+    [Test]
+    [Arguments("running", 4242, true)]
+    [Arguments("stopping", 4242, true)]
+    [Arguments("relaunching", null, false)]
+    [Arguments("stopped", null, false)]
+    [Arguments(null, null, true)]
+    public async Task It_holds_a_process_until_the_service_names_none(string? state, int? pid, bool holds) {
+        _pipe.Answer = _ => state is null ? null : new ServicePipeResponse(true, Status: new ServicePipeStatus(state, Pid: pid));
+
+        await Assert.That(Manager().HoldsProcess("laptop")).IsEqualTo(holds);
+    }
 }
