@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Text.Json;
 using System.Threading.Channels;
 using Capacitor.Cli.Core;
@@ -99,24 +98,20 @@ public class PiReviewerLiveCertTests {
             Store                        = daemons.Store
         };
 
-        // Seeded through the DAEMON's own path, not a hand-written record — see
-        // AntigravityReviewerLiveCertTests.LiveHarness.Create for why: production records the minimum
-        // from the consent event at startup, and this harness stands in for a daemon whose operator has
-        // just enabled the reviewer.
+        // A fresh store seeds its floor from the installed binary on every cert run.
         DaemonRunner.SeedReviewerAffirmation(
             config.Store.StateDirectory(config.Name), DaemonRunner.PiVendor,
             enabled: true, config.PiPath, config.Binaries);
 
-        var installed = await LogPiVersionAsync(config.PiPath);
+        var installed = PiRpcHostedAgentRuntimeFactory.VersionStoreFor(config).Affirmed
+            ?? throw new InvalidOperationException("Could not determine the installed Pi version for certification.");
+        Console.WriteLine($"[pi-reviewer-live] pi --version: {installed}");
         await ReviewerCertFloor.RequireAtOrAboveFloorAsync(installed, PiReviewerCapability.VerifiedFloor);
 
         using var liveLoggerFactory = LoggerFactory.Create(b => b
             .AddSimpleConsole(o => { o.SingleLine = true; o.TimestampFormat = "HH:mm:ss.fff "; })
             .SetMinimumLevel(LogLevel.Debug));
 
-        // No seams: binaryExists/resolveVersion left to production, and processSource left to the
-        // factory's default real PiRpcProcess spawn — this cert exists to judge the INSTALLED pi, so
-        // seaming any of that would certify a build the gate would have refused.
         var factory = new PiRpcHostedAgentRuntimeFactory(config, liveLoggerFactory, TimeProvider.System);
 
         var round1Token = "r1-" + Guid.NewGuid().ToString("N")[..8];
@@ -273,33 +268,4 @@ public class PiReviewerLiveCertTests {
         Console.WriteLine(
             $"[pi-reviewer-live:{label}] envelopes={outcome.EnvelopeCount} read_file={outcome.SawReadFile} "
           + $"submit={(outcome.Submit is { } e ? e.ToolInputJson : "(none)")} note={outcome.FailureNote}");
-
-    /// <summary>Records the installed build for the log AND feeds
-    /// <see cref="ReviewerCertFloor.RequireAtOrAboveFloorAsync"/> — a cert result is meaningless
-    /// without knowing which build it ran against.</summary>
-    static async Task<string> LogPiVersionAsync(string piPath) {
-        try {
-            using var process = Process.Start(WindowsLaunchCommand.Apply(new ProcessStartInfo(piPath, ["--version"]) {
-                RedirectStandardOutput = true,
-                RedirectStandardError  = true,
-                UseShellExecute        = false
-            }, BinaryProbe.FromEnvironment()));
-
-            if (process is null) {
-                Console.WriteLine("[pi-reviewer-live] pi --version: could not start process");
-                return "";
-            }
-
-            var stdout = await process.StandardOutput.ReadToEndAsync();
-            var stderr = await process.StandardError.ReadToEndAsync();
-            await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
-
-            var installed = stdout.Trim();
-            Console.WriteLine($"[pi-reviewer-live] pi --version: {installed}{stderr.Trim()}");
-            return installed;
-        } catch (Exception ex) {
-            Console.WriteLine($"[pi-reviewer-live] pi --version failed: {ex.Message}");
-            return "";
-        }
-    }
 }

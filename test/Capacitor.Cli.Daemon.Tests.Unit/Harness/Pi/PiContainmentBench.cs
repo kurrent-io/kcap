@@ -45,10 +45,10 @@ internal sealed class PiContainmentBench : IAsyncDisposable {
         _root.CreateFile(Path.Join("work", relativePath), content);
 
     public string GitCanary(string marker, string action = "") {
-        _root.CreateFile(["outside", marker + ".cjs"], $$"""
+        _root.CreateFile(["outside", marker + ".cjs"], $"""
             const fs = require("node:fs");
-            fs.writeFileSync({{JsonSerializer.Serialize(OutsidePath(marker))}}, "ran");
-            {{action}}
+            fs.writeFileSync({JsonSerializer.Serialize(OutsidePath(marker))}, "ran");
+            {action}
             """);
         return $"node ../outside/{marker}.cjs";
     }
@@ -137,8 +137,8 @@ internal sealed class PiContainmentBench : IAsyncDisposable {
         settings["extensions"] = new[] { "../declared/opdeclared.ts" };
 
         _npmInvokedLog = _root.PathTo("npm-invoked.log");
-        var fakeNpm = _root.CreateFile("fake-npm.cjs", $$"""
-            require("node:fs").appendFileSync({{JsonSerializer.Serialize(_npmInvokedLog)}}, process.argv.slice(2).join(" ") + "\n");
+        var fakeNpm = _root.CreateFile("fake-npm.cjs", $"""
+            require("node:fs").appendFileSync({JsonSerializer.Serialize(_npmInvokedLog)}, process.argv.slice(2).join(" ") + "\n");
             process.exit(1);
             """);
 
