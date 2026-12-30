@@ -42,9 +42,9 @@ public class PageContentClientTests {
     }
 
     [Test]
-    [Arguments(null, "Brin")]
-    [Arguments(2, "Ada")]
-    public async Task The_read_names_the_owner_and_who_published_the_version_read(int? version, string publisher) {
+    [Arguments(null, "u2", "Brin")]
+    [Arguments(2, "u1", "Ada")]
+    public async Task The_read_names_the_owner_and_who_published_the_version_read(int? version, string publisherId, string publisher) {
         const string named = """
             {"artefact":{"artefact_id":"a1","title":"One","owner_user_id":"u1","owner_name":"Ada","visibility":"v","latest_version":3,
             "updated_at":"2026-01-01T00:00:00Z","is_owner":false,"url":"https://server.test/pages/a1"},
@@ -53,7 +53,8 @@ public class PageContentClientTests {
         var (client, _) = Page(named);
         var found = (PageContentRead.Found)await client.ReadContentAsync("a1", version, CancellationToken.None);
         await Assert.That(found.Page.OwnerName).IsEqualTo("Ada");
-        await Assert.That(found.Published!.PublishedByDisplayName).IsEqualTo(publisher);
+        await Assert.That(found.Published!.PublishedBy).IsEqualTo(publisherId);
+        await Assert.That(found.Published.PublishedByDisplayName).IsEqualTo(publisher);
     }
 
     [Test]

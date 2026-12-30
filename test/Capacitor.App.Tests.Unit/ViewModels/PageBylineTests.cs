@@ -16,6 +16,7 @@ public class PageBylineTests {
     [Arguments(true, "Ada", "u2", "Ada", "Published by Ada · Owned by you")]
     [Arguments(false, "Ada", "u2", "Ada", "Published by Ada · Owned by Ada")]
     [Arguments(false, "Ada", "u2", null, "Published by someone in your org · Owned by Ada")]
+    [Arguments(false, null, "u1", "Ada", "Published by Ada")]
     [Arguments(false, " ", "u1", null, "Published by someone in your org")]
     [Arguments(false, null, "u2", null, "Published by someone in your org · Owned by someone in your org")]
     public async Task The_byline_names_the_publisher_and_a_different_owner(bool mine, string? owner, string publishedBy, string? publisher, string expected) =>

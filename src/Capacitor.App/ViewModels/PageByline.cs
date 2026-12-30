@@ -12,7 +12,7 @@ public static class PageByline {
         var owner = page.IsOwner ? "you" : Named(page.OwnerName) ?? Unnamed;
         if (published?.PublishedBy is not { } publishedBy) return $"Owned by {owner}";
         return publishedBy == page.OwnerUserId
-            ? $"Published by {owner}"
+            ? $"Published by {(page.IsOwner ? owner : Named(page.OwnerName) ?? Named(published.PublishedByDisplayName) ?? Unnamed)}"
             : $"Published by {Named(published.PublishedByDisplayName) ?? Unnamed} · Owned by {owner}";
     }
 
