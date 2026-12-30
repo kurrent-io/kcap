@@ -120,7 +120,7 @@ public class RailKeyboardSmokeTests {
     public Task Left_from_a_row_without_a_header_stays_on_the_row() => AvaloniaSession.RunOnUiAsync(() => WithRailAsync(async (window, list) => {
         ((MainWindowViewModel)window.DataContext!).Rail!.Grouping = RailGrouping.None;
         Pump(window);
-        var row = list.GetVisualDescendants().OfType<Button>().First(b => b.Classes.Contains("railRow") && b.IsEffectivelyVisible);
+        var row = list.GetVisualDescendants().OfType<Button>().First(b => b is { DataContext: RailSessionViewModel, IsEffectivelyVisible: true } && b.Classes.Contains("railRow"));
         row.Focus(NavigationMethod.Tab);
         Pump(window);
         await Assert.That(Describe(Focused(window))).IsEqualTo("row:First");
