@@ -184,7 +184,7 @@ public sealed class PullRequestToneCache : IDisposable {
             if (_disposed) return;
             var changed = false;
             foreach (var entry in _entries.Values) {
-                if (entry.Listed is not { } listed || listed.FirstOrDefault(item => item.Subject == subject) is not { } item) continue;
+                if (entry.Listed is not { } listed || listed.FirstOrDefault(pr => pr.Subject == subject) is not { } item) continue;
                 // A merge is final, so a read that began before it and lands after cannot undo it.
                 if (entry.StateOf(item) == "merged") continue;
                 entry.Observed[subject] = (state!, item.State);
@@ -328,8 +328,10 @@ public sealed class PullRequestToneCache : IDisposable {
             entry.ReadAt  = null;
             entry.Settled = false;
         }
+        var seen = _entries.Values.SelectMany(e => e.Observed).ToLookup(o => o.Key, o => o.Value);
         foreach (var (session, listed) in _listed) {
             var entry = EntryFor(session);
+            var before = entry.Listed ?? [];
             if (entry.Listed is null) {
                 entry.Version = ++_nextVersion;
                 entry.Settled = false;
@@ -347,15 +349,25 @@ public sealed class PullRequestToneCache : IDisposable {
             entry.Missing = missing;
             foreach (var subject in entry.Filled.Keys.Except(missing).ToList())
                 if (entry.IsUnresolved(subject) || entry.Listed.All(item => item.Subject != subject)) entry.Filled.Remove(subject);
-            foreach (var (subject, seen) in entry.Observed.ToList())
-                if (entry.Listed.FirstOrDefault(item => item.Subject == subject) is not { } item
-                    || seen.State != "merged" && seen.ListedAs != item.State) entry.Observed.Remove(subject);
+            // A PR new to this row takes what a card read while another row listed it.
+            foreach (var item in entry.Listed.ExceptBy(before.Select(pr => pr.Subject), pr => pr.Subject)) {
+                var held = seen[item.Subject].FirstOrDefault(state => StillHolds(state, item));
+                if (held.State is not null) entry.Observed[item.Subject] = held;
+            }
+            foreach (var (subject, state) in entry.Observed.ToList()) {
+                if (entry.Listed.FirstOrDefault(pr => pr.Subject == subject) is not { } item || !StillHolds(state, item))
+                    entry.Observed.Remove(subject);
+            }
             changed |= Mark(entry, entry.Listed);
         }
         if (!changed) return;
         Publish();
         PublishSummaries();
     }
+
+    /// A merge is final; any other state a card read stands only while the listing says what it said then.
+    static bool StillHolds((string State, string? ListedAs) seen, ListedItem item) =>
+        seen.State == "merged" || seen.ListedAs == item.State;
 
     /// Under the lock. Whether the entry's mark changed. The listing's record has no access window, so
     /// its mark stands until the row or a filled-in state changes.
@@ -509,7 +521,7 @@ public sealed class PullRequestToneCache : IDisposable {
         lock (_lock) {
             // The listing may have gained the state, or dropped the PR, while it was being read.
             if (LiveEntry(session, version) is not { Listed: { } listed } entry || !entry.Missing.Contains(subject)) return;
-            if (entry.Observed.GetValueOrDefault(subject).State != "merged") entry.Observed.Remove(subject);
+            if (state is null || entry.Observed.GetValueOrDefault(subject).State != "merged") entry.Observed.Remove(subject);
             if (state is null) entry.Filled.Remove(subject);
             else entry.Filled[subject] = state;
             if (!Mark(entry, listed)) return;

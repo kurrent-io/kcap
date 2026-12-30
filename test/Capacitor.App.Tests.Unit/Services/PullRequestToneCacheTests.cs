@@ -575,6 +575,46 @@ public class PullRequestToneCacheTests {
         await Assert.That(LifecycleOf(cache, 9)).IsEqualTo("Merged");
     }
 
+    /// A merge holds for a row listed later whatever its listing says; any other state only while the listing matches.
+    [Test]
+    [Arguments("open", "merged", "open", "Merged")]
+    [Arguments("open", "merged", null, "Merged")]
+    [Arguments("open", "closed", "open", "Closed")]
+    [Arguments("closed", "open", "draft", "Draft")]
+    public async Task A_row_listed_after_a_card_read_shows_the_state_it_read(
+            string listed, string lifecycle, string? listedLater, string shown) {
+        var (directory, source, _, cache) = Build();
+        using var _c = cache;
+        using var _d = directory;
+        source.Failure = "transient";
+        directory.Rows.AddOrUpdate(ListedRow(ListedPr(9, listed)));
+        await WaitUntilAsync(() => cache.CurrentSummaries.ContainsKey("s1"), "row marked");
+        Observe(cache, 9, lifecycle);
+
+        directory.Rows.AddOrUpdate(Row("a2", "s2") with { ListedPullRequests = new([ListedPr(9, listedLater)]) });
+
+        await WaitUntilAsync(() => cache.CurrentSummaries.ContainsKey("s2"), "second row marked");
+        await Assert.That(LifecycleOf(cache, 9, "s2")).IsEqualTo(shown);
+    }
+
+    [Test]
+    public async Task A_denied_read_drops_a_merge_a_card_read() {
+        var (directory, source, _, cache) = Build();
+        using var _c = cache;
+        using var _d = directory;
+        var held = new TaskCompletionSource<PullRequestRead<PullRequestOverviewDto>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        PullRequestSubjectDto? asked = null;
+        source.OverviewResponses.Enqueue((subject, ct) => { asked = subject; return held.Task.WaitAsync(ct); });
+        directory.Rows.AddOrUpdate(ListedRow(ListedPr(9, null)));
+        await WaitUntilAsync(() => source.Overviews == 1, "read started");
+        Observe(cache, 9, "merged");
+        await Assert.That(LifecycleOf(cache, 9)).IsEqualTo("Merged");
+
+        held.SetResult(new(PullRequestReadKind.Unavailable, Subject: asked, AccessFailure: "denied", Reason: "github_access_denied"));
+
+        await WaitUntilAsync(() => LifecycleOf(cache, 9) == "Unknown", "the denied state dropped");
+    }
+
     [Test]
     public async Task A_listed_state_replaces_a_filled_in_one() {
         var (directory, source, time, cache) = Build();
