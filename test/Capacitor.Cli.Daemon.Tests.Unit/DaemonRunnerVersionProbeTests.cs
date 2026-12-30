@@ -13,6 +13,26 @@ namespace Capacitor.Cli.Daemon.Tests.Unit;
 [ParallelLimiter<SubprocessLimit>]
 public class DaemonRunnerVersionProbeTests {
     [Test]
+    public async Task Version_probe_hides_the_child_and_captures_both_streams() {
+        var start = DaemonRunner.NewVersionProbeStartInfo("agy");
+
+        await Assert.That(start.CreateNoWindow).IsTrue();
+        await Assert.That(start.UseShellExecute).IsFalse();
+        await Assert.That(start.RedirectStandardOutput).IsTrue();
+        await Assert.That(start.RedirectStandardError).IsTrue();
+        await Assert.That(start.ArgumentList).IsEquivalentTo(["--version"]);
+    }
+
+    [Test]
+    public async Task Windows_probe_reads_the_version_from_a_cmd_shim() {
+        Skip.Unless(OperatingSystem.IsWindows(), "The stub is a Windows cmd shim.");
+        using var tmp = new TempDir();
+        var cli = tmp.CreateExecutable("faketool.cmd", "@echo 1.5.23\r\n");
+
+        await Assert.That(DaemonRunner.ProbeCliVersionForLaunch(cli)).IsEqualTo("1.5.23");
+    }
+
+    [Test]
     public async Task Copilot_multiline_output_yields_just_the_version() {
         const string observed = "GitHub Copilot CLI 1.0.75.\nRun 'copilot update' to check for updates.";
 

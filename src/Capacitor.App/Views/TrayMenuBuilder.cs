@@ -45,6 +45,7 @@ public sealed class TrayMenuBuilder(TrayViewModel vm) {
 
         menu.Items.Add(new NativeMenuItemSeparator());
         menu.Items.Add(new NativeMenuItem("Quit") { Command = vm.QuitCommand });
+        menu.Items.Add(new NativeMenuItem("Quit and stop daemon…") { Command = vm.QuitAndStopDaemonCommand });
     }
 
     NativeMenuItem BuildAgentItem(TrayAgentEntry entry) {

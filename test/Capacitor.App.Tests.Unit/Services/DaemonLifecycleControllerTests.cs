@@ -2733,13 +2733,29 @@ sealed class FakeKcapCli : IKcapCli {
         return DetachedStartBehavior(ct);
     }
 
+    public readonly List<bool> DaemonStopCalls = [];
+    public Func<bool, CancellationToken, Task<ProcessResult>> DaemonStopBehavior = (_, _) => Task.FromResult(new ProcessResult(0, "", "", false));
+    public Task<ProcessResult> DaemonStopAsync(bool supervised, CancellationToken ct) {
+        DaemonStopCalls.Add(supervised);
+        return DaemonStopBehavior(supervised, ct);
+    }
+
     public int PluginInstallCallCount;
     public readonly List<string?> PluginInstallCalls = []; // call-order proof for sequential-install tests
     public readonly List<IReadOnlyList<string>> PluginInstallOptions = [];
     public Func<string?, CancellationToken, Task<ProcessResult>> PluginInstallBehavior =
         (_, _) => Task.FromResult(new ProcessResult(0, "", "", false));
     public Func<string?, CancellationToken, Task<ProcessResult>> PluginRemoveBehavior = (_, _) => throw new NotSupportedException();
-    public Task<ProcessResult> PluginRemoveAsync(string? vendorFlag, CancellationToken ct) => PluginRemoveBehavior(vendorFlag, ct);
+    public readonly List<string?> PluginRemoveCalls = [];
+    public Task<ProcessResult> PluginRemoveAsync(string? vendorFlag, CancellationToken ct) {
+        PluginRemoveCalls.Add(vendorFlag);
+        return PluginRemoveBehavior(vendorFlag, ct);
+    }
+    public readonly List<(string Vendor, bool Enabled)> PluginRecordingCalls = [];
+    public Task<ProcessResult> PluginRecordingAsync(string vendorFlag, bool enabled, CancellationToken ct) {
+        PluginRecordingCalls.Add((vendorFlag, enabled));
+        return enabled ? PluginInstallBehavior(vendorFlag, ct) : PluginRemoveBehavior(vendorFlag, ct);
+    }
 
     public Task<ProcessResult> PluginInstallAsync(string? vendorFlag, CancellationToken ct, IReadOnlyList<string>? options = null) {
         PluginInstallCallCount++;

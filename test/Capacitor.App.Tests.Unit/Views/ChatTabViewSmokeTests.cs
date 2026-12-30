@@ -137,7 +137,7 @@ public partial class ChatTabViewSmokeTests {
         public Host(bool show = true, IObservable<string?>? sessionId = null, IObservable<Cli.Core.Accounts.AccountsSnapshotDto?>? accountReadings = null,
                 ChatFindMemory? findMemory = null, IObservable<HandoffOutcomeViewModel?>? handoffOutcome = null, PendingWakeUps? wakeUps = null,
                 bool marks = true, ComposerPicker? picker = null,
-                ChatReadingPositions? readingPositions = null, ChatMarks? chatMarks = null) {
+                ChatReadingPositions? readingPositions = null, bool limitsBar = false, ChatMarks? chatMarks = null) {
             Runs = new SessionRuns(Time);
             Terminal = new TerminalTabViewModel("a1", Daemon, Attach.Factory, () => new FakeTerminalSurface(), Time);
             Chat = new ChatTabViewModel(
@@ -147,9 +147,16 @@ public partial class ChatTabViewSmokeTests {
                 handoffOutcome: handoffOutcome, wakeUps: wakeUps, chatMarks: marks ? chatMarks ?? new ChatMarks() : null,
                 readingPositions: readingPositions) { Picker = picker };
             View = new ChatTabView { DataContext = Chat };
-            Window = new Window { Content = View, Width = 800, Height = 600 };
+            Window = new Window { Content = limitsBar ? WithLimitsBar() : View, Width = 800, Height = 600 };
             if (!show) return;
             Show();
+        }
+
+        /// The chat over the limits bar, as the session pane stacks them.
+        Grid WithLimitsBar() {
+            var bar = new SessionLimitsBar { DataContext = Chat, [Grid.RowProperty] = 1 };
+            bar.Bind(Visual.IsVisibleProperty, new Avalonia.Data.Binding(nameof(ChatTabViewModel.ShowsLimitsBar)));
+            return new Grid { RowDefinitions = new RowDefinitions("*,Auto"), Children = { View, bar } };
         }
 
         public void Show() {

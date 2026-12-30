@@ -12,6 +12,7 @@ using Capacitor.Cli.Recording.Harness.Antigravity;
 using Capacitor.Cli.Recording.Harness.Copilot;
 using Capacitor.Cli.Recording.Harness.Cursor;
 using Capacitor.Cli.Recording.Harness.Kiro;
+using Capacitor.Cli.Recording.History;
 
 namespace Capacitor.Cli.Recording;
 
@@ -25,6 +26,14 @@ namespace Capacitor.Cli.Recording;
 public sealed class TranscriptRecorder(
         RecordingSource source, IRecorderTransport transport, IRowStamper stamper, TimeProvider time, RecorderContext context,
         RecorderClaims? claims = null) : IDisposable {
+    // With local history both routes place the same rows, and each needs the answers until it has the line for good.
+    readonly SharedRowStamper? _sharedStamper = context.History is not null && HistoryRecorder.Supports(source) ? new(stamper) : null;
+
+    readonly CancellationTokenSource _historyStop = new();
+
+    HistoryRecorder? _history;
+    Task             _keeping = Task.CompletedTask;
+
     readonly CursorMarkers  _markers       = new(context.Server.Config, time) { FailureLog = context.Log };
     readonly WatchAckCursor _ackCursor     = new(context.Server.Config);
     readonly TranscriptSpool _spool        = new(context.Server.Config, time, context.Server.Url) { FailureLog = context.Log };
@@ -82,6 +91,10 @@ public sealed class TranscriptRecorder(
     /// <summary>How often a transcript its agent rewrites is compared line by line below the cursor, which catches a
     /// rewrite that left the line just before it unchanged.</summary>
     internal const int RewrittenPrefixCheckEveryNPolls = 60;
+
+    // Inside the 5s a stop request allows before the kill, and beside the drain that sends. What it leaves unread the
+    // source's next recorder reads.
+    static readonly TimeSpan FinalHistoryBudget = TimeSpan.FromSeconds(2);
 
     internal static readonly TimeSpan DrainOnceConnectBudget = TimeSpan.FromSeconds(30);
 
@@ -186,6 +199,7 @@ public sealed class TranscriptRecorder(
 
         _titleCts.Dispose();
         _givenUp.Dispose();
+        _historyStop.Dispose();
         _rewindGate.Dispose();
     }
 
@@ -194,11 +208,9 @@ public sealed class TranscriptRecorder(
     public async Task RunAsync(CancellationToken ct) {
         await using var callerStop = ct.Register(static me => ((TranscriptRecorder)me!).CancelRun(), this);
 
-        var stop      = _stop.Token;
-        var sessionId = source.SessionId;
-        var agentId   = source.AgentId;
-        var vendor    = source.Vendor;
-        var log       = context.Log;
+        var stop    = _stop.Token;
+        var agentId = source.AgentId;
+        var vendor  = source.Vendor;
 
         // The kill grace runs from the stop request, not from the loop noticing it: an await the loop was in
         // when the request arrived has already spent some of it.
@@ -213,6 +225,29 @@ public sealed class TranscriptRecorder(
 
         // The plugin keeps starting a session ended on idle until a recorder for it is running, which this says.
         if (vendor == "opencode" && agentId is null) OpenCodeSessionHeartbeat.ClearEnded(TranscriptPath);
+
+        // Ahead of the connect, which waits for a server for as long as there is none.
+        if (History is { } history) {
+            var historyStop = _historyStop.Token;
+            _keeping = Task.Run(() => history.RunAsync(historyStop), CancellationToken.None);
+        }
+
+        try {
+            await TailAsync(idleTimeout, stop);
+        } finally {
+            // Not waited for: a commit held up by the disk would keep the final drain from the few seconds it has.
+            _historyStop.CancelOffThread();
+
+            // A source stopped before it registered may get no final drain, and its history needs no server.
+            if (!Connected && stop.IsCancellationRequested) await FinishHistoryAsync(CancellationToken.None);
+        }
+    }
+
+    async Task TailAsync(TimeSpan idleTimeout, CancellationToken stop) {
+        var sessionId = source.SessionId;
+        var agentId   = source.AgentId;
+        var vendor    = source.Vendor;
+        var log       = context.Log;
 
         await ConnectAndSeedAsync(stop);
 
@@ -327,16 +362,50 @@ public sealed class TranscriptRecorder(
     public async Task DrainOnceAsync(CancellationToken ct) {
         if (HasLostClaim()) return;
 
-        Subscribe();
-        await ConnectAndSeedAsync(ct, DrainOnceConnectBudget);
-        await FinishAsync(ct);
+        await BesideHistoryAsync(async () => {
+            Subscribe();
+            await ConnectAndSeedAsync(ct, DrainOnceConnectBudget);
+            await FinishSendingAsync(ct);
+        }, ct);
     }
 
     /// <summary>Makes the final drain, whatever stopped the loop, and tells the server it is done. Lines it could
     /// not deliver go to the spool, because the process may exit right after.</summary>
     /// <param name="ct">For a caller out of time, never to end a drain early: it cuts what waits on the server or on a
     /// title, a hung send above all, and never the spool, which takes what the cut sends left.</param>
-    public async Task FinishAsync(CancellationToken ct) {
+    public Task FinishAsync(CancellationToken ct) => BesideHistoryAsync(() => FinishSendingAsync(ct), ct);
+
+    /// <summary>Records the last of the source's history while <paramref name="send"/> runs, and whether or not it succeeds.</summary>
+    async Task BesideHistoryAsync(Func<Task> send, CancellationToken ct) {
+        var history = FinishHistoryAsync(ct);
+
+        try {
+            await send();
+        } finally {
+            await history;
+        }
+    }
+
+    async Task FinishHistoryAsync(CancellationToken ct) {
+        if (History is not { } local) return;
+
+        using var budget = new CancellationTokenSource(FinalHistoryBudget, time);
+        using var either = CancellationTokenSource.CreateLinkedTokenSource(ct, budget.Token);
+        var       stop   = either.Token;
+
+        try {
+            await Task.Run(async () => {
+                await _keeping;
+                await local.FinishAsync(stop);
+            }, CancellationToken.None).WaitAsync(FinalHistoryBudget, time, CancellationToken.None);
+        } catch (TimeoutException) {
+            // The budget's own timer may not have run yet, and once disposed it never does.
+            budget.CancelOffThread();
+            context.Log("Local history did not finish in time; its next recorder continues from its last commit");
+        }
+    }
+
+    async Task FinishSendingAsync(CancellationToken ct) {
         // A stop can end the loop before a tick saw the claim go.
         if (HasLostClaim()) {
             Unsubscribe();
@@ -360,6 +429,9 @@ public sealed class TranscriptRecorder(
 
         FollowMovedTranscript();
 
+        if (State.LinesProcessed == 0) TranscriptPath = context.Housekeeping.ResolveTranscript(TranscriptPath);
+        var copiedSourceComplete = await context.Housekeeping.RefreshFinalTranscriptAsync(TranscriptPath, ct);
+
         // The turn may have landed after the last poll, so the unsent lines are read again here.
         if (agentId is null && !State.ThresholdReached
          && TranscriptLineText.UnsentLinesHoldRealTurn(TranscriptPath, State.LineMap?.ToFile(State.LinesProcessed) ?? State.LinesProcessed, vendor, _parseErrors)) {
@@ -375,6 +447,10 @@ public sealed class TranscriptRecorder(
         }
 
         if (agentId is null && !State.ThresholdReached) {
+            if (copiedSourceComplete is false) {
+                LeftLines = true;
+                MarkForImport(_spool, "shutdown before first complete turn: Grok transcript refresh was incomplete");
+            }
             // No turn means no lines to send. The session still ends, through its host or the vendor's own end hook.
             log($"Session ended with no real turn ({State.BufferedLines.Count} line(s) buffered); not sending its lines");
         } else {
@@ -382,7 +458,7 @@ public sealed class TranscriptRecorder(
 
             // Give the writer up to 2s to finish its last record. That is best-effort: the drain below re-decides
             // completeness on the exact bytes it consumes, so a line that resumed growing is still held.
-            var lastLineComplete = await TranscriptReader.WaitForFinalLineCompletionAsync(TranscriptPath, time, ct: ct);
+            var lastLineComplete = copiedSourceComplete ?? await TranscriptReader.WaitForFinalLineCompletionAsync(TranscriptPath, time, ct: ct);
             FollowMovedTranscript();
 
             IReadOnlyList<string> finalDrained = [];
@@ -401,7 +477,7 @@ public sealed class TranscriptRecorder(
             }
 
             // A drain cut off before its read can't say, and the tail spool below leaves such a line out.
-            if (State.FinalDrainHeldIncompleteLine || (ct.IsCancellationRequested && !lastLineComplete)) {
+            if (State.FinalDrainHeldIncompleteLine || copiedSourceComplete is false || (ct.IsCancellationRequested && !lastLineComplete)) {
                 // Keyed on the session even for a subagent: the spool and `kcap import` work at session level.
                 log("Final transcript line still incomplete at consume time; held back and flagging needs-import");
                 LeftLines = true;
@@ -601,10 +677,7 @@ public sealed class TranscriptRecorder(
     // Under a daemon it is what an older kcap leaves, with no frame sent and the claim still in place.
     bool HasLostClaim() {
         if (LostClaim) return true;
-
-        if (Abandoned?.Invoke() != true
-         && (claims is null || (claims.Keeps(source.Key) && !DisabledSessions.IsDisabledByPerson(source.SessionId, context.Server.Config))))
-            return false;
+        if (MayRecord()) return false;
 
         LostClaim = true;
         context.Log($"{source.Key} is no longer this recorder's; stopping with no final drain");
@@ -612,6 +685,17 @@ public sealed class TranscriptRecorder(
 
         return true;
     }
+
+    bool MayRecord() =>
+        Abandoned?.Invoke() != true
+     && (claims is null || (claims.Keeps(source.Key) && !DisabledSessions.IsDisabledByPerson(source.SessionId, context.Server.Config)));
+
+    IRowStamper Stamper => _sharedStamper?.Sending ?? stamper;
+
+    /// <summary>The source's history on this machine, when it keeps one. One for this recorder's life: it knows which
+    /// opening of the source is its own.</summary>
+    HistoryRecorder? History =>
+        _sharedStamper is { } shared ? _history ??= new(source, context.History!, shared, time, context.Server, context.RedactionClock, context.Log, () => !LostClaim && MayRecord()) : null;
 
     void Subscribe() {
         if (_subscribed) return;
@@ -697,6 +781,7 @@ public sealed class TranscriptRecorder(
         // A recorder woken from housekeeping its host gave up on would otherwise read, title and capture for nobody.
         if (Abandoned?.Invoke() == true && HasLostClaim()) return Task.FromResult<IReadOnlyList<string>>([]);
 
+        if (State.LinesProcessed == 0) TranscriptPath = context.Housekeeping.ResolveTranscript(TranscriptPath);
         context.Housekeeping.RefreshTranscript(TranscriptPath);
 
         return GatedDrainNewLinesAsync(_rewindGate, State, ct, isFinalDrain, _cursorGuard, OnCursorRewriteDetected);
@@ -923,7 +1008,7 @@ public sealed class TranscriptRecorder(
         Dictionary<int, LineStamp>? stamps = null;
 
         for (var i = 0; i < rawLines.Count; i++) {
-            if (stamper.StampFor(lineNumbers[i], rawLines[i]) is { } stamp) (stamps ??= [])[lineNumbers[i]] = stamp;
+            if (Stamper.StampFor(lineNumbers[i], rawLines[i]) is { } stamp) (stamps ??= [])[lineNumbers[i]] = stamp;
         }
 
         return stamps;
@@ -1468,7 +1553,7 @@ public sealed class TranscriptRecorder(
                 // re-delivers next poll, and an ignored one still advances past.
                 state.LinesProcessed = cursorAckNextLine ?? linesRead;
                 if (outcome.Complete) state.Commits = state.Commits.Delivered(batch.ObservedCommits);
-                if (drainRead.Lines.Count > 0) stamper.Acknowledged(state.LinesProcessed - 1);
+                if (drainRead.Lines.Count > 0) Stamper.Acknowledged(state.LinesProcessed - 1);
 
                 if (cursorAckNextLine is not null) {
                     // Only the bytes the ack covers: a partly disposed batch acks fewer lines than were sent, and
@@ -1742,7 +1827,7 @@ public sealed class TranscriptRecorder(
             log($"Line {line} of {sessionId} still cannot be redacted in time; spooled the {batch.Lines.Length} line(s) before it");
             MarkForImport(transcriptSpool, $"shutdown tail: redaction of line {line} timed out");
             HeldLine.ReleaseBelow(line + 1);
-            if (redacted.Consumed > 0) stamper.Acknowledged(line - 1);
+            if (redacted.Consumed > 0) Stamper.Acknowledged(line - 1);
 
             return TranscriptSpool.AppendResult.MarkedNeedsImport;
         }
@@ -1750,7 +1835,7 @@ public sealed class TranscriptRecorder(
         switch (result) {
             case TranscriptSpool.AppendResult.Appended:
                 HeldLine.ReleaseBelow(tail.NextPosition);
-                if (tail.Lines.Count > 0) stamper.Acknowledged(tail.NextPosition - 1);
+                if (tail.Lines.Count > 0) Stamper.Acknowledged(tail.NextPosition - 1);
                 log($"Spooled {tail.Lines.Count} undelivered transcript line(s) at shutdown for "
                   + $"{sessionId} — will replay on the next global drain");
 

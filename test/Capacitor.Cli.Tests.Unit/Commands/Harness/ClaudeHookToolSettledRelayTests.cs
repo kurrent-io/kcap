@@ -9,6 +9,7 @@ using Microsoft.Extensions.Time.Testing;
 using WireMock.RequestBuilders;
 using WireMock.ResponseBuilders;
 using WireMock.Server;
+using WireMock.Settings;
 
 namespace Capacitor.Cli.Tests.Unit.Commands.Harness;
 
@@ -42,7 +43,9 @@ public class ClaudeHookToolSettledRelayTests {
         new("agent-1", IsRendered: false, new DaemonBridge.Loopback($"http://127.0.0.1:{bridge.Ports[0]}/tok"));
 
     static WireMockServer Bridge() {
-        var bridge = WireMockServer.Start();
+        // By default WireMock listens on every address, and macOS then lets another process listen on 127.0.0.1 with the
+        // same port and take the notice.
+        var bridge = WireMockServer.Start(new WireMockServerSettings { Urls = ["http://127.0.0.1:0"] });
         bridge.Given(Request.Create().WithPath("/tok/claude/tool-settled").UsingPost())
             .RespondWith(Response.Create().WithStatusCode(204));
         bridge.Given(Request.Create().WithPath("/tok/claude/input-wait").UsingPost())

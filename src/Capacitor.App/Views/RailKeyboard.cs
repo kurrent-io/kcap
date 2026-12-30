@@ -9,7 +9,7 @@ namespace Capacitor.App.Views;
 
 /// Keyboard movement inside the session rail's list, which is a single Tab stop: Up and Down step
 /// through group headers and rows, Home and End jump to either end, Left folds a group (or moves from a
-/// row to its header, or from a PR link to its row), Right unfolds a group or reaches a row's PR link.
+/// row to its header, or from a row's PRs back towards it), Right unfolds a group or steps through a row's PRs.
 /// Enter and Space are the buttons' own. Tabbing in lands on the open session's row when it shows.
 public static class RailKeyboard {
     const string Header = "railRepoHeader";
@@ -36,8 +36,8 @@ public static class RailKeyboard {
         if (e.Handled || e.KeyModifiers != KeyModifiers.None) return;
         if (TopLevel.GetTopLevel(list)?.FocusManager.GetFocusedElement() is not Button focused) return;
         var stops = Stops(list);
-        var isLink = focused.Classes.Contains(PullRequest);
-        var row = isLink ? RowOf(stops, focused) : focused;
+        var strip = focused.Classes.Contains(PullRequest) ? focused.FindAncestorOfType<RailPullRequestStrip>() : null;
+        var row = strip is null ? focused : strip.Row;
         var at = row is null ? -1 : stops.IndexOf(row);
         if (at < 0) return;
 
@@ -46,11 +46,12 @@ public static class RailKeyboard {
             Key.Up => at > 0 ? stops[at - 1] : null,
             Key.Home => stops[0],
             Key.End => stops[^1],
-            Key.Left when isLink => row,
+            Key.Left when strip is not null => strip.Links.TakeWhile(l => !ReferenceEquals(l, focused)).LastOrDefault() ?? row,
+            Key.Right when strip is not null => strip.Links.SkipWhile(l => !ReferenceEquals(l, focused)).ElementAtOrDefault(1),
             Key.Left when Fold(list, focused, expand: false) => focused,
             Key.Left when focused.Classes.Contains(Row) => stops.Take(at).LastOrDefault(b => b.Classes.Contains(Header)),
             Key.Right when Fold(list, focused, expand: true) => focused,
-            Key.Right when focused.Classes.Contains(Row) => LinkOf(focused),
+            Key.Right when focused.Classes.Contains(Row) => StripOf(focused)?.Links.FirstOrDefault(),
             _ => null,
         };
         if (target is null) {
@@ -75,10 +76,7 @@ public static class RailKeyboard {
         return true;
     }
 
-    // The row and its PR link share the session's container.
-    static Button? LinkOf(Button row) => row.GetVisualParent()?.GetVisualChildren().OfType<Button>()
-        .FirstOrDefault(b => b.Classes.Contains(PullRequest) && b.IsEffectivelyVisible);
-
-    static Button? RowOf(List<Button> stops, Button link) => link.GetVisualParent()?.GetVisualChildren().OfType<Button>()
-        .FirstOrDefault(stops.Contains);
+    // The row and its PRs share the session's container.
+    static RailPullRequestStrip? StripOf(Button row) => row.GetVisualParent()?.GetVisualChildren().OfType<RailPullRequestStrip>()
+        .FirstOrDefault(s => s.IsEffectivelyVisible);
 }

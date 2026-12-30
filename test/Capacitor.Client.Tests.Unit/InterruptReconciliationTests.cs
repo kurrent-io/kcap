@@ -100,6 +100,24 @@ public class InterruptReconciliationTests {
         await Assert.That(pending["acp"]).IsTrue();
     }
 
+    /// The pending route's mark is the server's word on what still waits on it now. A permission restored after a server
+    /// restart keeps its event's mark, but no hook waits on that server any more; an older server sends no mark.
+    [Test]
+    public async Task The_pending_routes_mark_outranks_the_events() {
+        static string Entry(string id, string mark) =>
+            """{"request_id":"ID",MARK"event":{"event_type":"InterruptIssued","event_number":1,"payload":{"request_id":"ID","kind":"permission","tool_name":"Bash","extensions":{"claude_code":{"permission":{"tool_name":"Bash","answerable":true}}}}}}"""
+                .Replace("ID", id).Replace("MARK", mark);
+        var page = JsonSerializer.Deserialize(
+            $$"""{"last_event_number":3,"next_from":4,"ended":false,"interrupts":[{{Entry("held", "\"answerable\":true,")}},{{Entry("restored", "\"answerable\":false,")}},{{Entry("older", "")}}]}""",
+            RemoteModelsJsonContext.Default.PendingInterruptsPage)!;
+
+        var pending = InterruptReconciliation.FromPending(page).Pending.ToDictionary(p => p.RequestId, p => p.Answerable);
+
+        await Assert.That(pending["held"]).IsTrue();
+        await Assert.That(pending["restored"]).IsFalse();
+        await Assert.That(pending["older"]).IsTrue();
+    }
+
     [Test]
     public async Task Camel_case_names_are_read_too() {
         var detail = Detail("""[{"event_type":"InterruptIssued","event_number":1,"payload":{"requestId":"p1","kind":"permission","toolName":"Bash"}}]""");

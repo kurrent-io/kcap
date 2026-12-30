@@ -96,11 +96,16 @@ public interface IKcapCli {
     /// for the daemon's own boot-carrier correlation — the lane always mints a fresh one per action.
     Task<ProcessResult> DetachedStartAsync(string bootAttemptId, CancellationToken ct);
 
+    /// Stops the daemon, keeping its agents for the next start to resume. <paramref name="supervised"/> goes through its
+    /// service manager by name, which `daemon stop` refuses for the Windows service.
+    Task<ProcessResult> DaemonStopAsync(bool supervised, CancellationToken ct);
+
     /// `plugin install` (+ vendorFlag, when non-null, then <paramref name="options"/>); null = the
     /// flagless Claude default.
     Task<ProcessResult> PluginInstallAsync(string? vendorFlag, CancellationToken ct, IReadOnlyList<string>? options = null);
 
     Task<ProcessResult> PluginRemoveAsync(string? vendorFlag, CancellationToken ct);
+    Task<ProcessResult> PluginRecordingAsync(string vendorFlag, bool enabled, CancellationToken ct);
 
     /// <c>accounts add|remove|rename|rewire … --json</c>, which prints one AccountActionResultDto line.
     /// No server overlay: the account verbs touch nothing on the server.
@@ -192,6 +197,8 @@ public sealed class KcapCli : IKcapCli {
     static readonly TimeSpan RenameTimeout = TimeSpan.FromSeconds(150) + BootExtension;
     // An activation first settles the outgoing profile's legacy credential, waiting up to the token lock's 30 s.
     static readonly TimeSpan ActivateTimeout = RenameTimeout + TimeSpan.FromSeconds(30);
+    // The stop waits up to 60 s for another service operation and 30 s for the daemon, then the manager stops the unit.
+    static readonly TimeSpan DaemonStopTimeout = TimeSpan.FromSeconds(120);
     static readonly TimeSpan VersionTimeout = TimeSpan.FromSeconds(10);
     // Same tier as VersionTimeout — also a read-only query — so a hung `launchctl print` can
     // never block the per-mutation gate forever once the lifecycle controller polls this.
@@ -374,6 +381,15 @@ public sealed class KcapCli : IKcapCli {
             ct).ConfigureAwait(false);
     }
 
+    public async Task<ProcessResult> DaemonStopAsync(bool supervised, CancellationToken ct) {
+        if (CliPath is not { } cliPath) return await NoCliResult().ConfigureAwait(false);
+        string[] args = supervised
+            ? ["daemon", "service", "stop", "--name", _daemonName, "--keep-agents"]
+            : ["daemon", "stop", "--name", _daemonName, "--keep-agents"];
+        return await Run(cliPath, args,
+            new RunOptions(EnvOverlay: await SpawnEnvAsync(ct).ConfigureAwait(false), Timeout: DaemonStopTimeout), ct).ConfigureAwait(false);
+    }
+
     // Neither this nor ImportAsync overlays MutationEnv — non-daemon shelling keeps lenient
     // classification; the vendor flag itself is the caller's exclusive-flag choice.
     public async Task<ProcessResult> PluginInstallAsync(string? vendorFlag, CancellationToken ct, IReadOnlyList<string>? options = null) {
@@ -391,6 +407,13 @@ public sealed class KcapCli : IKcapCli {
         if (CliPath is not { } cliPath) return await NoCliResult().ConfigureAwait(false);
         string[] args = vendorFlag is null ? ["plugin", "remove"] : ["plugin", "remove", vendorFlag];
         return await Run(cliPath, args,
+            new RunOptions(EnvOverlay: await SpawnEnvAsync(ct).ConfigureAwait(false), Timeout: MutationTimeout), ct).ConfigureAwait(false);
+    }
+
+    public async Task<ProcessResult> PluginRecordingAsync(string vendorFlag, bool enabled, CancellationToken ct) {
+        if (CliPath is not { } cliPath) return await NoCliResult().ConfigureAwait(false);
+
+        return await Run(cliPath, ["plugin", enabled ? "install-recording" : "remove-recording", vendorFlag],
             new RunOptions(EnvOverlay: await SpawnEnvAsync(ct).ConfigureAwait(false), Timeout: MutationTimeout), ct).ConfigureAwait(false);
     }
 

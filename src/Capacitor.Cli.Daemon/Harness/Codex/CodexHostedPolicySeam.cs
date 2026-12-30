@@ -38,21 +38,27 @@ internal sealed class CodexHostedPolicySeam(
             var sessionId  = SessionIds.Canonical(request.Str("threadId"));
             if (sessionId is null) return CodexHostedVerdict.Forward;
 
-            var evaluation = PolicyEngine.Evaluate(snapshot, action, EvaluationMode.Full);
+            // A question that may ask for more than the call it names can be refused here, but a yes is a person's.
+            var mode = CodexMcpToolApproval.From(method, request) is { IsStandard: false } ? EvaluationMode.TightenOnly : EvaluationMode.Full;
+            var evaluation = PolicyEngine.Evaluate(snapshot, action, mode);
             switch (evaluation.Outcome) {
                 case PolicyOutcome.Allow:
                     Emit(sessionId, action, evaluation, "allow", "allow", null);
                     return CodexHostedVerdict.Accept;
                 case PolicyOutcome.Deny:
                     RecordRefusal(sessionId, method, request, action);
-                    Emit(sessionId, action, evaluation, "deny", "deny", null);
+                    Emit(sessionId, action, evaluation, "deny", "deny", null, mode);
                     return CodexHostedVerdict.Decline;
                 case PolicyOutcome.Ask:
-                    Emit(sessionId, action, evaluation, "ask", "parked", null);
+                    Emit(sessionId, action, evaluation, "ask", "parked", null, mode);
                     return CodexHostedVerdict.Forward;
             }
 
-            if (judge is null || !snapshot.JudgeEnabled) return CodexHostedVerdict.Forward;
+            if (mode == EvaluationMode.TightenOnly || judge is null || !snapshot.JudgeEnabled) return CodexHostedVerdict.Forward;
+            // Codex stamps a server's own form with whichever turn is running, a compaction included, so the judge
+            // would weigh it by the prompt of a turn already over.
+            if (action.Kind == ActionKind.McpTool && (Turns.Recent() is not [.., var newest] || newest.TurnId != request.Str("turnId")))
+                return CodexHostedVerdict.Forward;
 
             var judged = await ConsultAsync(sessionId, action, ct).ConfigureAwait(false);
             switch (judged.Outcome) {
@@ -92,6 +98,8 @@ internal sealed class CodexHostedPolicySeam(
     /// against the one the agent runs in.</summary>
     CanonicalAction? Action(string method, JsonElement request) {
         var cwd = request.Str("cwd") ?? workingDirectory;
+        if (CodexMcpToolApproval.From(method, request) is { } mcpTool) return mcpTool.Action(cwd);
+
         switch (ItemType(method)) {
             case "commandExecution" when CodexApprovalRequest.PlainCommand(request) is { } command: {
                 using var input = JsonDocument.Parse(new JsonObject { ["command"] = command }.ToJsonString());
@@ -144,10 +152,10 @@ internal sealed class CodexHostedPolicySeam(
     void RecordRefusal(string sessionId, string method, JsonElement request, CanonicalAction? action) =>
         refusals.Record(sessionId, request.Str("itemId"), request.Str("approvalId"), ItemType(method), action, request.Str("turnId"));
 
-    void Emit(string sessionId, CanonicalAction action, PolicyEvaluation evaluation, string requested, string effective, PolicyJudgeResult? judged) =>
+    void Emit(string sessionId, CanonicalAction action, PolicyEvaluation evaluation, string requested, string effective, PolicyJudgeResult? judged, EvaluationMode mode = EvaluationMode.Full) =>
         emit(PolicyWire.Decision(
             sessionId: sessionId, agentId: agentId, vendor: Vendor, seam: PolicySeams.HostedCodexApproval, snapshot: snapshot,
-            mode: EvaluationMode.Full, requestedOutcome: requested, effectiveOutcome: effective, action: PolicyWire.ToWire(action),
+            mode: mode, requestedOutcome: requested, effectiveOutcome: effective, action: PolicyWire.ToWire(action),
             matchedRules: PolicyWire.ToWire(evaluation.MatchedRules), time: time, failureClass: judged?.FailureClass,
             judge: judged?.Consultation));
 

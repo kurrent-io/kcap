@@ -400,9 +400,8 @@ internal static class AcpVendorDescriptors {
 
     /// <summary>Grok Build over <c>grok agent stdio</c>. MCP servers go through <c>session/new</c> and the
     /// model through <c>configOptions</c>.
-    /// <para>An interactive launch is given kcap's own servers: Grok runs a <c>session/new</c> server in
-    /// place of the same-named one it imports from the user's Cursor config, and sets
-    /// <c>GROK_SESSION_ID</c> on every server it starts.</para>
+    /// <para>A session-supplied server replaces a same-named imported registration, so hosted sessions use
+    /// the daemon's kcap binary and server URL.</para>
     /// <para><c>yoloMode: false</c> is required: otherwise Grok applies the user's
     /// <c>permission_mode = "always-approve"</c> and never sends <c>session/request_permission</c>.</para>
     /// <para>As a reviewer it declares no containment and reviews owned worktrees only. The admitter and
@@ -420,11 +419,11 @@ internal static class AcpVendorDescriptors {
         SupportsMcpServers:  true,
         ReviewFlowMcpTransport: AcpReviewFlowMcpTransport.SessionNew,
         SupportsReconnectResume: false,
+        InjectsKcapMcpServers: true,
         SessionNewMeta:      GrokReviewerLaunch.SessionNewMeta,
         TurnUsageReader:     GrokTurnUsage.Read,
         SubagentReader:      GrokSubagentSignals.Read,
-        QuestionProtocol:    GrokQuestions.Protocol,
-        InjectsKcapMcpServers: true
+        QuestionProtocol:    GrokQuestions.Protocol
     );
 
     /// <summary>Google Gemini CLI as an ACP hosted agent (<c>gemini --experimental-acp</c>), interactive

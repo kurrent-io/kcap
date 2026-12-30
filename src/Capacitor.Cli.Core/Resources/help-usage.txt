@@ -52,7 +52,7 @@ Harness setup nudges:
   harness reset <vendor…>|--all    Offer a previously-dismissed harness again
 
 Export:
-  export <session-id> --format atif --output <new-file.json>  Export a recorded trajectory for Harbor
+  export <session-id> --format atif|openai --output <new-file>  Export a trajectory for Harbor or SFT tooling
 
 Agents:
   agent start <vendor> [-d] [--worktree] [--private] [--title T] [-- <args>]  Start a daemon-hosted agent
@@ -130,7 +130,7 @@ Maintenance:
   update                           Check for and install updates
   refresh                          Refresh the agent integrations kcap installed (runs after an update)
   feedback (--bug|--feedback) [-m <text>]  Report a bug or send feedback to Kurrent support
-  cleanup                          Kill all orphaned watcher processes
+  cleanup                          Stop all watcher processes, live ones included
   uninstall [--project] [--yes]    Remove kcap config + all agent integrations
   --version                        Show version
   --help                           Show this help

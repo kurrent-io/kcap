@@ -11,7 +11,7 @@ namespace Capacitor.App.Tests.Unit.Services;
 public class ExperimentalSwitchTests {
     [TempConfigRoot] public required TempConfigRoot Config { get; init; }
 
-    static readonly ExperimentalFeature Feature = ExperimentalFeatures.LauncherNextWork;
+    static readonly ExperimentalFeature Feature = ExperimentalFeatures.InAppPages;
     static readonly string Id = Feature.Id;
 
     [Test]
@@ -45,6 +45,17 @@ public class ExperimentalSwitchTests {
         await File.WriteAllTextAsync(store.Path, "{ not json");
 
         await Assert.That(new ExperimentalSwitch(store, "work", Feature).IsOn).IsFalse();
+    }
+
+    /// Nobody chose anything in either case, so the app shows what a fresh install shows.
+    [Test]
+    public async Task A_feature_on_by_default_stays_on_without_a_profile_or_a_readable_store() {
+        var onByDefault = ExperimentalFeatures.SimplifiedSidebar with { OnByDefault = true };
+        var store = new ExperimentalSettingsStore(Config.Root);
+        await Assert.That(new ExperimentalSwitch(store, null, onByDefault).IsOn).IsTrue();
+
+        await File.WriteAllTextAsync(store.Path, "{ not json");
+        await Assert.That(new ExperimentalSwitch(store, "work", onByDefault).IsOn).IsTrue();
     }
 
     [Test]
