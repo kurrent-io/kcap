@@ -1,4 +1,7 @@
 using System.Reactive.Linq;
+using System.Windows.Input;
+using Avalonia.Threading;
+using Capacitor.App.Services;
 using Capacitor.App.ViewModels;
 using Capacitor.Cli.Core.Http;
 using Capacitor.Cli.Core.Pages;
@@ -19,10 +22,11 @@ public class PageViewerViewModelTests {
     sealed class Harness {
         public FakePageContentSource Source { get; } = new();
         public RecordingOpener Opener { get; } = new();
+        public FakeTimeProvider Time { get; } = new();
         public PageViewerViewModel Vm { get; }
 
         public Harness(bool webViewAvailable = true) =>
-            Vm = new PageViewerViewModel(Source, Id, BrowserUrl, Opener, new FakeTimeProvider(), webViewAvailable);
+            Vm = new PageViewerViewModel(Source, Id, BrowserUrl, Opener, Time, webViewAvailable);
     }
 
     [Test]
@@ -94,6 +98,104 @@ public class PageViewerViewModelTests {
         await Assert.That(posts.Count).IsGreaterThan(0);
         await Assert.That(h.Source.BridgeRequested[0]).IsEqualTo(("mine", Id, 3, (System.Text.Json.JsonElement?)null));
     }
+
+    static async Task<PageBridge> ReadyAsync(Harness h, List<string>? posts = null) {
+        h.Source.EnqueueContent(new PageContentRead.Found(Page(), 3, "<p>a</p>"));
+        await h.Vm.LoadAsync(CancellationToken.None);
+        return h.Vm.CreateBridge(json => { posts?.Add(json); return Task.CompletedTask; })!;
+    }
+
+    static Task PageSubmits(Harness h, PageBridge bridge, string payload) => SubmitsAs(h.Vm.Nonce!, bridge, payload);
+
+    static void WaitOutTheArmDelay(Harness h) {
+        h.Time.Advance(PageAnswerViewModel.ArmDelay);
+        Dispatcher.UIThread.RunJobs();
+    }
+
+    static bool CanSend(Harness h) => ((ICommand)h.Vm.PendingAnswer!.SendCommand).CanExecute(null);
+
+    static async Task SubmitsAs(string nonce, PageBridge bridge, string payload) {
+        await bridge.OnNativeMessageAsync("{\"nonce\":\"" + nonce + "\",\"data\":{\"kcap\":\"v1\",\"type\":\"submit\",\"payload\":" + payload + "}}");
+        Dispatcher.UIThread.RunJobs();
+    }
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_pages_submit_waits_for_the_viewer_and_sends_what_was_shown() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        await using var bridge = await ReadyAsync(h);
+
+        await PageSubmits(h, bridge, """{"choice":"b"}""");
+        var answer = h.Vm.PendingAnswer!;
+        await Assert.That(answer.Fields).IsEquivalentTo(new[] { new PageAnswerField("choice", "b") });
+        await Assert.That(h.Source.BridgeRequested).IsEmpty();
+
+        WaitOutTheArmDelay(h);
+        await answer.SendCommand.Execute();
+
+        await Assert.That(h.Vm.PendingAnswer).IsNull();
+        await Assert.That(h.Source.BridgeRequested.Single().Payload!.Value.GetRawText()).IsEqualTo("""{"choice":"b"}""");
+    });
+
+    /// Without the wait restarting, script could swap the answer under a click already on its way.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_newer_submit_replaces_the_shown_answer_and_cannot_be_sent_at_once() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        await using var bridge = await ReadyAsync(h);
+        await PageSubmits(h, bridge, """{"choice":"a"}""");
+        WaitOutTheArmDelay(h);
+        await Assert.That(CanSend(h)).IsTrue();
+
+        await PageSubmits(h, bridge, """{"choice":"b"}""");
+
+        await Assert.That(h.Vm.PendingAnswer!.Fields.Single().Value).IsEqualTo("b");
+        await Assert.That(CanSend(h)).IsFalse();
+        WaitOutTheArmDelay(h);
+        await Assert.That(CanSend(h)).IsTrue();
+    });
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task Discarding_an_answer_sends_nothing_and_tells_the_page() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        var posts = new List<string>();
+        await using var bridge = await ReadyAsync(h, posts);
+        await PageSubmits(h, bridge, """{"choice":"b"}""");
+
+        await h.Vm.PendingAnswer!.DiscardCommand.Execute();
+
+        await Assert.That(h.Vm.PendingAnswer).IsNull();
+        await Assert.That(h.Source.BridgeRequested).IsEmpty();
+        await Assert.That(posts.Single()).Contains("\"accepted\":false");
+    });
+
+    [Test]
+    [Arguments("reload")]
+    [Arguments("signed out")]
+    [Arguments("closed")]
+    [Arguments("bridge released")]
+    [Arguments("new bridge")]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_waiting_answer_goes_with_the_page_that_asked(string how) => RunOnUiAsync(async () => {
+        var h = new Harness();
+        await using var bridge = await ReadyAsync(h);
+        await PageSubmits(h, bridge, """{"choice":"b"}""");
+        await Assert.That(h.Vm.PendingAnswer).IsNotNull();
+        var nonce = h.Vm.Nonce;
+
+        switch (how) {
+            case "reload":     await h.Vm.LoadAsync(CancellationToken.None); break;
+            case "signed out": h.Vm.SignedOut(); break;
+            case "bridge released": h.Vm.ReleaseBridge(); break;
+            case "closed":     h.Vm.Close(); break;
+            default:           h.Vm.CreateBridge(_ => Task.CompletedTask); break;
+        }
+
+        await Assert.That(h.Vm.PendingAnswer).IsNull();
+        await SubmitsAs(nonce!, bridge, "{}");
+        await Assert.That(h.Vm.PendingAnswer).IsNull();
+    });
 
     [Test]
     public async Task No_bridge_exists_without_a_loaded_page() {

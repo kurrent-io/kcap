@@ -61,11 +61,11 @@ Options:
               no-ops. Always exits 0 with empty stdout (a passthrough under
               Vibe's hook contract).
   --grok
-              Dispatch a Grok Build hook event (session_start / stop, from the
-              payload's hookEventName). session_start POSTs session-start and
-              spawns the watcher on the session's updates.jsonl (vendor=grok);
-              stop restarts a watcher that has gone. Always exits 0 with empty
-              stdout.
+              Dispatch a Grok Build hook event using the payload's hookEventName.
+              session_start registers the session and starts the watcher on
+              updates.jsonl or a copy of the unified Agent Host transcript.
+              stop re-arms a missing watcher. For unified sessions, session_end
+              asks the watcher to drain and post the end. Exits 0 with empty stdout.
   --muse      Dispatch a Muse Code hook event. Self-routes on the payload's
               hook_event_name (SessionStart/UserPromptSubmit/SubagentStart/
               SubagentStop/Stop/SessionEnd). Muse payloads carry no transcript

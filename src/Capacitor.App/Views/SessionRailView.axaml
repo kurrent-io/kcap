@@ -25,9 +25,6 @@
                 </MultiBinding>
             </Setter>
         </Style>
-        <Style Selector="Button.railPr" x:DataType="vm:RailSessionViewModel">
-            <Setter Property="views:StructuredTooltip.Model" Value="{Binding LinkedPullRequestTip}" />
-        </Style>
         <Style Selector="Button.railPr views|PullRequestStatusLabel">
             <Setter Property="IsHitTestVisible" Value="False" />
         </Style>
@@ -61,6 +58,12 @@
             <Setter Property="CornerRadius" Value="4" />
             <Setter Property="Padding" Value="4,0" />
             <Setter Property="MinHeight" Value="20" />
+            <Setter Property="FontSize" Value="{StaticResource KcapFontSizeCaption}" />
+        </Style>
+        <Style Selector="Button.railPr TextBlock.prNumber">
+            <Setter Property="Foreground" Value="{StaticResource KcapMutedBrush}" />
+        </Style>
+        <Style Selector="views|RailPullRequestStrip">
             <Setter Property="VerticalAlignment" Value="Bottom" />
             <Setter Property="Margin" Value="4,0,4,4" />
         </Style>
@@ -397,7 +400,6 @@
         <!-- Style-driven Classic vs. Simplified branch visibility and single-avatar fetch gating. -->
         <Style Selector="Grid.simplifiedGroupLabel,
                          Grid.simplifiedRowBody,
-                         TextBlock.simplifiedPrLabel,
                          Panel.simplifiedInlinePrSpacer">
             <Setter Property="IsVisible" Value="False" />
         </Style>
@@ -405,13 +407,11 @@
             <Setter Property="Url" Value="{Binding OwnerAvatarUrl}" />
         </Style>
         <Style Selector="views|SessionRailView.simplified TextBlock.classicGroupLabel,
-                         views|SessionRailView.simplified StackPanel.classicRowBody,
-                         views|SessionRailView.simplified TextBlock.classicPrLabel">
+                         views|SessionRailView.simplified StackPanel.classicRowBody">
             <Setter Property="IsVisible" Value="False" />
         </Style>
         <Style Selector="views|SessionRailView.simplified Grid.simplifiedGroupLabel,
-                         views|SessionRailView.simplified Grid.simplifiedRowBody,
-                         views|SessionRailView.simplified TextBlock.simplifiedPrLabel">
+                         views|SessionRailView.simplified Grid.simplifiedRowBody">
             <Setter Property="IsVisible" Value="True" />
         </Style>
         <Style Selector="views|SessionRailView.simplified Panel.simplifiedInlinePrSpacer.inlineActive">
@@ -580,10 +580,12 @@
         <Style Selector="views|SessionRailView.simplified Button.railPr">
             <Setter Property="MinHeight" Value="24" />
             <Setter Property="VerticalContentAlignment" Value="Center" />
-            <Setter Property="MaxWidth" Value="96" />
+        </Style>
+        <Style Selector="views|SessionRailView.simplified views|RailPullRequestStrip">
+            <Setter Property="Simplified" Value="True" />
             <Setter Property="Margin" Value="4,0,2,0" />
         </Style>
-        <Style Selector="views|SessionRailView.simplified Button.railPr.singleLinePr">
+        <Style Selector="views|SessionRailView.simplified views|RailPullRequestStrip.singleLinePr">
             <Setter Property="VerticalAlignment" Value="Center" />
             <Setter Property="Margin" Value="4,0,0,0" />
         </Style>
@@ -1398,8 +1400,8 @@
                                                                     <TextBlock Text="{Binding Primary}" FontSize="{StaticResource KcapFontSizeLarge}" LineHeight="20"
                                                                                Classes="rowTitle" IsVisible="{Binding HasTitle}"
                                                                                Foreground="{StaticResource KcapTextBrush}" TextTrimming="CharacterEllipsis" />
-                                                                    <!-- Reserve the measured PR link width so machine and age never paint beneath its hit target. -->
-                                                                    <Grid ColumnDefinitions="*,Auto">
+                                                                    <!-- The PRs lie over the line's empty slot, so machine and age never paint beneath their hit targets. -->
+                                                                    <views:RailStatusLinePanel Reserved="{Binding #SessionPullRequests.MinimumWidth}">
                                                                         <WrapPanel VerticalAlignment="Center">
                                                                             <!-- Another user's row shows their picture, or their initials until it loads or when it never does. -->
                                                                             <Border Width="16" Height="16" CornerRadius="8" Margin="0,0,6,0" VerticalAlignment="Center" ClipToBounds="True"
@@ -1468,9 +1470,8 @@
                                                                                TextTrimming="CharacterEllipsis" HorizontalAlignment="Left"
                                                                                Foreground="{StaticResource KcapFaintBrush}" />
                                                                     </WrapPanel>
-                                                                    <Border Grid.Column="1" Width="{Binding #SessionPullRequestLink.Bounds.Width}" Margin="8,0,0,0"
-                                                                            IsVisible="{Binding HasPullRequest}" />
-                                                                </Grid>
+                                                                    <Border x:Name="ClassicPullRequestSlot" />
+                                                                </views:RailStatusLinePanel>
                                                                 </StackPanel>
 
                                                                 <!-- Simplified 1-to-2-line row: leading harness/owner identity, crisp body title + short age,
@@ -1503,14 +1504,15 @@
                                                                                        FontSize="{StaticResource KcapFontSizeBody}" LineHeight="18"
                                                                                        Classes="rowTitle" Foreground="{StaticResource KcapTextBrush}"
                                                                                        TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                                                                            <Border Grid.Column="1" Width="{Binding #SessionPullRequestLink.Bounds.Width}" Margin="6,0,0,0"
+                                                                            <Border Grid.Column="1" Width="{Binding #SessionPullRequests.Bounds.Width}" Margin="6,0,0,0"
                                                                                     IsVisible="{Binding ShowsInlinePullRequest}" />
                                                                             <TextBlock x:Name="SimplifiedRowAge" Grid.Column="2" Margin="6,0,0,0" Text="{Binding CompactAge}" Classes="railMeta"
                                                                                        IsVisible="{Binding CompactAge, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
                                                                                        Foreground="{StaticResource KcapFaintBrush}" VerticalAlignment="Center" />
                                                                         </Grid>
 
-                                                                        <Grid ColumnDefinitions="*,Auto" MinHeight="16" IsVisible="{Binding HasSimplifiedSubline}">
+                                                                        <views:RailStatusLinePanel MinHeight="16" IsVisible="{Binding HasSimplifiedSubline}"
+                                                                                                  Reserved="{Binding #SessionPullRequests.MinimumWidth}">
                                                                             <!-- The bell and background work sit on the status they qualify: an Idle agent
                                                                                  with a wake-up or a running command is not done. -->
                                                                             <Grid ColumnDefinitions="Auto,Auto,Auto,Auto,*" VerticalAlignment="Center">
@@ -1538,31 +1540,17 @@
                                                                                            TextTrimming="CharacterEllipsis" Foreground="{StaticResource KcapMutedBrush}"
                                                                                            VerticalAlignment="Center" />
                                                                             </Grid>
-                                                                            <Border Grid.Column="1" Width="{Binding #SessionPullRequestLink.Bounds.Width}" Margin="6,0,0,0"
-                                                                                    IsVisible="{Binding HasPullRequest}" />
-                                                                        </Grid>
+                                                                            <Border x:Name="SimplifiedPullRequestSlot" />
+                                                                        </views:RailStatusLinePanel>
                                                                     </StackPanel>
                                                                 </Grid>
                                                                 </Panel>
                                                         </Button>
-                                                            <Button x:Name="SessionPullRequestLink" Grid.Column="1" Classes="railPr"
-                                                                Classes.singleLinePr="{Binding ShowsInlinePullRequest}"
-                                                                Command="{Binding OpenPullRequestCommand}" Click="OnPullRequestClick"
-                                                                IsVisible="{Binding HasPullRequest}"
-                                                                AutomationProperties.Name="{Binding PullRequestAccessibleName}"
-                                                                HorizontalAlignment="Right" HorizontalContentAlignment="Left"
-                                                                FontSize="{StaticResource KcapFontSizeCaption}" Foreground="{StaticResource KcapMutedBrush}">
-                                                            <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-                                                                <views:PullRequestStatusLabel DataContext="{Binding PullRequestStatus}"
-                                                                                              ShowText="False"
-                                                                                              IsVisible="{Binding $parent[Button].((vm:RailSessionViewModel)DataContext).HasPullRequestLifecycle}"
-                                                                                              VerticalAlignment="Center" />
-                                                                <TextBlock Classes="classicPrLabel" Text="{Binding PullRequestLabel}" TextTrimming="CharacterEllipsis"
-                                                                           Foreground="{StaticResource KcapMutedBrush}" VerticalAlignment="Center" />
-                                                                <TextBlock Classes="simplifiedPrLabel" Text="{Binding PullRequestShortLabel}" TextTrimming="CharacterEllipsis"
-                                                                           Foreground="{StaticResource KcapMutedBrush}" VerticalAlignment="Center" />
-                                                            </StackPanel>
-                                                        </Button>
+                                                            <views:RailPullRequestStrip x:Name="SessionPullRequests" Grid.Column="1" HorizontalAlignment="Right"
+                                                                Classes.singleLinePr="{Binding ShowsInlinePullRequest}" Inline="{Binding ShowsInlinePullRequest}"
+                                                                ClassicRoom="{Binding #ClassicPullRequestSlot.Bounds.Width}"
+                                                                SimplifiedRoom="{Binding #SimplifiedPullRequestSlot.Bounds.Width}"
+                                                                IsVisible="{Binding HasPullRequest}" />
                                                         <Panel Grid.Column="2" Classes="simplifiedInlinePrSpacer" Classes.inlineActive="{Binding ShowsInlinePullRequest}"
                                                                IsHitTestVisible="False" Margin="0,0,6,0">
                                                             <Border Width="{Binding #SimplifiedRowAge.Bounds.Width}" Margin="6,0,0,0"

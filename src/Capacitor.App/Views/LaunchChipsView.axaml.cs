@@ -320,7 +320,7 @@ public partial class LaunchChipsView : UserControl {
                 : drawnUsage.GetValueOrDefault(usageId);
             if (usage?.BlockedText is { } blockedText)
                 title.Children.Add(new StatusBadge {
-                    Classes = { "danger" }, Text = blockedText, Icon = LucideIconKind.CircleAlert, Margin = new Thickness(8, 0, 0, 0),
+                    Classes = { "danger" }, Text = blockedText, Icon = LucideIconKind.CircleExclamationPoint, Margin = new Thickness(8, 0, 0, 0),
                 });
 
             var titles = new StackPanel();

@@ -53,13 +53,15 @@ Appearance offers Comfortable and Compact density. Compact reduces padding and r
 
 ## Composer
 
-The session and hand-off composers share one layout on the `composerCard` surface. The draft starts at one writing line, grows upward to a capped height, then scrolls inside the field, so the action row never moves while typing. Attach and **Limits** sit at the leading edge; Interrupt, Send and its topic caret at the trailing edge. The caret is enabled with Send, and also while a topic mode is chosen, so a plain send can always be picked again. On a pane under 360 px Interrupt folds into **More composer actions**, which takes keyboard focus on open. Under a 430 px window the draft and the regions above it cap lower.
+The session composer and an ended session's composer share one layout on the `composerCard` surface. The draft starts at one writing line, grows upward to a capped height, then scrolls inside the field, so the action row never moves while typing. Attach and **Limits** sit at the leading edge; Interrupt, Send and its topic caret at the trailing edge. The caret is enabled with Send, and also while a topic mode is chosen, so a plain send can always be picked again. On a pane under 360 px Interrupt folds into **More composer actions**, which takes keyboard focus on open. Under a 430 px window the draft and the regions above it cap lower.
 
 Background tasks, wake-ups, the agent's task list, delivery notices, queued and held messages scroll within one bounded region above the draft; terminal choices and attachments within another. Each becomes a tab stop only while it holds more than it shows, so Page Up and Page Down reach the rest. In Modern the activity region bleeds past its cards so their shadows are not clipped.
 
 Between the draft and its actions, one line says why Send is waiting or what went wrong: reconnecting, reattaching, a refused send, an upload or a terminal menu. When the fix is one action (Retry, Reattach, Start daemon) it sits on that line, and the notice over the chat drops its copy of the button. The ready hint, Enter sends and Shift+Enter inserts a new line, is the input's help text rather than a line on screen. Recovery keeps the draft and its attachments.
 
 **Limits** opens the active account's usage windows, reset times and reading age. A hit limit marks the button itself. Keyboard and pointer openings both focus the panel's scroll region; Page Up and Page Down scroll it and Escape returns to the button. Before any session on the account has reported its limits, the panel, like the account's row in Settings → Accounts, says there is no reading yet and that one arrives with the next reply; a row whose banner already says its sessions are not recorded keeps only the heading. Launcher account comparisons and recorded session usage in Work context stay separate.
+
+An ended session's composer is a plain message box. Send resumes the session where that works and otherwise continues it in a new one, and nothing on screen names the choice or explains it. The new session's agent, model and account chips show only when Send would start one, including once a file is staged, since a resume carries no files. Other text appears only when Send cannot run, when a send failed, or when commits from the session are missing here.
 
 Composer feedback, delivery status, the read-only reason and hand-off errors are polite or assertive live regions while visible and fall quiet when their text clears or the view closes. While an input method is composing, Enter, Escape and the / and @ picker leave the preedit text to it.
 
@@ -140,9 +142,9 @@ While the pane is hidden, by its own toggle, by the window's width or by Focus m
 
 ## Pull request reader
 
-Enable **Unified pull request reader** in Settings → Experimental. The work-context card keeps the linked PR picker and status shortcuts. Each shortcut focuses its section on the page. The header shows lifecycle, checks, review decision, unresolved threads and mergeability separately. **Fix it** adds to the session's draft. GitHub handles replies, reviews and the full diff.
+A pull request opens on one page. The work-context card keeps the linked PR picker and status shortcuts. Each shortcut focuses its section on the page. The header shows lifecycle, checks, review decision, unresolved threads and mergeability separately. **Fix it** adds to the session's draft. GitHub handles replies, reviews and the full diff.
 
-Reviews, comments and checks load as their headings come into view. File replies open beneath their thread. Failed and running checks lead, with passing checks collapsed. Groups page independently, and each linked PR keeps its reading position, filter and open replies. The reader masks protected rows when access is lost and refreshes check evidence for the current head. Turning off the experiment returns to the tabbed reader and moves focus there if it was inside the page.
+Reviews, comments and checks load as their headings come into view. File replies open beneath their thread. Failed and running checks lead, with passing checks collapsed. Groups page independently, and each linked PR keeps its reading position, filter and open replies. The reader masks protected rows when access is lost and refreshes check evidence for the current head. A section that cannot catch up with a new commit tries again at each poll. Turning off **Unified pull request reader** in Settings → Experimental returns to the tabbed reader and moves focus there if it was inside the page.
 
 ## Command palette
 

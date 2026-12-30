@@ -107,14 +107,14 @@ function sweepTrash(trashDir) {
   }
 }
 
-// Move the native exes out of the install tree so npm can replace them.
+// Move the native exes, and the SQLite engine a running one has loaded, out of the install tree so npm can replace them.
 // Returns the performed moves so a failed install can restore them. Throws if
 // even a rename is refused (something holds the file exclusively) — after
 // first undoing any move it already made, so a partial failure never leaves
 // the install half-emptied.
 function renameAsideBinaries(binDir, trashDir) {
   const moved = [];
-  for (const name of ["kcap.exe", "kcap-daemon.exe"]) {
+  for (const name of ["kcap.exe", "kcap-daemon.exe", "e_sqlite3.dll"]) {
     const src = path.join(binDir, name);
     if (!fs.existsSync(src)) continue;
     try {
@@ -465,6 +465,7 @@ module.exports = {
   trashDirFromLauncher,
   filterKcapProcesses,
   describeRole,
+  renameAsideBinaries,
   restoreMoved,
   localUpgradeArgs,
   localRegistryPath,

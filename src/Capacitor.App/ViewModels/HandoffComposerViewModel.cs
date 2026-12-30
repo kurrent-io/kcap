@@ -16,39 +16,36 @@ using ReactiveUI.Reactive;
 
 namespace Capacitor.App.ViewModels;
 
-/// The composer of an ended server session: whether it can be resumed in place or handed off from this
-/// machine, where a new session would start, and the launch. Neither degrades into an ordinary launch:
-/// Resume needs both hops' resume-in-place/1 and the daemon's probe, Start their handoff/1 and a probed
-/// start, and what launches is exactly what the strip shows. The strip is read from the checkout's own
-/// refs; origin is contacted only once the user starts the hand-off, since showing the composer is no
-/// request to reach off the machine.
+/// The composer of an ended server session. Send resumes the session in place where that works and hands it
+/// off to a new one where it doesn't, and the user is not asked which. Neither degrades into an ordinary
+/// launch: a resume needs both hops' resume-in-place/1 and the daemon's probe, a hand-off their handoff/1
+/// and a probed start. The start is read from the checkout's own refs; origin is contacted only once the
+/// user sends, since showing the composer is no request to reach off the machine.
 public sealed class HandoffComposerViewModel : ReactiveObject, IDisposable, IComposer {
-    public const string ServerTooOld = "Your kcap server doesn't support hand-off yet";
-    public const string DaemonTooOld = "Your local kcap daemon doesn't support hand-off yet. Update kcap to use it.";
+    public const string ServerTooOld = "Your kcap server can't continue ended sessions yet";
+    public const string DaemonTooOld = "Your local kcap daemon can't continue ended sessions yet. Update kcap.";
     public const string ServerUnreachable = "Couldn't reach your kcap server";
-    public const string DaemonNotRunning = "Your local kcap daemon isn't running. Start it to hand off.";
+    public const string DaemonNotRunning = "Your local kcap daemon isn't running. Start it to continue this session.";
     public const string ContextUnavailable = "Couldn't load this session's details from your kcap server";
-    public const string NoRepository = "This session isn't linked to a GitHub repository, so it can't be handed off";
-    public const string NoRemote     = "This session's repository has no remote, so it can't be handed off";
-    public const string ProbeFailed = "Your local kcap daemon didn't answer, so the starting point couldn't be checked";
-    public const string CheckoutUnreadable = "Your local kcap daemon couldn't read this checkout, so the starting point couldn't be checked";
-    public const string CheckingOrigin = "Checking origin…";
+    public const string NoRepository = "This session isn't linked to a GitHub repository, so it can't be continued";
+    public const string NoRemote     = "This session's repository has no remote, so it can't be continued";
+    public const string ProbeFailed = "Your local kcap daemon didn't answer, so this session can't be continued yet";
+    public const string CheckoutUnreadable = "Your local kcap daemon couldn't read this checkout, so this session can't be continued yet";
     public const string AccountMoved =
-        "Origin points to another checkout, which uses a different account, so nothing was started. Check the account and start again.";
-    public const string OriginSignInNeeded = "Couldn't sign in to origin, so nothing was started. Set up git's sign-in for it on this machine and start again.";
-    public const string OriginTimedOut = "Origin didn't answer in time, so nothing was started. Start again to retry.";
-    public const string OriginOffline = "Couldn't reach origin, so nothing was started. Check this machine's network and start again.";
+        "Origin points to another checkout, which uses a different account, so nothing was started. Check the account and send again.";
+    public const string OriginSignInNeeded = "Couldn't sign in to origin, so nothing was started. Set up git's sign-in for it on this machine and send again.";
+    public const string OriginTimedOut = "Origin didn't answer in time, so nothing was started. Send again to retry.";
+    public const string OriginOffline = "Couldn't reach origin, so nothing was started. Check this machine's network and send again.";
     public const string OriginUnreadable = "Couldn't read origin, so nothing was started.";
-    public const string InvalidTarget = "There's no branch or commit to start this hand-off from";
-    public const string SignInToHandOff = "Sign in to your kcap server to hand off";
-    public const string DaemonOnAnotherServer = "Your local kcap daemon is connected to a different kcap server, so it can't take this hand-off";
-    public const string ChangedDuringUpload = "Your kcap daemon or server changed while the files uploaded. Check where the new session would start and send again.";
-    public const string Checking ="Checking where the new session would start…";
+    public const string InvalidTarget = "There's no branch or commit to continue this session from";
+    public const string SignInToContinue = "Sign in to your kcap server to continue this session";
+    public const string DaemonOnAnotherServer = "Your local kcap daemon is connected to a different kcap server, so it can't continue this session";
+    public const string ChangedDuringUpload = "Your kcap daemon or server changed while the files uploaded. Send again.";
     public const string WaitingForDaemon = "Waiting for your local kcap daemon…";
-    public const string Resuming = "Resuming…";
-    public const string ResumeSendsTextOnly = "Resume sends only your message. Hand off to send files too.";
-    const string StripPrefix = "New session in a fresh worktree";
-    public const string OriginDecidesLabel = StripPrefix + "; where it starts is checked with origin when you start the hand-off";
+    public const string Starting = "Starting…";
+    public const string StillActive = "This session is still active. You can continue it once it stops.";
+    public const string ContinuedElsewhere = "This session is already being continued somewhere else.";
+    public const string FilesNotAccepted = "This session can't take files. Remove them to continue it.";
 
     public static string NoCheckout(string owner, string name) => $"There's no checkout of {owner}/{name} on this machine";
     static string NotAllowed(string path) => $"Your local kcap daemon isn't allowed to work in {path}";
@@ -59,9 +56,8 @@ public sealed class HandoffComposerViewModel : ReactiveObject, IDisposable, ICom
 
     /// FromOrigin is a start origin itself named; OriginFailed is a read of origin that did not answer.
     sealed record Evaluation(
-        string? Reason, HandoffLaunchStart? Start = null, string? Checkout = null, string? Label = null,
-        string? CompletenessNote = null, bool Waiting = false, HandoffProbe.Plan? Plan = null, bool FromOrigin = false,
-        bool OriginFailed = false);
+        string? Reason, HandoffLaunchStart? Start = null, string? Checkout = null, string? WorkWarning = null,
+        bool Waiting = false, HandoffProbe.Plan? Plan = null, bool FromOrigin = false, bool OriginFailed = false);
 
     RepoSessionDto _session;
     readonly IDaemonClientService _daemon;
@@ -88,7 +84,6 @@ public sealed class HandoffComposerViewModel : ReactiveObject, IDisposable, ICom
 
     volatile AttachStatus? _attach;
     volatile DaemonStatusDto? _snapshot;
-    volatile bool _signedIn;
     volatile bool _serverConnected;
     volatile bool _signedOut;
     volatile int _laneEpoch;
@@ -103,6 +98,7 @@ public sealed class HandoffComposerViewModel : ReactiveObject, IDisposable, ICom
     string? _checkout;
     HandoffProbe.Plan? _plan;
     bool _originChecked;
+    string? _workWarning;
     bool _checkingOrigin;
     CancellationTokenSource? _evaluation;
     string? _accountError;
@@ -155,7 +151,7 @@ public sealed class HandoffComposerViewModel : ReactiveObject, IDisposable, ICom
         _shutdown = shutdown;
         _choices = new HandoffChoicesViewModel(daemon, session.Vendor, modelCatalog, session.Cwd, accounts, accountMemory)
             .DisposeWith(_disposables);
-        Picker = pickers?.Create(this.WhenAnyValue(x => x.ResumeVisible)
+        Picker = pickers?.Create(this.WhenAnyValue(x => x.ResumesSession)
                 .CombineLatest(_choices.WhenAnyValue(x => x.RepoPath, x => x.SelectedVendor, x => x.AccountRows,
                         (repo, vendor, accounts) => PickerContext(repo, vendor, ComposerContext.AccountOf(accounts))),
                     (resume, handoff) => resume ? PickerContext(_session.Cwd, _session.Vendor, RecordedAccount()) : handoff))
@@ -172,7 +168,7 @@ public sealed class HandoffComposerViewModel : ReactiveObject, IDisposable, ICom
         daemon.Status.Subscribe(s => _attach = s).DisposeWith(_disposables);
         daemon.Snapshots.Subscribe(s => _snapshot = s).DisposeWith(_disposables);
         var connected = laneStatus.Select(s => s.State == ServerLaneState.Connected);
-        connected.Subscribe(c => _signedIn = _serverConnected = c).DisposeWith(_disposables);
+        connected.Subscribe(c => _serverConnected = c).DisposeWith(_disposables);
         connected
             .DistinctUntilChanged()
             .ObserveOn(RxSchedulers.MainThreadScheduler)
@@ -200,7 +196,7 @@ public sealed class HandoffComposerViewModel : ReactiveObject, IDisposable, ICom
         // HandoffDrafts publishes on the UI thread.
         drafts.FailedFor
             .Where(id => id == session.SessionId)
-            .Subscribe(_ => TakeBackFailedDraft())
+            .Subscribe(_ => OnLaunchFailed())
             .DisposeWith(_disposables);
         // A daemon that connects, restarts, updates or moves server under an open composer answers again.
         daemon.Status
@@ -214,7 +210,7 @@ public sealed class HandoffComposerViewModel : ReactiveObject, IDisposable, ICom
             .Subscribe(_ => Recheck())
             .DisposeWith(_disposables);
 
-        // The upload gate Start re-runs, published on the UI thread for the attach button.
+        // The upload gate a hand-off re-runs, published on the UI thread for the attach button.
         var canAttach = connected
             .CombineLatest(daemon.Status.Select(s => s.Capabilities),
                 (signedIn, caps) => HomeViewModel.CanAttachTo(signedIn, caps, [], null, daemon.DaemonName, remote: false))
@@ -228,21 +224,25 @@ public sealed class HandoffComposerViewModel : ReactiveObject, IDisposable, ICom
             .ToProperty(this, x => x.AttachHint, initialValue: null)
             .DisposeWith(_disposables);
 
-        var canStart = this.WhenAnyValue(x => x.ProbedStart, x => x.StartsFromOrigin, x => x.DisabledReason, x => x.IsLaunching, x => x.IsResuming,
-                (start, fromOrigin, reason, launching, resuming) => (start is not null || fromOrigin) && reason is null && !launching && !resuming)
+        Tray.WhenAnyValue(t => t.HasAttachments)
+            .Skip(1)
+            .Subscribe(_ => RaiseRoute())
+            .DisposeWith(_disposables);
+
+        var canHandOff = this.WhenAnyValue(x => x.ProbedStart, x => x.StartsFromOrigin, x => x.DisabledReason,
+                (start, fromOrigin, reason) => (start is not null || fromOrigin) && reason is null)
             .CombineLatest(_choices.WhenAnyValue(x => x.AccountPending), (ready, pending) => ready && !pending);
-        StartCommand = ReactiveCommand.CreateFromTask(StartAsync, canStart);
-        var canResume = this.WhenAnyValue(x => x.ResumeOffered, x => x.IsServerConnected, x => x.IsLaunching, x => x.IsResuming,
-            (offered, connected, launching, resuming) => offered && connected && !launching && !resuming);
-        ResumeCommand = ReactiveCommand.CreateFromTask(ResumeAsync, canResume);
-        OpenStripCommand  = ReactiveCommand.Create(OpenStrip);
-        CloseStripCommand = ReactiveCommand.Create(CloseStrip);
+        var hasMessage = this.WhenAnyValue(x => x.Text)
+            .CombineLatest(Tray.WhenAnyValue(t => t.HasAttachments), (text, files) => files || !string.IsNullOrWhiteSpace(text));
+        var idle = this.WhenAnyValue(x => x.IsLaunching, x => x.IsResuming, (launching, resuming) => !launching && !resuming);
+        var canSend = this.WhenAnyValue(x => x.ResumesSession, x => x.IsServerConnected, (resumes, connected) => (Resumes: resumes, Connected: connected))
+            .CombineLatest(canHandOff, hasMessage, idle,
+                (route, handOff, message, free) => message && free && (route.Resumes ? route.Connected : handOff));
+        SendCommand = ReactiveCommand.CreateFromTask(SendAsync, canSend);
         // An unobserved command fault takes ReactiveUI's crash path, and a launch can fault after
         // Dispose, so the observer lives as long as the command rather than in _disposables.
-        StartCommand.ThrownExceptions
-            .Subscribe(ex => Console.Error.WriteLine($"kcap: hand-off start: {ex.Message}"));
-        ResumeCommand.ThrownExceptions
-            .Subscribe(ex => Console.Error.WriteLine($"kcap: resume: {ex.Message}"));
+        SendCommand.ThrownExceptions
+            .Subscribe(ex => Console.Error.WriteLine($"kcap: send to ended session: {ex.Message}"));
     }
 
     public AttachmentTray Tray { get; } = new();
@@ -277,79 +277,65 @@ public sealed class HandoffComposerViewModel : ReactiveObject, IDisposable, ICom
             ? new ResolvedAccount(store, recording.AccountId, AccountRows.LastSegment(store))
             : null;
 
-    internal HandoffChoicesViewModel ChoicesForTesting => _choices;
-    public ReactiveCommand<Unit, Unit> StartCommand { get; }
-    public ReactiveCommand<Unit, Unit> ResumeCommand { get; }
-    public ReactiveCommand<Unit, Unit> OpenStripCommand { get; }
-    public ReactiveCommand<Unit, Unit> CloseStripCommand { get; }
+    public ReactiveCommand<Unit, Unit> SendCommand { get; }
 
-    /// Every check passed at the last answer, so a click would resume: Resume is never shown to fail as the normal path.
+    /// Every check passed at the last answer, so the session can be resumed where it ran.
     public bool ResumeOffered {
         get;
         private set {
             if (field == value) return;
             this.RaiseAndSetIfChanged(ref field, value);
-            RaiseStrip();
+            RaiseRoute();
         }
     }
 
-    /// A lapse of the server lane keeps the last Resume answer, shown but unusable until the lane is back.
+    /// A lapse of the server lane keeps the last resume answer, unusable until the lane is back.
     public bool IsServerConnected {
         get;
         private set {
             if (field == value) return;
             this.RaiseAndSetIfChanged(ref field, value);
-            this.RaisePropertyChanged(nameof(StripNotice));
+            this.RaisePropertyChanged(nameof(Notice));
         }
     }
 
-    bool _stripOpened;
-    /// Closed only while Resume is offered and the user has not asked for the hand-off's settings.
-    public bool IsStripOpen => !ResumeOffered || _stripOpened;
-    public bool ResumeVisible => ResumeOffered && !IsStripOpen;
-    /// Cancel closes a strip the user opened; with no Resume there is nothing to go back to.
-    public bool CanCloseStrip => ResumeOffered && _stripOpened;
+    /// Send resumes the session itself. A resume carries no files, so staging one makes Send a hand-off.
+    public bool ResumesSession => ResumeOffered && !Tray.HasAttachments;
 
-    public void OpenStrip() {
-        if (_stripOpened) return;
-        _stripOpened = true;
-        RaiseStrip();
+    /// The new session's agent, model and account, shown once there is a checkout for it to start from.
+    public bool ShowsChoices => !ResumesSession && _checkout is not null;
+
+    void RaiseRoute() {
+        this.RaisePropertyChanged(nameof(ResumesSession));
+        this.RaisePropertyChanged(nameof(ShowsChoices));
+        this.RaisePropertyChanged(nameof(Notice));
+        this.RaisePropertyChanged(nameof(WorkWarning));
     }
 
-    public void CloseStrip() {
-        if (!_stripOpened) return;
-        _stripOpened = false;
-        RaiseStrip();
+    /// Why Send cannot run. A resume needs only the server, so what stops a hand-off is not shown for one. A resume under
+    /// way makes the session read as active, which is no reason to show either.
+    public string? Notice {
+        get {
+            if (DisabledReason is null || !IsServerConnected) return DisabledReason;
+            if (ResumesSession || IsResuming) return null;
+            return ResumeOffered ? FilesNotAccepted : DisabledReason;
+        }
     }
 
-    void RaiseStrip() {
-        this.RaisePropertyChanged(nameof(IsStripOpen));
-        this.RaisePropertyChanged(nameof(ResumeVisible));
-        this.RaisePropertyChanged(nameof(CanCloseStrip));
-        this.RaisePropertyChanged(nameof(StripNotice));
-        this.RaisePropertyChanged(nameof(StartVisible));
-        this.RaisePropertyChanged(nameof(Placeholder));
-    }
-
-    /// Why the hand-off cannot start, once its settings are open, or why Resume cannot run while the server is out of
-    /// reach; Resume's own checks are never shown.
-    public string? StripNotice => IsStripOpen || !IsServerConnected ? DisabledReason : null;
-    public bool StartVisible => IsStripOpen && DisabledReason is null;
-
-    public string Placeholder => ResumeVisible
-        ? "What should this session do next?"
-        : "What should the new session do next?";
-
-    public static KcapTip ResumeTip { get; } =
-        new("Resume", Details: [new("Carry on in this session. Your message becomes its next prompt.")]);
-
-    public static KcapTip HandOffTip { get; } = new("Hand off", Details: [new(
-        "Start a new session in a fresh worktree that picks up this one's context. You pick its agent, model and permissions before it starts.")]);
+    public string? WorkWarning => ShowsChoices ? _workWarning : null;
 
     /// A resume was accepted and is being judged; the view turns live on success, the draft comes back on failure.
-    public bool IsResuming {
+    public bool IsResuming => ResumingAgent is not null;
+
+    string? ResumingAgent {
         get;
-        private set => this.RaiseAndSetIfChanged(ref field, value);
+        set {
+            if (field == value) return;
+            field = value;
+            this.RaisePropertyChanged(nameof(IsResuming));
+            this.RaisePropertyChanged(nameof(Notice));
+            this.RaisePropertyChanged(nameof(Progress));
+        }
     }
 
     public string Text {
@@ -357,57 +343,24 @@ public sealed class HandoffComposerViewModel : ReactiveObject, IDisposable, ICom
         set => this.RaiseAndSetIfChanged(ref field, value);
     } = "";
 
-    public string StripLabel {
-        get;
-        private set {
-            this.RaiseAndSetIfChanged(ref field, value);
-            this.RaisePropertyChanged(nameof(StripSummary));
-        }
-    } = "";
-
-    public string StripSummary {
-        get {
-            if (ProbedStart is not { } start)
-                return StripLabel.Length > 0 ? "Starting point will be checked with origin when you start." : "";
-            var sha = start.StartSha.Length > 7 ? start.StartSha[..7] : start.StartSha;
-            var branch = start.Branch;
-            if (branch is not null && start is { HeadIsFork: true, HeadOwner: { } owner })
-                branch = $"{owner}:{branch}";
-            var summary = branch is { Length: > 0 } ? $"Starting from {branch} at {sha}" : $"Starting at {sha}";
-            return start.Checkout == nameof(HandoffCheckout.Detached)
-                ? $"{summary} · No branch checked out" : summary;
-        }
-    }
-
-    public string? CompletenessNote {
-        get;
-        private set {
-            this.RaiseAndSetIfChanged(ref field, value);
-            this.RaisePropertyChanged(nameof(WorkMissingOrUnconfirmed));
-        }
-    }
-
-    /// Only Complete may read as all there, and this slice never reaches it.
-    public bool WorkMissingOrUnconfirmed => CompletenessNote is not null;
-
     public string? DisabledReason {
         get;
         private set {
             this.RaiseAndSetIfChanged(ref field, value);
-            this.RaisePropertyChanged(nameof(StripNotice));
-            this.RaisePropertyChanged(nameof(StartVisible));
+            this.RaisePropertyChanged(nameof(Notice));
         }
     }
 
-    /// What the composer is waiting on while Start cannot run yet and nothing is wrong.
-    public string? Progress {
-        get;
-        private set => this.RaiseAndSetIfChanged(ref field, value);
-    }
+    /// What the composer is waiting on while Send cannot run yet and nothing is wrong.
+    public string? Progress => IsLaunching || IsResuming ? Starting : IsWaitingForDaemon ? WaitingForDaemon : null;
 
-    public bool IsProbing {
+    bool IsWaitingForDaemon {
         get;
-        private set => this.RaiseAndSetIfChanged(ref field, value);
+        set {
+            if (field == value) return;
+            field = value;
+            this.RaisePropertyChanged(nameof(Progress));
+        }
     }
 
     /// What went wrong with the last launch or intake; shown beside DisabledReason, never instead of it.
@@ -416,16 +369,13 @@ public sealed class HandoffComposerViewModel : ReactiveObject, IDisposable, ICom
         private set => this.RaiseAndSetIfChanged(ref field, value);
     }
 
-    /// The start the strip shows, which a launch sends unchanged.
+    /// Where a hand-off starts, which a launch sends unchanged.
     public HandoffLaunchStart? ProbedStart {
         get;
-        private set {
-            this.RaiseAndSetIfChanged(ref field, value);
-            this.RaisePropertyChanged(nameof(StripSummary));
-        }
+        private set => this.RaiseAndSetIfChanged(ref field, value);
     }
 
-    /// Nothing on this machine names the start, so Start asks origin and launches from its answer.
+    /// Nothing on this machine names the start, so Send asks origin and launches from its answer.
     public bool StartsFromOrigin {
         get;
         private set => this.RaiseAndSetIfChanged(ref field, value);
@@ -433,7 +383,11 @@ public sealed class HandoffComposerViewModel : ReactiveObject, IDisposable, ICom
 
     public bool IsLaunching {
         get;
-        private set => this.RaiseAndSetIfChanged(ref field, value);
+        private set {
+            if (field == value) return;
+            this.RaiseAndSetIfChanged(ref field, value);
+            this.RaisePropertyChanged(nameof(Progress));
+        }
     }
 
     /// Takes back what an earlier composer of this session left unsent, then a draft a failed launch
@@ -472,19 +426,17 @@ public sealed class HandoffComposerViewModel : ReactiveObject, IDisposable, ICom
         var cts = _evaluation = CancellationTokenSource.CreateLinkedTokenSource(_shutdown, ct);
         ProbedStart = null;
         StartsFromOrigin = false;
-        StripLabel = "";
-        CompletenessNote = null;
-        DisabledReason = null;
-        IsProbing = true;
-        Progress = IsResuming ? Resuming : Checking;
         Evaluation result;
-        bool? offered = false;
+        string? undecided = null;
         try {
-            offered = await ResumeOfferedAsync(cts.Token);
+            (var offered, undecided) = await CheckResumeAsync(cts.Token);
             if (_disposed || cts.IsCancellationRequested || !ReferenceEquals(cts, _evaluation)) return;
-            // No answer, such as a server out of reach, keeps the last one rather than opening the hand-off strip.
-            if (offered is { } answer) ResumeOffered = answer;
-            result = await EvaluateAsync(cts.Token);
+            // No answer, such as with the server out of reach, keeps the last one.
+            if (undecided is not ProbeFailed) ResumeOffered = offered;
+            // A session that is running or held elsewhere holds Send on both routes: a hand-off would launch beside it.
+            result = undecided is StillActive or ContinuedElsewhere ? new(undecided) : await EvaluateAsync(cts.Token);
+            // Send must not start a new session while resuming this one may still turn out to work.
+            if (undecided is not null && !ResumeOffered && result is { Reason: null, Waiting: false }) result = new(undecided);
         } catch (OperationCanceledException) when (cts.IsCancellationRequested) {
             return;
         } catch (Exception ex) {
@@ -492,12 +444,12 @@ public sealed class HandoffComposerViewModel : ReactiveObject, IDisposable, ICom
             result = new(ProbeFailed);
         }
         if (_disposed || cts.IsCancellationRequested || !ReferenceEquals(cts, _evaluation)) return;
-        IsProbing = result.Waiting;
-        Progress = IsResuming ? Resuming : result.Waiting ? WaitingForDaemon : null;
+        IsWaitingForDaemon = result.Waiting;
         Show(result);
         // Nothing else re-checks a failed read while the lane and the daemon stay connected.
-        if (result.Reason is ContextUnavailable or ProbeFailed or ServerUnreachable or CheckoutUnreadable || offered is null)
-            _ = RetryAsync(cts.Token);
+        if (undecided is StillActive or ContinuedElsewhere) _ = RetryAsync(ActiveRetry, cts.Token);
+        else if (undecided is not null || result.Reason is ContextUnavailable or ProbeFailed or ServerUnreachable or CheckoutUnreadable)
+            _ = RetryAsync(TransientRetry, cts.Token);
     }
 
     void Show(Evaluation result) {
@@ -506,22 +458,25 @@ public sealed class HandoffComposerViewModel : ReactiveObject, IDisposable, ICom
         _choices.SetRepository(result.Checkout);
         _plan = result.Plan;
         _originChecked = result.FromOrigin;
-        StripLabel = result.Label ?? "";
-        CompletenessNote = result.CompletenessNote;
+        _workWarning = result.WorkWarning;
         ProbedStart = result.Reason is null ? result.Start : null;
         StartsFromOrigin = result is { Reason: null, Start: null, Plan: not null };
+        RaiseRoute();
     }
 
     internal static readonly TimeSpan TransientRetry = TimeSpan.FromSeconds(30);
 
-    async Task RetryAsync(CancellationToken ct) {
-        try { await Task.Delay(TransientRetry, _time, ct); }
+    /// A stop settles within seconds, and Send waits for it.
+    internal static readonly TimeSpan ActiveRetry = TimeSpan.FromSeconds(5);
+
+    async Task RetryAsync(TimeSpan delay, CancellationToken ct) {
+        try { await Task.Delay(delay, _time, ct); }
         catch (OperationCanceledException) { return; }
         Recheck();
     }
 
     async Task<Evaluation> EvaluateAsync(CancellationToken ct) {
-        if (!_serverConnected) return new(_signedOut ? SignInToHandOff : ServerUnreachable);
+        if (!_serverConnected) return new(_signedOut ? SignInToContinue : ServerUnreachable);
         // Null is no answer at all, which says nothing about the server's version.
         if (await FeaturesAsync(ct) is not { } features) return new(ServerUnreachable);
         if (!features.Contains(HandoffWire.Capability)) return new(ServerTooOld);
@@ -539,7 +494,7 @@ public sealed class HandoffComposerViewModel : ReactiveObject, IDisposable, ICom
             var read = await _sessions.ReadHandoffContextAsync(_session.SessionId, ct);
             if (read is not { Outcome: ServerReadOutcome.Ok, Context: { } fetched })
                 return new(read.Outcome switch {
-                    ServerReadOutcome.Unauthorized => SignInToHandOff,
+                    ServerReadOutcome.Unauthorized => SignInToContinue,
                     _ => ContextUnavailable,
                 });
             _context = fetched;
@@ -560,8 +515,8 @@ public sealed class HandoffComposerViewModel : ReactiveObject, IDisposable, ICom
         if (checkouts.Count == 0) return new(NoCheckout(owner, name));
 
         var plan = new HandoffProbe.Plan(checkouts, owner, name, HandoffProbe.TargetFor(context, context.Branch ?? _session.Branch), context.SessionCommits);
-        // A daemon without the offline probe would fetch, so it is asked nothing until Start.
-        if (_attach is not { } attach || !HasLocalProbe(attach)) return new(null, Checkout: checkouts[0], Label: OriginDecidesLabel, Plan: plan);
+        // A daemon without the offline probe would fetch, so it is asked nothing until Send.
+        if (_attach is not { } attach || !HasLocalProbe(attach)) return new(null, Checkout: checkouts[0], Plan: plan);
         return await ProbeAsync(plan, localOnly: true, ct);
     }
 
@@ -570,9 +525,9 @@ public sealed class HandoffComposerViewModel : ReactiveObject, IDisposable, ICom
         if (verdict.FetchError is { } detail) Console.Error.WriteLine($"kcap: hand-off {(localOnly ? "check" : "origin read")}: {detail}");
         var probed = verdict.Checkout is { } checkout ? plan with { Checkouts = [checkout] } : plan;
         return verdict switch {
-            { Start: { } start } => new(null, start, verdict.Checkout, StripLabelFor(start, plan.Target.Branch),
-                CompletenessNoteFor(verdict.Completeness, verdict.MissingCommits), Plan: probed, FromOrigin: !localOnly),
-            { NeedsOrigin: true } => new(null, Checkout: verdict.Checkout, Label: OriginDecidesLabel, Plan: probed),
+            { Start: { } start } => new(null, start, verdict.Checkout, WorkWarningFor(verdict.Completeness, verdict.MissingCommits),
+                Plan: probed, FromOrigin: !localOnly),
+            { NeedsOrigin: true } => new(null, Checkout: verdict.Checkout, Plan: probed),
             _ => new(ReasonFor(verdict.Refusal, plan, verdict.Checkout), OriginFailed: verdict.OriginFailed),
         };
     }
@@ -589,11 +544,10 @@ public sealed class HandoffComposerViewModel : ReactiveObject, IDisposable, ICom
         _                               => ProbeFailed,
     };
 
-    /// The hand-off's one read of origin, made when the user starts it. Origin's answer is what launches, even
-    /// when it has moved on from the start the strip showed: the strip is updated to it first.
+    /// The hand-off's one read of origin, made when the user sends. Origin's answer is what launches, even
+    /// when it has moved on from the start this machine named.
     async Task<bool> CheckOriginAsync(HandoffProbe.Plan plan) {
         _checkingOrigin = true;
-        Progress = CheckingOrigin;
         Evaluation result;
         try {
             result = await ProbeAsync(plan, localOnly: false, _shutdown);
@@ -601,10 +555,9 @@ public sealed class HandoffComposerViewModel : ReactiveObject, IDisposable, ICom
             return false;
         } finally {
             _checkingOrigin = false;
-            if (!_disposed) Progress = null;
         }
         if (_disposed) return false;
-        // Start stays offered, so a sign-in fixed meanwhile is one click away.
+        // Send stays enabled, so a sign-in fixed meanwhile is one click away.
         if (result.OriginFailed || result.Reason == ProbeFailed) {
             Error = result.Reason;
             return false;
@@ -621,230 +574,181 @@ public sealed class HandoffComposerViewModel : ReactiveObject, IDisposable, ICom
         return _features = read;
     }
 
-    /// The table's Resume row, by <see cref="ResumeInPlace"/>. Null when the server or the daemon did not answer, or
-    /// refused only while the session still runs, which nothing else re-checks while both stay connected.
-    async Task<bool?> ResumeOfferedAsync(CancellationToken ct) {
-        if (_drafts.ResumeFailed(_session.SessionId)) return false;
+    /// Whether the session can be resumed here, by <see cref="ResumeInPlace"/>. Undecided says why that is not known yet:
+    /// the server or the daemon did not answer, or the session is still running or held elsewhere, which nothing else
+    /// re-checks while both stay connected.
+    async Task<(bool Offered, string? Undecided)> CheckResumeAsync(CancellationToken ct) {
+        if (_drafts.ResumeFailed(_session.SessionId)) return (false, null);
         var refusal = await ResumeInPlace.RefusalAsync(
             _session, _localMachineId?.Invoke(), token => _serverConnected ? FeaturesAsync(token) : Task.FromResult<IReadOnlySet<string>?>(null),
             _attach, _snapshot?.Daemon.ServerUrl, _appServerUrl,
             (request, token) => Task.Run(() => _ops.ProbeResumeAsync(request, token), token), ct);
-        return refusal switch {
-            null                  => true,
-            ResumeInPlace.Unknown => null,
-            _ when HandoffFailureText.RefusesOnlyForNow(refusal) => null,
-            _                     => false,
-        };
+        return (refusal is null, refusal switch {
+            ResumeInPlace.Unknown              => ProbeFailed,
+            ResumeInPlaceRefusals.SourceActive => StillActive,
+            HandoffFailureText.SourceReserved  => ContinuedElsewhere,
+            _                                  => null,
+        });
+    }
+
+    async Task SendAsync() {
+        // Execute() does not gate on CanExecute.
+        if (IsLaunching || IsResuming) return;
+        IsLaunching = true;
+        try {
+            await (ResumesSession ? ResumeAsync() : HandOffAsync());
+        } finally {
+            IsLaunching = false;
+            if (!_disposed) {
+                var recheck = TakeBackFailed() || _recheckAfterLaunch;
+                _recheckAfterLaunch = false;
+                if (recheck) Recheck();
+            }
+        }
+    }
+
+    /// Launches and returns the agent's id. Null once a refusal is shown, or held for the source's next composer when
+    /// this one went away during the call.
+    async Task<string?> LaunchAsync(LaunchRequest request, HandoffDraft draft) {
+        var sourceId = _session.SessionId;
+        var launchEpoch = _laneEpoch;
+        var outcome = await _launch.StartAsync(request, _shutdown);
+        if (!outcome.Started) {
+            var resumes = request.Resume is not null;
+            string refusal;
+            if (outcome.Unauthorized) {
+                _onUnauthorized?.Invoke(launchEpoch);
+                refusal = SignInToContinue;
+            } else {
+                refusal = resumes ? HandoffFailureText.ForResume(outcome.Error, launchAccepted: false) : HandoffFailureText.For(outcome.Error);
+                if (resumes && HandoffFailureText.RulesOutResume(outcome.Error, launchAccepted: false)) _drafts.MarkResumeFailed(sourceId);
+            }
+            if (_disposed) _drafts.HoldFailed(sourceId, draft with { Error = refusal });
+            else Error = refusal;
+            // A refusal may be the source going away, which only a fresh context read shows.
+            _context = null;
+            _recheckAfterLaunch = true;
+            return null;
+        }
+        // Accepted is spent, whatever comes back with it: a retry would start a second successor.
+        if (!_disposed) {
+            Error = null;
+            ClearSent(draft);
+        }
+        if (HomeViewModel.NormalizeAgentId(outcome.AgentId) is { } agentId) return agentId;
+        if (!_disposed) Error = HomeViewModel.UnusableIdMessage;
+        return null;
     }
 
     /// Relaunches the session's own vendor in its own directory with the launcher's defaults. No placeholder:
     /// the view stays on the session, which turns live when the daemon's row for it replaces the server's.
     async Task ResumeAsync() {
-        if (!ResumeOffered || IsLaunching || IsResuming || _session is not { Cwd.Length: > 0, Vendor.Length: > 0 })
-            return;
-        if (Tray.Count > 0) {
-            Error = ResumeSendsTextOnly;
-            return;
-        }
+        // The row can have changed since the check that offered this.
+        if (_session is not { Cwd.Length: > 0, Vendor.Length: > 0 }) return;
         var sourceId = _session.SessionId;
-        string? heldAgent = null;
-        IsLaunching = true;
-        Progress = Resuming;
-        try {
-            var draft = _choices.Capture(Text, []);
-            var request = ResumeInPlace.Launch(_daemon.DaemonName, _session, draft.Text);
-            var launchEpoch = _laneEpoch;
-            var outcome = await _launch.StartAsync(request, _shutdown);
-            if (!outcome.Started) {
-                if (outcome.Unauthorized) _onUnauthorized?.Invoke(launchEpoch);
-                var notice = outcome.Unauthorized ? SignInToHandOff : HandoffFailureText.ResumeFallback(outcome.Error);
-                // Only a lasting refusal rules Resume out: after a sign-in or a dropped connection, nothing was tried.
-                if (!outcome.Unauthorized && HandoffFailureText.RulesOutResume(outcome.Error)) _drafts.MarkResumeFailed(sourceId);
-                if (_disposed) _drafts.HoldFailed(sourceId, draft with { Error = notice });
-                else Error = notice;
-                _recheckAfterLaunch = true;
-                return;
-            }
-            if (!_disposed) {
-                Error = null;
-                ClearSent(draft);
-            }
-            if (HomeViewModel.NormalizeAgentId(outcome.AgentId) is not { } agentId) {
-                if (!_disposed) Error = HomeViewModel.UnusableIdMessage;
-                return;
-            }
-            heldAgent = agentId;
-            if (_drafts.HoldResume(sourceId, agentId, draft) == HandoffHold.AlreadyFailed) {
-                if (!_disposed && _drafts.TakeFailed(sourceId) is { } failed) Apply(failed);
-                _recheckAfterLaunch = true;
-                return;
-            }
-            if (!_disposed) IsResuming = true;
-        } finally {
-            IsLaunching = false;
-            if (!_disposed) {
-                // A failure of an earlier launch from this source that arrived during this one.
-                if (_drafts.TakeFailed(_session.SessionId) is { } failed) {
-                    Apply(failed);
-                    _recheckAfterLaunch = true;
-                }
-                // This resume's own failure can settle its hold before here, and the draft taken above is then its own.
-                if (IsResuming && heldAgent is not null && !_drafts.IsHolding(heldAgent)) IsResuming = false;
-                Progress = IsResuming ? Resuming : null;
-                if (_recheckAfterLaunch) {
-                    _recheckAfterLaunch = false;
-                    _ = ReevaluateAsync(CancellationToken.None);
-                }
-            }
-        }
+        var draft = _choices.Capture(Text, []);
+        if (await LaunchAsync(ResumeInPlace.Launch(_daemon.DaemonName, _session, draft.Text), draft) is not { } agentId) return;
+        if (_drafts.HoldResume(sourceId, agentId, draft) == HandoffHold.Pending && !_disposed) ResumingAgent = agentId;
     }
 
-    async Task StartAsync() {
-        // Execute() does not gate on CanExecute.
-        if ((ProbedStart is null && !StartsFromOrigin) || DisabledReason is not null || IsLaunching || _plan is not { } plan
+    async Task HandOffAsync() {
+        if ((ProbedStart is null && !StartsFromOrigin) || DisabledReason is not null || _plan is not { } plan
          || _choices.AccountPending) return;
         if (_choices.AccountRefusal is { } refusedAccount) {
             Error = _accountError = refusedAccount;
             return;
         }
-        IsLaunching = true;
-        try {
-            var account = _choices.CurrentAccount;
-            if (!_originChecked && !await CheckOriginAsync(plan)) return;
-            if (ProbedStart is not { } start || _checkout is not { } checkout || _choices.AccountPending) return;
-            if (_choices.CurrentAccount != account) {
-                Error = AccountMoved;
-                return;
-            }
-            // The account can go while origin answers.
-            if (_choices.AccountRefusal is { } refusedAfterOrigin) {
-                Error = _accountError = refusedAfterOrigin;
-                return;
-            }
-            var draft = _choices.Capture(Text, Tray.Snapshot());
-            IReadOnlyList<string>? attachmentIds = null;
-            if (draft.Attachments.Count > 0) {
-                if (!CanAttachNow()) {
-                    Error = HomeViewModel.AttachHintFor(_signedIn, false);
-                    return;
-                }
-                var uploadEpoch = _laneEpoch;
-                UploadOutcome upload;
-                try { upload = await _uploader.UploadAsync(draft.Attachments, _shutdown); }
-                catch (OperationCanceledException) when (_shutdown.IsCancellationRequested) { return; }
-                if (upload.Kind == UploadKind.Unauthorized) _onUnauthorized?.Invoke(uploadEpoch);
-                var uploadError = upload.Kind switch {
-                    UploadKind.Uploaded => null,
-                    UploadKind.Unauthorized => HomeViewModel.SignInToAttach,
-                    _ => upload.FailureText,
-                };
-                if (_disposed) {
-                    _drafts.HoldFailed(_session.SessionId, draft with { Error = uploadError });
-                    return;
-                }
-                if (uploadError is not null) { Error = uploadError; return; }
-                // The probed start and the captured vendor are stale once a check was deferred; the
-                // finally block runs it.
-                if (_recheckAfterLaunch) {
-                    Error = ChangedDuringUpload;
-                    return;
-                }
-                // The upload is long enough for the daemon to have restarted without attachments.
-                if (!CanAttachNow()) {
-                    Error = HomeViewModel.AttachHintFor(_signedIn, false);
-                    return;
-                }
-                attachmentIds = upload.Ids;
-            }
-            if (_choices.AccountErrorFor(draft) is { } accountError) {
-                if (_disposed) _drafts.HoldFailed(_session.SessionId, draft with { Error = accountError });
-                else Error = _accountError = accountError;
-                return;
-            }
-
-            var request = new LaunchRequest(
-                _daemon.DaemonName, checkout, draft.Vendor, draft.Text, draft.Model, draft.Effort,
-                HostedHarnessCatalog.PermissionModeFor(draft.Vendor, draft.PermissionMode!), attachmentIds,
-                HostedHarnessCatalog.CodexPostureFor(draft.Vendor, draft.CodexPosture!.Sandbox, draft.CodexPosture.Approval),
-                Handoff: start with { SourceSessionId = _session.SessionId }, AccountId: draft.Account?.Id);
-            // Captured before the call: a navigation while it is in flight must keep the launch from opening.
-            var generation = _navigationGeneration();
-            var launchEpoch = _laneEpoch;
-            var outcome = await _launch.StartAsync(request, _shutdown);
-            // A composer torn down during the call keeps nothing: the source's next composer takes
-            // whatever comes back.
-            if (!outcome.Started) {
-                if (outcome.Unauthorized) _onUnauthorized?.Invoke(launchEpoch);
-                var refusal = outcome.Unauthorized ? SignInToHandOff : HandoffFailureText.For(outcome.Error);
-                if (_disposed) {
-                    _drafts.HoldFailed(_session.SessionId, draft with { Error = refusal });
-                    return;
-                }
-                Error = refusal;
-                // A refusal may be the source going away, which only a fresh context read shows.
-                _context = null;
-                await ReevaluateAsync(CancellationToken.None);
-                return;
-            }
-            // Accepted is spent, whatever comes back with it: a retry would start a second successor.
-            if (!_disposed) {
-                Error = null;
-                ClearSent(draft);
-            }
-            if (HomeViewModel.NormalizeAgentId(outcome.AgentId) is not { } agentId) {
-                if (!_disposed) Error = HomeViewModel.UnusableIdMessage;
-                return;
-            }
-
-            var sourceId = _session.SessionId;
-            var title = string.IsNullOrWhiteSpace(_session.Title) ? ShortId(sourceId) : _session.Title.Trim();
-            var presentation = new PinPresentation(null, _session.Owner?.DisplayName, _session.Owner?.AvatarUrl);
-            var closeFailedLaunch = _closeFailedLaunch;
-            var reopenSource = _reopenSource;
-            var notifier = _notifier;
-            var navigationGeneration = _navigationGeneration;
-            // The generation the placeholder's open left; null when the open was refused.
-            int? openedUnder = null;
-            var hold = _drafts.Hold(sourceId, agentId, draft, reason => {
-                // Read before the close, which is itself a navigation. Only a user still on the
-                // placeholder is taken back; anyone else is told where the draft went.
-                var stillThere = openedUnder is { } opened && navigationGeneration() == opened;
-                closeFailedLaunch(agentId);
-                var notice = NotStartedNotice(title, reason);
-                // A close that left the generation alone closed nothing: the workspace holds another session.
-                if (stillThere && navigationGeneration() != openedUnder) _ = ReopenOrNotifyAsync(reopenSource, sourceId, presentation, notifier, notice);
-                else notifier.Notify(notice);
-            });
-            if (hold == HandoffHold.AlreadyFailed) {
-                if (_disposed) return;
-                if (_drafts.TakeFailed(_session.SessionId) is { } failed) Apply(failed);
-                await ReevaluateAsync(CancellationToken.None);
-                return;
-            }
-
-            if (hold == HandoffHold.Pending)
-                _directory?.AddPlaceholder(agentId, draft.Vendor, checkout, AgentRow.TitleFromPrompt(draft.Text), draft.Model);
-            var opens = _navigationGeneration() == generation;
-            _openSessionIfCurrent(agentId, AgentOrigin.Local, generation);
-            if (opens) openedUnder = _navigationGeneration();
-        } finally {
-            IsLaunching = false;
-            if (!_disposed) {
-                // A failure of an earlier launch from this source that arrived during this one.
-                if (_drafts.TakeFailed(_session.SessionId) is { } failed) {
-                    Apply(failed);
-                    _recheckAfterLaunch = true;
-                }
-                if (_recheckAfterLaunch) {
-                    _recheckAfterLaunch = false;
-                    _ = ReevaluateAsync(CancellationToken.None);
-                }
-            }
+        var account = _choices.CurrentAccount;
+        if (!_originChecked && !await CheckOriginAsync(plan)) return;
+        if (ProbedStart is not { } start || _checkout is not { } checkout || _choices.AccountPending) return;
+        if (_choices.CurrentAccount != account) {
+            Error = AccountMoved;
+            return;
         }
+        // The account can go while origin answers.
+        if (_choices.AccountRefusal is { } refusedAfterOrigin) {
+            Error = _accountError = refusedAfterOrigin;
+            return;
+        }
+        var draft = _choices.Capture(Text, Tray.Snapshot());
+        IReadOnlyList<string>? attachmentIds = null;
+        if (draft.Attachments.Count > 0) {
+            if (!CanAttachNow()) {
+                Error = HomeViewModel.AttachHintFor(_serverConnected, false);
+                return;
+            }
+            var uploadEpoch = _laneEpoch;
+            UploadOutcome upload;
+            try { upload = await _uploader.UploadAsync(draft.Attachments, _shutdown); }
+            catch (OperationCanceledException) when (_shutdown.IsCancellationRequested) { return; }
+            if (upload.Kind == UploadKind.Unauthorized) _onUnauthorized?.Invoke(uploadEpoch);
+            var uploadError = upload.Kind switch {
+                UploadKind.Uploaded => null,
+                UploadKind.Unauthorized => HomeViewModel.SignInToAttach,
+                _ => upload.FailureText,
+            };
+            if (_disposed) {
+                _drafts.HoldFailed(_session.SessionId, draft with { Error = uploadError });
+                return;
+            }
+            if (uploadError is not null) { Error = uploadError; return; }
+            // The probed start and the captured vendor are stale once a check was deferred.
+            if (_recheckAfterLaunch) {
+                Error = ChangedDuringUpload;
+                return;
+            }
+            // The upload is long enough for the daemon to have restarted without attachments.
+            if (!CanAttachNow()) {
+                Error = HomeViewModel.AttachHintFor(_serverConnected, false);
+                return;
+            }
+            attachmentIds = upload.Ids;
+        }
+        if (_choices.AccountErrorFor(draft) is { } accountError) {
+            if (_disposed) _drafts.HoldFailed(_session.SessionId, draft with { Error = accountError });
+            else Error = _accountError = accountError;
+            return;
+        }
+
+        var request = new LaunchRequest(
+            _daemon.DaemonName, checkout, draft.Vendor, draft.Text, draft.Model, draft.Effort,
+            HostedHarnessCatalog.PermissionModeFor(draft.Vendor, draft.PermissionMode!), attachmentIds,
+            HostedHarnessCatalog.CodexPostureFor(draft.Vendor, draft.CodexPosture!.Sandbox, draft.CodexPosture.Approval),
+            Handoff: start with { SourceSessionId = _session.SessionId }, AccountId: draft.Account?.Id);
+        // Captured before the call: a navigation while it is in flight must keep the launch from opening.
+        var generation = _navigationGeneration();
+        if (await LaunchAsync(request, draft) is not { } agentId) return;
+
+        var sourceId = _session.SessionId;
+        var title = string.IsNullOrWhiteSpace(_session.Title) ? ShortId(sourceId) : _session.Title.Trim();
+        var presentation = new PinPresentation(null, _session.Owner?.DisplayName, _session.Owner?.AvatarUrl);
+        var closeFailedLaunch = _closeFailedLaunch;
+        var reopenSource = _reopenSource;
+        var notifier = _notifier;
+        var navigationGeneration = _navigationGeneration;
+        // The generation the placeholder's open left; null when the open was refused.
+        int? openedUnder = null;
+        var hold = _drafts.Hold(sourceId, agentId, draft, reason => {
+            // Read before the close, which is itself a navigation. Only a user still on the
+            // placeholder is taken back; anyone else is told where the draft went.
+            var stillThere = openedUnder is { } opened && navigationGeneration() == opened;
+            closeFailedLaunch(agentId);
+            var notice = NotStartedNotice(title, reason);
+            // A close that left the generation alone closed nothing: the workspace holds another session.
+            if (stillThere && navigationGeneration() != openedUnder) _ = ReopenOrNotifyAsync(reopenSource, sourceId, presentation, notifier, notice);
+            else notifier.Notify(notice);
+        });
+        if (hold == HandoffHold.AlreadyFailed) return;
+
+        if (hold == HandoffHold.Pending)
+            _directory?.AddPlaceholder(agentId, draft.Vendor, checkout, AgentRow.TitleFromPrompt(draft.Text), draft.Model);
+        var opens = _navigationGeneration() == generation;
+        _openSessionIfCurrent(agentId, AgentOrigin.Local, generation);
+        if (opens) openedUnder = _navigationGeneration();
     }
 
     bool CanAttachNow() =>
-        HomeViewModel.CanAttachTo(_signedIn, _attach?.Capabilities, [], null, _daemon.DaemonName, remote: false);
+        HomeViewModel.CanAttachTo(_serverConnected, _attach?.Capabilities, [], null, _daemon.DaemonName, remote: false);
 
     /// Only what the launch sent: text typed and files staged while it was in flight are the next one's.
     void ClearSent(HandoffDraft draft) {
@@ -853,7 +757,7 @@ public sealed class HandoffComposerViewModel : ReactiveObject, IDisposable, ICom
     }
 
     public static string NotStartedNotice(string title, string reason) =>
-        $"The hand-off of {HandoffOutcomeRow.Fold(title)} didn't start: {reason.TrimEnd('.')}. Your message is back in that session.";
+        $"Couldn't continue {HandoffOutcomeRow.Fold(title)}: {reason.TrimEnd('.')}. Your message is back in that session.";
 
     static string ShortId(string sessionId) => sessionId.Length > 8 ? sessionId[..8] : sessionId;
 
@@ -870,16 +774,20 @@ public sealed class HandoffComposerViewModel : ReactiveObject, IDisposable, ICom
         if (!opened) notifier.Notify(notice);
     }
 
-    void TakeBackFailedDraft() {
+    /// Re-checks even with no draft to return: a refusal that holds only for now can bring the resume back.
+    void OnLaunchFailed() {
         if (_disposed) return;
-        if (IsLaunching || _drafts.TakeFailed(_session.SessionId) is not { } failed) {
-            // A refusal that holds only for now can bring Resume back with no draft to return.
-            Recheck();
-            return;
-        }
-        IsResuming = false;
-        Apply(failed);
-        _ = ReevaluateAsync(CancellationToken.None);
+        if (!IsLaunching) TakeBackFailed();
+        Recheck();
+    }
+
+    /// Takes back the draft of a failed launch from this source, an earlier one's included, and ends a resume whose
+    /// hold has settled. The hold is read after the take: one that settles in between is published again.
+    bool TakeBackFailed() {
+        var failed = _drafts.TakeFailed(_session.SessionId);
+        if (failed is not null) Apply(failed);
+        if (ResumingAgent is { } agent && !_drafts.IsHolding(agent)) ResumingAgent = null;
+        return failed is not null;
     }
 
     /// Text typed since the launch stays, with the returned prompt after it. Files past the tray's
@@ -923,29 +831,12 @@ public sealed class HandoffComposerViewModel : ReactiveObject, IDisposable, ICom
         return summary is { Outcome: ServerReadOutcome.Ok, Session: { } source } ? source : null;
     }
 
-    /// requestedBranch is the target the probe asked for; a start on origin's default branch names it
-    /// as the one origin lacks.
-    internal static string StripLabelFor(HandoffLaunchStart start, string? requestedBranch) {
-        var sha7 = start.StartSha.Length > 7 ? start.StartSha[..7] : start.StartSha;
-        var branch = start.Branch ?? sha7;
-        if (start.Checkout != nameof(HandoffCheckout.Detached)) return $"{StripPrefix} on {branch}";
-        var detached = $"{StripPrefix}, detached at {sha7} of ";
-        return start.DetachReason switch {
-            nameof(HandoffDetachReason.CheckedOutElsewhere) => $"{detached}{branch} (checked out in another worktree)",
-            nameof(HandoffDetachReason.LocalBranchDiverged) => $"{detached}{branch} (your local branch has diverged)",
-            nameof(HandoffDetachReason.ForkHead) => $"{detached}{start.HeadOwner}:{branch} (a fork)",
-            nameof(HandoffDetachReason.BranchAbsent) when requestedBranch is { Length: > 0 } =>
-                $"{detached}{branch} ({requestedBranch} isn't on origin)",
-            _ => detached + branch,
-        };
-    }
-
-    /// Only Complete proves all the work is there; a value this build does not know reads as unconfirmed.
-    internal static string? CompletenessNoteFor(string? completeness, IReadOnlyList<string>? missingCommits) => completeness switch {
-        nameof(HandoffCompleteness.Complete) => null,
-        nameof(HandoffCompleteness.PartlyMissing) => $"Part of the session's work is missing: {missingCommits?.Count ?? 0} commits",
-        _ => "Previous session may have unpushed work",
-    };
+    /// Only commits known to be missing: the daemon cannot rule out unpushed work, so its other answers say
+    /// nothing about this session, and the hand-off prompt has the new agent compare the code itself.
+    static string? WorkWarningFor(string? completeness, IReadOnlyList<string>? missingCommits) =>
+        completeness == nameof(HandoffCompleteness.PartlyMissing)
+            ? $"Part of the session's work is missing: {missingCommits?.Count ?? 0} commits"
+            : null;
 
     public void Dispose() {
         if (_disposed) return;
@@ -958,9 +849,6 @@ public sealed class HandoffComposerViewModel : ReactiveObject, IDisposable, ICom
         _evaluation?.Dispose();
         _evaluation = null;
         _disposables.Dispose();
-        StartCommand.Dispose();
-        ResumeCommand.Dispose();
-        OpenStripCommand.Dispose();
-        CloseStripCommand.Dispose();
+        SendCommand.Dispose();
     }
 }

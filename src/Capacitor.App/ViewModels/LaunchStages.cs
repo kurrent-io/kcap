@@ -17,7 +17,7 @@ public static class LaunchStages {
     public static string StartingText(string vendor, string? stage) => $"Starting {VendorLabel(vendor)} · {Label(stage)}";
 
     /// <summary>The harness's own name; only a vendor this build has never heard of falls back to its token.</summary>
-    static string VendorLabel(string vendor) =>
+    internal static string VendorLabel(string vendor) =>
         vendor.Length == 0 ? "agent"
       : HostedHarnessCatalog.LabelFor(vendor) is var label && label != vendor ? label
       : char.ToUpperInvariant(vendor[0]) + vendor[1..];

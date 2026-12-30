@@ -479,6 +479,34 @@ public class WorkspaceViewSmokeTests {
         });
     }
 
+    /// The limits stay in place whichever tab is open, and go once the session has ended.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task The_limits_bar_stays_across_tabs_until_the_session_ends() {
+        await RunOnUiAsync(async () => {
+            var (window, vm, daemon, attach) = await ShowPtyAsync();
+            await attach.Created[^1].TriggerAttached([], reason: null);
+            await Assert.That(Visible(window, "LimitsBar")).IsFalse();
+
+            var agent = Agent(AgentId, hasTerminal: true) with { AccountDirectory = "/home/me/.claude-work", AccountId = "acc1", AccountLabel = "work" };
+            daemon.Agents.AddOrUpdate(agent);
+            Dispatcher.UIThread.RunJobs();
+            await Assert.That(Visible(window, "LimitsBar")).IsTrue();
+
+            await vm.ShowTerminalCommand.Execute();
+            Dispatcher.UIThread.RunJobs();
+            await Assert.That(Visible(window, "LimitsBar")).IsTrue();
+
+            daemon.Agents.AddOrUpdate(agent with { Status = "Completed" });
+            Dispatcher.UIThread.RunJobs();
+            await Assert.That(Visible(window, "LimitsBar")).IsFalse();
+
+            window.Close();
+            Dispatcher.UIThread.RunJobs();
+            await vm.TeardownAsync();
+        });
+    }
+
     /// A session with no PTY gets the whole chat surface — host, composer and Send, focused as the
     /// active tab — and its own end is announced through the composer hint, not the terminal
     /// banner layer, which stays off the Chat tab entirely.

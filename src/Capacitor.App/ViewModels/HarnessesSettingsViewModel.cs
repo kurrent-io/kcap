@@ -22,6 +22,7 @@ public sealed class HarnessesSettingsViewModel : ReactiveObject, IDisposable {
     readonly Action<HistoryImportRun>? _showImport;
     readonly Action<Action> _post;
     readonly Func<bool>? _grokBotFound;
+    readonly Func<bool>? _grokMcpEnabled;
     readonly DesktopUsage _usage;
     readonly CancellationTokenSource _lifetime;
 
@@ -31,7 +32,7 @@ public sealed class HarnessesSettingsViewModel : ReactiveObject, IDisposable {
             Func<CancellationToken, Task<string?>>? ensureTerminalCommand = null, IAppStateStore? toolsMemory = null,
             Func<HarnessId, bool, bool>? isUntrusted = null, Action<HistoryImportRun>? showImport = null,
             Func<bool>? grokBotFound = null,
-            Action<Action>? post = null, DesktopUsage? usage = null) {
+            Action<Action>? post = null, Func<bool>? grokMcpEnabled = null, DesktopUsage? usage = null) {
         _store = store;
         _usage = usage ?? DesktopUsage.Off;
         _cli = cli;
@@ -43,6 +44,7 @@ public sealed class HarnessesSettingsViewModel : ReactiveObject, IDisposable {
         _showImport = showImport;
         _post = post ?? (action => action());
         _grokBotFound = grokBotFound;
+        _grokMcpEnabled = grokMcpEnabled;
         _lifetime = CancellationTokenSource.CreateLinkedTokenSource(appLifetime);
         var idle = this.WhenAnyValue(x => x.Busy, x => x.Scanning, (busy, scanning) => !busy && !scanning);
         RescanCommand = ReactiveCommand.CreateFromTask(RescanAsync, idle);
@@ -97,14 +99,20 @@ public sealed class HarnessesSettingsViewModel : ReactiveObject, IDisposable {
             var remembered = state?.HarnessToolsByVendor;
             Rows = await Task.Run(async () => {
                 var detected = await _detect(_lifetime.Token).ConfigureAwait(false);
-                return HarnessRegistry.Identities.Where(h => detected.TryGetValue(h.Id, out var d) && d.Detected)
-                    .Select(h => {
-                        var wired = _isWired?.Invoke(h.Id);
-                        // With no answer on record, assume the default install: tools went in with the hooks.
-                        var tools = remembered?.TryGetValue(h.Id.VendorId, out var t) == true ? t : wired == true;
-                        return new HarnessSettingsRow(h, detected[h.Id], wired, tools,
-                            setupUnverified: state?.UnverifiedHarnessSetups?.Contains(h.Id.VendorId) == true,
-                            untrusted: Untrusted(h.Id, wired));
+                return HarnessRegistry.Entries
+                    .Select(entry => (entry.Label, Found: entry.Members.Where(id => detected.TryGetValue(id, out var d) && d.Detected).ToList()))
+                    .Where(e => e.Found.Count > 0)
+                    .Select(e => {
+                        var members = e.Found.Select(id => {
+                            var wired = _isWired?.Invoke(id);
+                            var tools = remembered?.TryGetValue(id.VendorId, out var t) == true ? t
+                                : id == HarnessId.Grok && _grokMcpEnabled is { } enabled ? enabled()
+                                : wired == true;
+                            return (Id: id, Detected: detected[id], Wired: wired, Tools: tools);
+                        }).ToList();
+                        return new HarnessSettingsRow(e.Label, members,
+                            setupUnverified: e.Found.Any(id => state?.UnverifiedHarnessSetups?.Contains(id.VendorId) == true),
+                            untrusted: members.Any(m => Untrusted(m.Id, m.Wired)));
                     }).ToArray();
             }, _lifetime.Token);
             var (grokBotFound, grokBotRecording, grokBotManaged) = await Task.Run(ReadGrokBot, _lifetime.Token);
@@ -185,16 +193,25 @@ public sealed class HarnessesSettingsViewModel : ReactiveObject, IDisposable {
         : removalWarned ? PartlyKept
         : PartlyInstalled;
 
-    internal Task ToggleConnectionAsync(HarnessSettingsRow row) => ConfigureAsync(row, record: !row.IsConfigured, tools: row.Tools);
+    internal Task ToggleConnectionAsync(HarnessSettingsRow row) => ConfigureAsync(row, record: !row.IsConfigured);
 
-    internal Task ToggleToolsAsync(HarnessSettingsRow row) => ConfigureAsync(row, record: row.IsConfigured, tools: !row.Tools);
+    /// Each member keeps its own recording, and a member that takes no tools is left alone.
+    internal Task ToggleToolsAsync(HarnessSettingsRow row) =>
+        ConfigureAsync(row, record: row.IsConfigured, toolsChoice: !row.Tools);
 
-    internal Task ConnectAsync(HarnessSettingsRow row) => ConfigureAsync(row, record: true, tools: row.Tools, repair: true);
+    internal Task ConnectAsync(HarnessSettingsRow row) => ConfigureAsync(row, record: true, repair: true);
 
-    async Task ConfigureAsync(HarnessSettingsRow row, bool record, bool tools, bool repair = false) {
+    async Task ConfigureAsync(HarnessSettingsRow row, bool record, bool repair = false, bool? toolsChoice = null) {
         if (Busy || Scanning || !Rows.Contains(row)) return;
-        if (!row.OffersTools) tools = record;
-        var off = !record && !tools;
+        var toolsOnly = toolsChoice.HasValue;
+        IReadOnlyList<HarnessId> members = toolsOnly ? [.. row.Members.Where(HarnessSettingsRow.OffersToolsFor)] : row.Members;
+        var wanted = members.ToDictionary(m => m, m => toolsOnly ? row.WiredOf(m) == true : record);
+        var wantedTools = members.Where(HarnessSettingsRow.OffersToolsFor).ToDictionary(m => m, m => toolsChoice ?? row.ToolsOf(m));
+        var restoreTools = repair && row.SetupUnverified;
+        bool RecordingOnly(HarnessId member) => !toolsOnly && member is (HarnessId.Cursor or HarnessId.Grok)
+            && !(restoreTools && row.ToolsOf(member));
+        var off = !members.Any(RecordingOnly) && !wantedTools.Values.Any(value => value)
+            && !row.Members.Any(m => wanted.TryGetValue(m, out var keeps) ? keeps : row.WiredOf(m) == true);
         Busy = true;
         row.Report(off ? "Disconnecting…" : "Updating…");
         var failed = off ? $"Could not disconnect {row.Label}"
@@ -213,30 +230,28 @@ public sealed class HarnessesSettingsViewModel : ReactiveObject, IDisposable {
             }
             mutationStarted = true;
             await RememberSetupAsync(row, unverified: true);
-            var flag = row.Id.PluginInstallFlag;
-            ProcessResult result;
+            var result = new ProcessResult(0, "", "", false);
             // Removal warnings mean something stayed; install warnings mean something did not land.
             var removed = "";
             var installed = "";
-            if (off) {
-                result = await _cli.PluginRemoveAsync(flag, _lifetime.Token);
-                removed = result.Stderr.Trim();
-            } else {
-                // Install only ever adds, so anything the new answer drops comes out first.
-                var drops = !repair && ((row.IsConfigured && !record) || (row is { OffersTools: true, Tools: true } && !tools));
-                result = drops ? await _cli.PluginRemoveAsync(flag, _lifetime.Token) : new ProcessResult(0, "", "", false);
-                if (result is { ExitCode: 0, TimedOut: false }) {
-                    removed = result.Stderr.Trim();
-                    result = await _cli.PluginInstallAsync(flag, _lifetime.Token,
-                        HarnessInstallOptions.For(row.Id, record, row.OffersTools ? tools : true));
-                    installed = result.Stderr.Trim();
-                    // A removal's warnings (configuration it preserved) still apply once the install succeeds.
-                    if (removed.Length > 0) result = result with { Stderr = $"{removed}\n{installed}".TrimEnd() };
-                }
+            foreach (var member in members) {
+                var memberRecord = wanted[member];
+                var memberTools = wantedTools.GetValueOrDefault(member, memberRecord);
+                var (memberResult, memberRemoved, memberInstalled) =
+                    await ConfigureMemberAsync(row, member, memberRecord, memberTools, repair, RecordingOnly(member));
+                removed = Joined(removed, memberRemoved);
+                installed = Joined(installed, memberInstalled);
+                result = memberResult with { Stderr = Joined(result.Stderr, memberResult.Stderr) };
+                if (result is not { ExitCode: 0, TimedOut: false }) break;
             }
-            bool? wired = _isWired is null ? null : await Task.Run(() => _isWired(row.Id), _lifetime.Token);
-            row.SetUntrusted(await Task.Run(() => Untrusted(row.Id, wired, askTool: true), _lifetime.Token));
-            row.SetWired(wired);
+            var untrusted = false;
+            foreach (var member in row.Members) {
+                bool? memberWired = _isWired is null ? null : await Task.Run(() => _isWired(member), _lifetime.Token);
+                untrusted |= await Task.Run(() => Untrusted(member, memberWired, askTool: true), _lifetime.Token);
+                row.SetWired(member, memberWired);
+            }
+            row.SetUntrusted(untrusted);
+            var wired = row.Wired;
             if (result.TimedOut)
                 row.Report("The change timed out. Rescan to check the connection before trying again.", failed);
             else if (result.ExitCode != 0)
@@ -246,13 +261,15 @@ public sealed class HarnessesSettingsViewModel : ReactiveObject, IDisposable {
                     failed, result.Stderr);
             else if (wired is null)
                 row.Report("The command finished, but the connection could not be verified. Rescan to check it.", "Could not verify the change");
-            else if (wired.Value != record)
+            else if (members.Any(m => row.WiredOf(m) != wanted[m]))
                 row.Report(record ? "Recording is not configured yet. Try connecting again." : "Some recording setup remains. Try disconnecting again.", failed);
             else {
                 row.Report(off
                     ? $"Disconnected. Restart {row.Label} to unload kcap. Existing sessions are kept."
-                    : Completed(row, record, tools));
-                await RememberSetupAsync(row, unverified: false, tools: tools);
+                    : !record && members.Any(RecordingOnly) ? $"Session recording turned off. Restart {row.Label} to load the change."
+                    : Completed(row, record, wantedTools.Values.All(value => value)));
+                if (!toolsOnly && _grokMcpEnabled is not null) wantedTools.Remove(HarnessId.Grok);
+                await RememberSetupAsync(row, unverified: false, tools: wantedTools);
                 if (turnedOn && _showImport is not null) ImportOfferLookup = OfferImportAsync(row, lookup);
             }
             // The command line keeps restart reminders on stdout, so anything on stderr is a part that did not land.
@@ -263,8 +280,10 @@ public sealed class HarnessesSettingsViewModel : ReactiveObject, IDisposable {
             if (mutationStarted) row.SetWired(null);
         } catch (Exception ex) {
             if (mutationStarted) {
-                try { row.SetWired(_isWired is null ? null : await Task.Run(() => _isWired(row.Id))); }
-                catch { row.SetWired(null); }
+                foreach (var member in row.Members) {
+                    try { row.SetWired(member, _isWired is null ? null : await Task.Run(() => _isWired(member))); }
+                    catch { row.SetWired(member, null); }
+                }
             }
             Console.Error.WriteLine($"kcap: could not change harness setup: {ex.Message}");
             row.Report(ex switch {
@@ -273,10 +292,38 @@ public sealed class HarnessesSettingsViewModel : ReactiveObject, IDisposable {
                 _ => "Could not change the connection. Rescan before trying again.",
             }, failed);
         } finally {
-            row.SetWired(row.Wired);
+            row.Refresh();
             Busy = false;
         }
     }
+
+    /// One member's part of a row's change, with what its removal kept and its install missed.
+    async Task<(ProcessResult Result, string Removed, string Installed)> ConfigureMemberAsync(
+            HarnessSettingsRow row, HarnessId member, bool record, bool tools, bool repair, bool recordingOnly) {
+        var flag = member.PluginInstallFlag;
+        if (recordingOnly) {
+            var change = await _cli.PluginRecordingAsync(member.Flag, record, _lifetime.Token);
+            return (change, record ? "" : change.Stderr.Trim(), record ? change.Stderr.Trim() : "");
+        }
+        if (!record && !tools) {
+            var removal = await _cli.PluginRemoveAsync(flag, _lifetime.Token);
+            return (removal, removal.Stderr.Trim(), "");
+        }
+        var offersTools = HarnessSettingsRow.OffersToolsFor(member);
+        // Install only ever adds, so anything the new answer drops comes out first.
+        var drops = !repair && ((row.WiredOf(member) == true && !record) || (offersTools && row.ToolsOf(member) && !tools));
+        var result = drops ? await _cli.PluginRemoveAsync(flag, _lifetime.Token) : new ProcessResult(0, "", "", false);
+        if (result is not { ExitCode: 0, TimedOut: false }) return (result, "", "");
+        var removed = result.Stderr.Trim();
+        result = await _cli.PluginInstallAsync(flag, _lifetime.Token, HarnessInstallOptions.For(member, record, offersTools ? tools : true));
+        var installed = result.Stderr.Trim();
+        // A removal's warnings (configuration it preserved) still apply once the install succeeds.
+        if (removed.Length > 0) result = result with { Stderr = $"{removed}\n{installed}".TrimEnd() };
+        return (result, removed, installed);
+    }
+
+    static string Joined(string first, string second) =>
+        first.Length == 0 ? second : second.Length == 0 ? first : $"{first}\n{second}";
 
     /// VS Code runs new hooks at once; its kcap tools, and a Copilot CLI session in a terminal, load at startup.
     internal static string Completed(HarnessSettingsRow row, bool record, bool tools) => row.Id != HarnessId.Copilot
@@ -295,7 +342,7 @@ public sealed class HarnessesSettingsViewModel : ReactiveObject, IDisposable {
         ImportDiscoveryReport? report;
         try {
             if (await Task.Run(ImportForbidden, _lifetime.Token)) return;
-            report = await _cli.ImportDiscoverAsync([row.Id.Flag], _lifetime.Token);
+            report = await _cli.ImportDiscoverAsync([.. row.Members.Select(id => id.Flag)], _lifetime.Token);
         } catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) {
             return;
         } catch (Exception ex) {
@@ -319,27 +366,32 @@ public sealed class HarnessesSettingsViewModel : ReactiveObject, IDisposable {
         row.OfferImport(null);
         var run = new HistoryImportRun(expected, 0, "from your whole history", 1, _post);
         _showImport(run);
-        run.Start(_cli, [new ImportRequest(ImportScopeChoice.Everything, null, [row.Id.Flag], Private: true, SkipTitle: true)]);
+        run.Start(_cli, [new ImportRequest(ImportScopeChoice.Everything, null, [.. row.Members.Select(id => id.Flag)], Private: true, SkipTitle: true)]);
     }
 
     /// Asked only of a wired tool: there is nothing to trust before kcap's hooks are in. A change made here rewrote
     /// the hooks, so the answer stored for the old files no longer holds and the tool itself is asked.
     bool Untrusted(HarnessId id, bool? wired, bool askTool = false) => wired == true && _isUntrusted?.Invoke(id, askTool) == true;
 
-    async Task RememberSetupAsync(HarnessSettingsRow row, bool unverified, bool? tools = null) {
+    async Task RememberSetupAsync(HarnessSettingsRow row, bool unverified, IReadOnlyDictionary<HarnessId, bool>? tools = null) {
         row.SetSetupUnverified(unverified);
         if (tools is { } installed) row.SetTools(installed);
         if (_toolsMemory is null) return;
+        var vendors = row.Members.Select(id => id.VendorId).ToList();
         await _toolsMemory.UpdateAsync(state => state with {
             UnverifiedHarnessSetups = unverified
-                ? [.. (state.UnverifiedHarnessSetups ?? []).Where(v => v != row.Id.VendorId), row.Id.VendorId]
-                : [.. (state.UnverifiedHarnessSetups ?? []).Where(v => v != row.Id.VendorId)],
-            HarnessToolsByVendor = tools is { } value && row.OffersTools
-                ? new Dictionary<string, bool>(state.HarnessToolsByVendor ?? new Dictionary<string, bool>()) {
-                    [row.Id.VendorId] = value,
-                }
+                ? [.. (state.UnverifiedHarnessSetups ?? []).Where(v => !vendors.Contains(v)), .. vendors]
+                : [.. (state.UnverifiedHarnessSetups ?? []).Where(v => !vendors.Contains(v))],
+            HarnessToolsByVendor = tools is { Count: > 0 }
+                ? WithTools(state.HarnessToolsByVendor, tools)
                 : state.HarnessToolsByVendor,
         });
+    }
+
+    static Dictionary<string, bool> WithTools(IReadOnlyDictionary<string, bool>? remembered, IReadOnlyDictionary<HarnessId, bool> tools) {
+        var updated = remembered is null ? new Dictionary<string, bool>() : new Dictionary<string, bool>(remembered);
+        foreach (var (id, enabled) in tools) updated[id.VendorId] = enabled;
+        return updated;
     }
 
     public void Dispose() {
