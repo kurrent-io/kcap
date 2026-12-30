@@ -774,6 +774,7 @@ sealed class SetupCommand(
         var skipVibeFlag     = args.Contains("--skip-mistral-vibe-hooks");
         var skipVibeMcpFlag  = args.Contains("--skip-mistral-vibe-mcp");
         var skipGrokFlag     = args.Contains("--skip-grok-hooks");
+        var skipGrokMcpFlag  = args.Contains("--skip-grok-mcp");
         var skipMuseFlag     = args.Contains("--skip-muse-hooks");
         var skipMuseMcpFlag  = args.Contains("--skip-muse-mcp");
         var skipImport       = args.Contains("--skip-import") || museAssistant;
@@ -1075,6 +1076,7 @@ sealed class SetupCommand(
             VibeHooksPath:        vibe.HooksToml,
             VibeConfigPath:       vibe.ConfigToml,
             GrokHooksPath:        grok.KcapHooksJson,
+            GrokConfigPath:       grok.ConfigToml,
             MuseSettingsPath:     muse.SettingsJson);
 
         // The browser leg, where the tenant serves one. Unnumbered because it is not a step: the
@@ -1259,6 +1261,7 @@ sealed class SetupCommand(
             SkipMistralVibe: skipVibeFlag,
             SkipMistralVibeMcp: skipVibeMcpFlag,
             SkipGrok: skipGrokFlag,
+            SkipGrokMcp: skipGrokMcpFlag,
             SkipMuse: skipMuseFlag,
             SkipMuseMcp: skipMuseMcpFlag);
 
@@ -1336,7 +1339,8 @@ sealed class SetupCommand(
                 _                                => SettingsEdit.Failed,
             },
             RegisterVibeMcp:          () => MistralVibeConfigToml.RegisterKcapMcpServers(vibe.ConfigToml),
-            InstallGrokHooks:         path => Edited(GrokHooksInstaller.Install(path)),
+            InstallGrokHooks:        path => Edited(GrokHooksInstaller.Install(path)),
+            RegisterGrokMcp:         () => GrokConfigToml.RegisterKcapMcpServers(grok),
             // Muse's hooks and MCP servers share one JSON settings.json; an unparseable file is a failure, not a success.
             InstallMuseHooks:         p => InstallMuseHooks(p, home, muse, WriteLine),
             RegisterMuseMcp:          () => MuseSettingsJson.RegisterKcapMcpServers(muse.SettingsJson, home),
@@ -3428,57 +3432,7 @@ sealed class SetupCommand(
 
     internal static string? ResolvePluginPath(string? overrideDir = null) {
         overrideDir ??= Environment.GetEnvironmentVariable("KCAP_PLUGIN_DIR");
-        return ResolvePluginPathForExecutable(Environment.ProcessPath, overrideDir);
-    }
-
-    internal static string? ResolvePluginPathForExecutable(string? exePath, string? overrideDir = null) {
-        if (!string.IsNullOrWhiteSpace(overrideDir) && Directory.Exists(overrideDir)) {
-            return overrideDir;
-        }
-
-        if (exePath is null) return null;
-
-        // A snap's plugin is found through `current`, so the registration survives the snap's later refreshes.
-        exePath = SnapLayout.Stabilize(exePath, File.Exists);
-
-        // Through `current`, so the Claude plugin registration follows a script-install update.
-        if (ScriptInstallLayout.FromBinary(exePath, File.Exists) is { } script) {
-            var stablePlugin = Path.Combine(script.Current, "kcap");
-
-            if (Directory.Exists(stablePlugin))
-                return stablePlugin;
-        }
-
-        var exeDir = Path.GetDirectoryName(exePath);
-
-        if (exeDir is null) return null;
-
-        var bundlePluginPath = Path.GetFullPath(Path.Combine(exeDir, "..", "Resources", "kcap"));
-        if (Directory.Exists(bundlePluginPath)) return bundlePluginPath;
-
-        // The Windows app ships the plugin beside kcap.exe; on Unix this name is the binary itself.
-        var siblingPluginPath = Path.Combine(exeDir, "kcap");
-        if (Directory.Exists(siblingPluginPath)) return siblingPluginPath;
-
-        // npm optional dependencies: <wrapper>/node_modules/@kurrent/<platform>/bin/kcap.
-        var optDepsPluginPath = Path.GetFullPath(Path.Combine(exeDir, "..", "..", "..", "..", "kcap"));
-
-        if (Directory.Exists(optDepsPluginPath))
-            return optDepsPluginPath;
-
-        var npmPluginPath = Path.GetFullPath(Path.Combine(exeDir, "..", "..", "kcap", "kcap"));
-
-        if (Directory.Exists(npmPluginPath))
-            return npmPluginPath;
-
-        var wrapperPluginPath = Path.GetFullPath(Path.Combine(exeDir, "..", "kcap"));
-
-        if (Directory.Exists(wrapperPluginPath))
-            return wrapperPluginPath;
-
-        var repoPlugin = Path.GetFullPath(Path.Combine(exeDir, "..", "..", "kcap"));
-
-        return Directory.Exists(repoPlugin) ? repoPlugin : null;
+        return KcapPluginLocation.ForExecutable(Environment.ProcessPath, overrideDir);
     }
 
     // Best-effort: a failure must not fail setup. The lane cannot refresh, because a refresh honours

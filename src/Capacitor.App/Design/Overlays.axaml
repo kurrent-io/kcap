@@ -20,7 +20,7 @@
                             <Panel Width="16" Height="16" Margin="0,2,10,0" VerticalAlignment="Top">
                                 <views:AppIcon x:Name="ToastInfoIcon" Kind="Info" Size="16" Foreground="{StaticResource KcapInfoBrush}" />
                                 <views:AppIcon x:Name="ToastSuccessIcon" Kind="CircleCheck" Size="16" Foreground="{StaticResource KcapSuccessBrush}" IsVisible="False" />
-                                <views:AppIcon x:Name="ToastWarningIcon" Kind="CircleAlert" Size="16" Foreground="{StaticResource KcapWarningBrush}" IsVisible="False" />
+                                <views:AppIcon x:Name="ToastWarningIcon" Kind="CircleExclamationPoint" Size="16" Foreground="{StaticResource KcapWarningBrush}" IsVisible="False" />
                                 <views:AppIcon x:Name="ToastErrorIcon" Kind="CircleX" Size="16" Foreground="{StaticResource KcapDangerBrush}" IsVisible="False" />
                             </Panel>
                             <ContentPresenter Name="PART_ContentPresenter" Grid.Column="1" Content="{TemplateBinding Content}"

@@ -328,7 +328,10 @@ public sealed class PermissionService : IPermissionService {
         _cache.Remove(key);
     }
 
-    internal void UpsertServer(PendingPermissionRequest item) {
+    internal void UpsertServer(PendingPermissionRequest item) => Upsert(item, fetchedAt: null);
+
+    /// <param name="fetchedAt">For an item a reconciliation fetched, the live sequence its fetch began at.</param>
+    void Upsert(PendingPermissionRequest item, long? fetchedAt) {
         lock (_lock) {
             if (_disposed || item.Lane != PermissionLane.Server || _tombstones.Contains(item.Key)) return;
             item.AgentId = _sessionAgents.GetValueOrDefault(item.SessionId, "");
@@ -337,7 +340,15 @@ public sealed class PermissionService : IPermissionService {
             if (IdClaimant(item.RequestId) is { } owner) { ShadowTwin(owner, item); return; }
             if (LocalQuestionClaimant(item) is { } claimant) { ShadowTwin(claimant, item); return; }
             if (_cache.Lookup(item.Key) is { HasValue: true, Value: var live }) {
-                live.LiveSequence = item.LiveSequence; // a live card keeps its instance, not its stamp
+                // A live card keeps its instance, not its stamp. It takes the incoming answerable mark unless that was
+                // fetched before a push the card has had since. A refresh, not an update: an update rebuilds the card,
+                // dropping an answer being typed into it.
+                var newer = fetchedAt is not { } at || live.LiveSequence <= at;
+                live.LiveSequence = item.LiveSequence;
+                if (newer && live.Answerable != item.Answerable) {
+                    live.Answerable = item.Answerable;
+                    _cache.Refresh(live);
+                }
                 return;
             }
             _cache.AddOrUpdate(item);
@@ -390,7 +401,7 @@ public sealed class PermissionService : IPermissionService {
                 _cache.Remove(stale.Key);
             foreach (var stale in _shadowed.Where(kv => kv.Value.SessionId == sessionId && Stale(kv.Value)).Select(kv => kv.Key).ToList())
                 _shadowed.Remove(stale);
-            foreach (var item in items) UpsertServer(item);
+            foreach (var item in items) Upsert(item, marker.Sequence);
         }
     }
 

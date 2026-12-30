@@ -56,6 +56,7 @@ public sealed class RecorderHousekeeping(
     readonly MistralVibeSubagentFinder _vibeSubagents = new(time, RecorderHost.Guarded(unguardedLog));
     readonly MistralVibeTurnEnds       _vibeTurnEnds  = new();
     readonly GrokSubagentTracker       _grokSubagents = new();
+    GrokLiveTranscript? _grokLive;
     readonly MuseChildWatchers         _museChildren  = new();
 
     // What each refresh last read of a Vibe store, so an unchanged store costs a stat and not a sync.
@@ -164,11 +165,27 @@ public sealed class RecorderHousekeeping(
 
     public void OnConnected() => host.ArmProcessWatches();
 
-    // Vibe replaces journal segments as it publishes, so a refresh can race a file away; the next drain
-    // retries it.
+    public string ResolveTranscript(string transcriptPath) {
+        if (source is not { Vendor: "grok", AgentId: null } || !Guid.TryParse(source.SessionId, out var session)) return transcriptPath;
+        return GrokLiveTranscript.Select(config, harnesses.Of<GrokHarness>().Paths, session, transcriptPath) ?? transcriptPath;
+    }
+
+    public async Task<bool?> RefreshFinalTranscriptAsync(string transcriptPath, CancellationToken ct) {
+        if (GrokCopySession(transcriptPath) is not { } session) return null;
+        return await (_grokLive ??= new()).RefreshFinalAsync(harnesses.Of<GrokHarness>().Paths, session, transcriptPath, time, ct);
+    }
+
+    Guid? GrokCopySession(string path) => source is { Vendor: "grok", AgentId: null }
+        && Guid.TryParse(source.SessionId, out var session) && path == GrokLiveTranscript.PathFor(config, session) ? session : null;
+
     public void RefreshTranscript(string transcriptPath) {
+        if (GrokCopySession(transcriptPath) is { } grokSession) {
+            (_grokLive ??= new()).Refresh(harnesses.Of<GrokHarness>().Paths, grokSession, transcriptPath);
+            return;
+        }
         if (source.Vendor != "mistral-vibe") return;
 
+        // Vibe replaces journal segments as it publishes. A refresh that races a replacement retries on the next drain.
         try {
             if (MistralVibeLiveTranscript.Refresh(transcriptPath, _vibeLastSynced) is not { } session) return;
 

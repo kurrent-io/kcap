@@ -116,12 +116,14 @@ public class SetupDecisionsTests {
     }
 
     [Test]
-    public async Task DetectedAgentsSummary_MultipleDetected_CommaJoinsFriendlyNames() {
-        var detected = new CodingAgentsStep.DetectedAgents(Claude: true, Codex: true, Cursor: false, Copilot: false, Grok: true);
+    [Arguments(false, "Claude Code, Codex, Grok Build")]
+    [Arguments(true, "Claude Code, Codex, Cursor, Grok Build")]
+    public async Task DetectedAgentsSummary_MultipleDetected_CommaJoinsFriendlyNames(bool cursor, string expected) {
+        var detected = new CodingAgentsStep.DetectedAgents(Claude: true, Codex: true, Cursor: cursor, Copilot: false, Grok: true);
 
         var summary = SetupDecisions.DetectedAgentsSummary(detected);
 
-        await Assert.That(summary).IsEqualTo("Claude Code, Codex, Grok Build");
+        await Assert.That(summary).IsEqualTo(expected);
     }
 
     [Test]

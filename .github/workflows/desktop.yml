@@ -119,11 +119,11 @@ jobs:
               bash scripts/assemble-app-bundle.sh publish/app "publish/kcap.app" "$VERSION" ;;
             Windows)
               mkdir -p publish/app/bin
-              cp trio/bin/kcap.exe trio/bin/kcap-daemon.exe trio/bin/kcap-service.exe publish/app/bin/
+              cp trio/bin/kcap.exe trio/bin/kcap-daemon.exe trio/bin/kcap-service.exe trio/bin/e_sqlite3.dll publish/app/bin/
               bash scripts/bundle-app-plugin.sh publish/app "$VERSION" ;;
             Linux)
               mkdir -p publish/app/bin
-              cp trio/bin/kcap trio/bin/kcap-daemon trio/bin/libpty_shim.so publish/app/bin/
+              cp trio/bin/kcap trio/bin/kcap-daemon trio/bin/libpty_shim.so trio/bin/libe_sqlite3.so publish/app/bin/
               bash scripts/bundle-app-plugin.sh publish/app "$VERSION" ;;
           esac
 
@@ -194,7 +194,7 @@ jobs:
           if [ "$RELEASE" = true ] && [ "$RUNNER_OS" = Windows ]; then
             if [ "$AUTHENTICODE" = true ]; then
               args+=(--signTemplate "$(bash scripts/sign-windows.sh --vpk-template)" --signParallel 25
-                     --signExclude '[\\/]bin[\\/]kcap(-daemon|-service)?\.exe$')
+                     --signExclude '[\\/]bin[\\/](kcap(-daemon|-service)?\.exe|e_sqlite3\.dll)$')
             else
               echo "::warning::vars.ARTIFACT_SIGNING_PROFILE is not set; the Windows app ships unsigned"
             fi
@@ -264,7 +264,8 @@ jobs:
         run: |
           $install = Join-Path $env:LOCALAPPDATA 'kcap'
           $files = @('releases/kcap-win-x64-Setup.exe', "$install/Update.exe", "$install/current/kcap-desktop.exe",
-                     "$install/current/bin/kcap.exe", "$install/current/bin/kcap-daemon.exe", "$install/current/bin/kcap-service.exe")
+                     "$install/current/bin/kcap.exe", "$install/current/bin/kcap-daemon.exe", "$install/current/bin/kcap-service.exe",
+                     "$install/current/bin/e_sqlite3.dll")
           foreach ($f in $files) {
             $s = Get-AuthenticodeSignature $f
             if ($s.Status -ne 'Valid') { Write-Error "${f}: $($s.Status) $($s.StatusMessage)"; exit 1 }
@@ -311,7 +312,7 @@ jobs:
           sleep 20
           if ! kill -0 "$pid" 2>/dev/null; then echo "::error::the packed app exited within 20 s"; cat smoke.log; exit 1; fi
           staged="$XDG_DATA_HOME/kcap/desktop"
-          test -x "$staged/bin/kcap" && test -x "$staged/bin/kcap-daemon" && test -f "$staged/bin/libpty_shim.so" \
+          test -x "$staged/bin/kcap" && test -x "$staged/bin/kcap-daemon" && test -f "$staged/bin/libpty_shim.so" && test -f "$staged/bin/libe_sqlite3.so" \
             || { echo "::error::the app did not copy its CLI to $staged/bin"; ls -laR "$staged" || true; cat smoke.log; exit 1; }
           test -f "$staged/kcap/.claude-plugin/plugin.json" || { echo "::error::the app did not copy its plugin"; exit 1; }
           kill "$pid"

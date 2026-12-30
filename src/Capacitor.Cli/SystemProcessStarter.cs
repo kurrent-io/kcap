@@ -17,9 +17,9 @@ public sealed class SystemProcessStarter : IProcessStarter {
     /// of the start: Mistral Vibe SIGKILLs a hook's process group as the hook exits, before a child
     /// that detaches itself has got that far.
     /// </summary>
-    public int? StartDetached(ProcessStartInfo psi) {
+    public int? StartDetached(ProcessStartInfo psi, bool outliveJob = false) {
         if (OperatingSystem.IsWindows()) {
-            return ProcessHelpers.StartDetachedWindows(psi);
+            return ProcessHelpers.StartDetachedWindows(psi, outliveJob);
         }
 
         ProcessHelpers.PreventInheritedHandles();

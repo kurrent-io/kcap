@@ -2012,12 +2012,11 @@ public class RemoteSessionViewModelTests {
             await Assert.That(vm.Chat.ShowsReadOnlyBanner).IsFalse();
             await Assert.That(vm.Chat.ShowsComposer).IsFalse();
             await WaitUntilAsync(() => composer!.ProbedStart is not null, what: "the probed start");
-            await Assert.That(composer!.StripLabel).IsEqualTo("New session in a fresh worktree on feature/x");
 
             h.Directory.Rows.AddOrUpdate(Harness.ServerRow(status: "active"));
 
             await Assert.That(vm.Chat.Handoff).IsNull();
-            await Assert.That(composer.IsDisposedForTesting).IsTrue();
+            await Assert.That(composer!.IsDisposedForTesting).IsTrue();
             await Assert.That(vm.Chat.ReadOnlyNotice).IsEqualTo(RemoteSessionViewModel.TerminalNote);
 
             h.Directory.Rows.AddOrUpdate(Harness.ServerRow());

@@ -8,7 +8,7 @@ using Capacitor.Models.Transcripts.Harness.Pi;
 namespace Capacitor.Cli.Export;
 
 internal static class AtifExporter {
-    public static JsonObject Convert(string sessionId, JsonObject metadata, JsonArray events, string? agentId = null) {
+    public static JsonObject Convert(string sessionId, JsonObject metadata, JsonArray events, string? agentId = null, bool includeResultEventNumber = false) {
         var steps = new JsonArray();
         // A provider may number calls within each message, so an id can return once its result has arrived.
         // The export must still give every call its own tool_call_id, so a repeated id is suffixed.
@@ -84,6 +84,8 @@ internal static class AtifExporter {
                     // ATIF already carries the call id and result text; the record adds only what has no field there.
                     ["extra"] = new JsonObject { ["kcap"] = Rest(body, call.CallId, "result") }
                 };
+                if (includeResultEventNumber && evt["event_number"] is { } resultEventNumber)
+                    result["extra"]!["kcap"]!["event_number"] = resultEventNumber.DeepClone();
                 if (AtifAction.Status(evt, body) is { } status) {
                     result["extra"]!["kcap"]!["status"] = status;
                     // The same recorded boolean, where an observation reader looks, not only under kcap.

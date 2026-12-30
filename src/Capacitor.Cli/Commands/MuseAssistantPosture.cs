@@ -57,6 +57,7 @@ internal static class MuseAssistantPosture {
         SkipMistralVibe             = true,
         SkipMistralVibeMcp          = true,
         SkipGrok                    = true,
+        SkipGrokMcp                 = true,
         SkipMuse                    = true,
         SkipMuseMcp                 = true
     };

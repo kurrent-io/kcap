@@ -172,9 +172,10 @@ public class HandedSessionEndRequestTests {
     [Test]
     [Arguments("muse", true)]
     [Arguments("codex", true)]
+    [Arguments("grok", true)]
     [Arguments("claude", false)]
     [Arguments("cursor", false)]
-    public async Task Only_muse_and_codex_hand_their_end_over(string vendor, bool expected) =>
+    public async Task Only_vendors_with_end_handoffs_are_registered(string vendor, bool expected) =>
         await Assert.That(HandedSessionEndRequest.HandedOverBy(vendor)).IsEqualTo(expected);
 
     [Test]
