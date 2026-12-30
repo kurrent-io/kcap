@@ -12,7 +12,6 @@
     <PackageVersion Include="Avalonia.Themes.Fluent" Version="12.2.0" />
     <PackageVersion Include="Duende.IdentityModel.OidcClient" Version="7.1.1" />
     <PackageVersion Include="Duende.IdentityModel" Version="8.1.0" />
-    <PackageVersion Include="DotNext" Version="6.18.1" />
     <PackageVersion Include="DynamicData" Version="9.5.0" />
     <PackageVersion Include="Eventuous.SignalR.Client" Version="0.17.1" />
     <PackageVersion Include="Eventuous.Sqlite" Version="0.17.1" />
