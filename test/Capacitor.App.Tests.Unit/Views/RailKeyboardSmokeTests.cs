@@ -44,7 +44,7 @@ public class RailKeyboardSmokeTests {
         var now = DateTime.UtcNow;
         AgentRow Row(string id, string title, string repo, int minutesAgo) => AgentRow.FromLocal(
             new AgentStatusDto(id, "agent", "claude", $"/src/{repo}", "Running", null, null, null, now.AddMinutes(-minutesAgo), null, null) { Title = title },
-            new RepoIdentity($"repo:acme/{repo}", repo));
+            new RepoIdentity($"repo:acme/{repo}", repo)) with { RepoHash = "h" };
         directory.Rows.AddOrUpdate([Row("a", "First", "alpha", 1), Row("b", "Second", "alpha", 2), Row("c", "Third", "beta", 30)]);
         var vm = new MainWindowViewModel(service, CancellationToken.None, TestActivity.New(), TimeProvider.System, rail: rail);
         var window = new MainWindow { DataContext = vm, Width = 1400, Height = 800 };
@@ -123,10 +123,10 @@ public class RailKeyboardSmokeTests {
         var row = list.GetVisualDescendants().OfType<Button>().First(b => b is { DataContext: RailSessionViewModel, IsEffectivelyVisible: true } && b.Classes.Contains("railRow"));
         row.Focus(NavigationMethod.Tab);
         Pump(window);
-        await Assert.That(Describe(Focused(window))).IsEqualTo("row:First");
+        await Assert.That(Focused(window)).IsSameReferenceAs(row);
 
         Press(window, PhysicalKey.ArrowLeft);
-        await Assert.That(Describe(Focused(window))).IsEqualTo("row:First");
+        await Assert.That(Focused(window)).IsSameReferenceAs(row);
     }, new RailWorkItem("WI-1", "Checkout", 0, 0, new Dictionary<string, string>(), [], CreatedBy: "me")));
 
     [Test]
