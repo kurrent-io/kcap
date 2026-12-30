@@ -54,7 +54,7 @@ internal sealed record CodexAppServerLaunch(
 /// A <see cref="IHostedAgentRuntime"/> that hosts a Codex agent over the <c>codex app-server</c>
 /// JSON-RPC protocol instead of the interactive PTY. It exposes <see cref="IAcpTranscriptSource"/>:
 /// every app-server notification is translated by <see cref="CodexNotificationMapper"/> into the
-/// canonical/ephemeral <see cref="AcpEventEnvelope"/> vocabulary and drained through a bounded
+/// <see cref="AcpEventEnvelope"/> vocabulary and drained through a bounded
 /// <see cref="CodexForwardBuffer"/>, so the envelope transcript — not the hooks + <c>kcap watch</c>
 /// rollout path — is the ingestion source for hosted app-server sessions. <see cref="EmitsTerminalOutput"/>
 /// stays <see langword="false"/> (this is a structured, not terminal, view).
@@ -113,7 +113,7 @@ internal sealed partial class CodexAppServerHostedAgentRuntime : IHostedAgentRun
     readonly LinkedList<Guid> _requestedCompactions = new();
 
     // The mapper translates every app-server notification into
-    // canonical/ephemeral envelopes, drained through the bounded forward buffer (IAcpTranscriptSource).
+    // envelopes, drained through the bounded forward buffer (IAcpTranscriptSource).
     readonly CodexNotificationMapper _mapper;
     readonly CodexSubmittedInputs    _submitted;
     readonly CodexForwardBuffer      _forwardBuffer;
@@ -364,9 +364,8 @@ internal sealed partial class CodexAppServerHostedAgentRuntime : IHostedAgentRun
         _runLoop  = RunConnectionAsync(connection, _childCts.Token);
         _clock?.SetLaunchStage("spawned");
 
-        // With the envelope transcript ON, the mapper's ephemeral lane consumes exactly the delta streams
-        // DeltaOptOut suppresses, so opting out would silence the live lane the gate is meant to enable —
-        // receive everything. With it OFF (reviewer path), keep the perf opt-out.
+        // With the envelope transcript on, the message deltas are the live reply, and every delta counts as activity:
+        // without them a reviewer's long command or long stretch of reasoning is reaped as a wedged turn.
         var optOut = _emitEnvelopeTranscript ? Array.Empty<string>() : DeltaOptOut;
         var initParams = new JsonObject {
             ["clientInfo"]   = new JsonObject { ["name"] = ClientName, ["version"] = _launch.ClientVersion },
@@ -630,9 +629,9 @@ internal sealed partial class CodexAppServerHostedAgentRuntime : IHostedAgentRun
             _approvalBridge?.FileChanges.Observe(itemId, changes);
         }
 
-        // Translate every notification into canonical/ephemeral envelopes and
+        // Translate every notification into envelopes and
         // drain them through the forward buffer. Runs on the read-loop thread, so a full buffer blocks
-        // here (a canonical emit) — the intended lossless backpressure onto the app-server's stdout.
+        // here — the intended lossless backpressure onto the app-server's stdout.
         // Gated on envelope-source ingestion (see _emitEnvelopeTranscript).
         if (_emitEnvelopeTranscript)
             foreach (var mapped in _mapper.Map(n.Method, n.Params)) {
@@ -641,6 +640,19 @@ internal sealed partial class CodexAppServerHostedAgentRuntime : IHostedAgentRun
                 if (env.AgentId is null) _policy?.Turns.Observe(env);
                 _forwardBuffer.Emit(env);
             }
+
+        if (!IsOtherThread(n) && n.Params is { } live) UpdateLiveReply(n.Method, live);
+    }
+
+    void UpdateLiveReply(string method, JsonElement p) {
+        switch (method) {
+            case "item/agentMessage/delta" when p.Str("itemId") is { } itemId && p.Str("delta") is { } delta:
+                LiveReplies.Append(itemId, delta);
+                break;
+            case "item/completed" when p.Obj("item")?.Str("id") is { } finished:
+                LiveReplies.Finish(finished);
+                break;
+        }
     }
 
     bool IsOtherThread(AcpNotification n) =>

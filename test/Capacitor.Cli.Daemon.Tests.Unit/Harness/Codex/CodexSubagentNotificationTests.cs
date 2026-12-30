@@ -54,7 +54,7 @@ public class CodexSubagentNotificationTests {
         [.. envelopes.Where(e => e.Kind is AcpEventKind.SubagentStarted or AcpEventKind.SubagentCompleted).Select(Lifecycle)];
 
     static List<string?> OpenCalls(IEnumerable<AcpEventEnvelope> envelopes) {
-        var all = envelopes.Where(e => !e.Ephemeral).ToList();
+        var all = envelopes.ToList();
         return [.. all.Where(e => e.Kind == AcpEventKind.ToolCall).Select(e => e.ToolCallId)
             .Except(all.Where(e => e.Kind == AcpEventKind.ToolResult).Select(e => e.ToolCallId))];
     }
@@ -84,14 +84,13 @@ public class CodexSubagentNotificationTests {
             .. Completed(Sub, new JsonObject { ["type"] = "userMessage", ["id"] = "p1", ["content"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = "read a" }) }),
             .. Completed(Sub, new JsonObject { ["type"] = "reasoning", ["id"] = "r1", ["content"] = new JsonArray("think"), ["summary"] = new JsonArray() }),
             .. Item(Sub, Command("c1")),
-            .. Map("item/agentMessage/delta", new JsonObject { ["threadId"] = Sub, ["itemId"] = "m1", ["delta"] = "do" }),
             .. Completed(Sub, Message("m1", "done")),
         ];
         List<AcpEventEnvelope> main = [.. Item(Main, Command("c2")), .. Completed(Main, Message("m2", "ok"))];
 
         await Assert.That(sub.Select(e => e.Kind)).IsEquivalentTo([
             AcpEventKind.UserMessage, AcpEventKind.AssistantThinking, AcpEventKind.ToolCall, AcpEventKind.ToolResult,
-            AcpEventKind.AssistantText, AcpEventKind.AssistantText,
+            AcpEventKind.AssistantText,
         ], CollectionOrdering.Matching);
         await Assert.That(sub.All(e => e.AgentId == SubAgent)).IsTrue();
         await Assert.That(main.All(e => e.AgentId is null)).IsTrue();

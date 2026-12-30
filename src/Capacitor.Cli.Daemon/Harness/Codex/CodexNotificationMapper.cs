@@ -10,35 +10,26 @@ namespace Capacitor.Cli.Daemon.Harness.Codex;
 
 /// <summary>
 /// Translates codex app-server JSON-RPC notifications into the daemon-local wire
-/// <see cref="AcpEventEnvelope"/> vocabulary. Stateful — it composes the
-/// per-item <see cref="CodexEphemeralAccumulator"/> and the cumulative→delta
+/// <see cref="AcpEventEnvelope"/> vocabulary. Stateful — it composes the cumulative→delta
 /// <see cref="CodexUsageDeltaConverter"/> — so it is one-per-session and driven from the single
 /// notification-handling path (NOT thread-safe).
 ///
-/// <para>Two lanes:</para>
-/// <list type="bullet">
-/// <item><description><b>Canonical</b>: only terminal facts become sequenced envelopes —
+/// <para>Only finished facts become envelopes —
 /// <c>item/completed</c> snapshots (the one authoritative event for an item's content), the tool-call
 /// OPEN on <c>item/started</c> for executions, <c>turn/plan/updated</c> full snapshots, and the
-/// per-event token DELTA with the context it left in use. Append-only: a completed item is the single event for its content, and its
-/// <see cref="AcpEventEnvelope.ItemId"/> lets a viewer finalize the item's transient ephemeral state.</description></item>
-/// <item><description><b>Ephemeral</b>: delta notifications become <see cref="AcpEventEnvelope.Ephemeral"/>
-/// envelopes carrying the item's ACCUMULATED content-so-far (idempotent replacement at the viewer; no
-/// seq, never persisted). A dropped/duplicated ephemeral is harmless and the completed snapshot converges
-/// the viewer.</description></item>
-/// </list>
+/// per-event token DELTA with the context it left in use. Append-only: a completed item is the single event for its content.
+/// An item's unfinished content maps to nothing.</para>
 /// <para>Every thread of the session reports over the one connection, and each notification names its thread. What a
 /// subagent's thread reports carries its <see cref="AcpEventEnvelope.AgentId"/>, except its usage; what a thread not
 /// known to be a subagent's reports is left out, except its usage.</para>
 /// Every emitted envelope carries a placeholder <see cref="AcpEventEnvelope.Seq"/> of <c>0</c> — the
-/// forwarder assigns the real monotonic seq to canonical envelopes and leaves ephemeral ones unsequenced.
+/// forwarder assigns the real monotonic seq.
 /// An unrecognised item type surfaces as a generic-labeled tool call and bumps
 /// <see cref="UnmappedKindCount"/> so vocabulary drift is visible rather than silently dropped.
 /// </summary>
 internal sealed partial class CodexNotificationMapper {
     static readonly IReadOnlyList<AcpEventEnvelope> None = [];
 
-    readonly CodexEphemeralAccumulator _ephemeral = new();
     readonly CodexUsageDeltaConverter  _usage     = new();
     // A subagent's notifications share the connection, and each thread reports its own running total.
     readonly Dictionary<string, CodexUsageDeltaConverter> _subagentUsage = new(StringComparer.Ordinal);
@@ -100,18 +91,7 @@ internal sealed partial class CodexNotificationMapper {
             case "item/started":              return MapItemStarted(p);
             case "turn/plan/updated":         return MapPlanUpdated(p);
 
-            // Ephemeral live lane — incremental deltas accumulate into content-so-far.
-            case "item/agentMessage/delta":           return EphemeralText(AcpEventKind.AssistantText, p);
-            case "item/reasoning/textDelta":          return EphemeralText(AcpEventKind.AssistantThinking, p);
-            case "item/reasoning/summaryTextDelta":   return EphemeralText(AcpEventKind.AssistantThinking, p);
-            case "item/plan/delta":                   return EphemeralText(AcpEventKind.Plan, p);
-            case "item/commandExecution/outputDelta": return EphemeralToolProgress(p);
-            case "item/fileChange/outputDelta":       return EphemeralToolProgress(p);
-            // patchUpdated is a full-snapshot delta (the changes array), not an increment — replace,
-            // never accumulate.
-            case "item/fileChange/patchUpdated":      return EphemeralPatchSnapshot(p);
-
-            // Everything else (thread/*, turn/started, turn/completed — dispatcher-owned — turn/diff,
+            // Everything else (deltas, thread/*, turn/started, turn/completed — dispatcher-owned — turn/diff,
             // approval reviews, realtime audio, …) is not transcript content: dropped, not drift.
             default: return None;
         }
@@ -123,9 +103,6 @@ internal sealed partial class CodexNotificationMapper {
         var id   = item.Str("id");
         var type = item.Str("type");
         var ts   = IsoFromMs(p.Num("completedAtMs"));
-
-        // The completed snapshot supersedes any transient ephemeral state for this item.
-        if (id is not null) _ephemeral.Complete(id);
 
         switch (type) {
             case "agentMessage":
@@ -229,7 +206,7 @@ internal sealed partial class CodexNotificationMapper {
                     ItemId: id, TimestampIso: ts));
 
             // Text/reasoning/plan/userMessage/fileChange have no separate "open" row — their content
-            // arrives via deltas + the completed snapshot. An unknown type is counted once at completion,
+            // arrives with the completed snapshot. An unknown type is counted once at completion,
             // not here (a start+complete pair would otherwise double-count).
             default: return None;
         }
@@ -348,39 +325,6 @@ internal sealed partial class CodexNotificationMapper {
             ? new AcpEventEnvelope(
                 Kind: AcpEventKind.Usage, Model: _modelAtInstant(), ContextUsedTokens: used, ContextWindowTokens: window)
             : null;
-    }
-
-    // ── Ephemeral lane ───────────────────────────────────────────────────────────────────────────
-    IReadOnlyList<AcpEventEnvelope> EphemeralText(string kind, JsonElement p) {
-        var itemId = p.Str("itemId");
-        var delta  = p.Str("delta");
-        if (itemId is null || delta is null) return None;
-
-        return One(new AcpEventEnvelope(
-            Kind: kind, Text: _ephemeral.Accumulate(itemId, delta), Ephemeral: true, ItemId: itemId));
-    }
-
-    IReadOnlyList<AcpEventEnvelope> EphemeralToolProgress(JsonElement p) {
-        var itemId = p.Str("itemId");
-        var delta  = p.Str("delta");
-        if (itemId is null || delta is null) return None;
-
-        return One(new AcpEventEnvelope(
-            Kind: AcpEventKind.ToolResult, ToolCallId: itemId,
-            ToolResult: _ephemeral.Accumulate(itemId, delta), Ephemeral: true, ItemId: itemId));
-    }
-
-    static IReadOnlyList<AcpEventEnvelope> EphemeralPatchSnapshot(JsonElement p) {
-        var itemId = p.Str("itemId");
-        if (itemId is null || p.Arr("changes") is not { } changes) return None;
-
-        // A full-snapshot delta: the changes array IS the cumulative patch, so it replaces (never
-        // accumulates — deliberately bypasses _ephemeral, unlike outputDelta which shares this itemId;
-        // the completed item's canonical envelopes are authoritative either way).
-        return One(new AcpEventEnvelope(
-            Kind: AcpEventKind.ToolCall, ToolCallId: itemId, ToolName: "apply_patch",
-            ToolInputJson: RenderChanges(changes), ToolKind: AcpToolKind.Edit,
-            Ephemeral: true, ItemId: itemId));
     }
 
     IReadOnlyList<AcpEventEnvelope> Unmapped(string? type, string? id, JsonElement item, string? ts) {

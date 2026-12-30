@@ -12,7 +12,7 @@ internal sealed class CodexEnvelopeTurns {
     readonly List<(string ItemId, string? TurnId)> _turns = [];
 
     public void Observe(AcpEventEnvelope envelope) {
-        if (envelope is not { Kind: AcpEventKind.UserMessage, Ephemeral: false, ItemId: { Length: > 0 } itemId }) return;
+        if (envelope is not { Kind: AcpEventKind.UserMessage, ItemId: { Length: > 0 } itemId }) return;
 
         lock (_gate) {
             if (_turns.Any(t => t.ItemId == itemId)) return;

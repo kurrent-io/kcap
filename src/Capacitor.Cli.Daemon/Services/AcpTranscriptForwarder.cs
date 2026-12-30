@@ -31,7 +31,7 @@ internal sealed class AcpTranscriptForwarder : IAcpPersistenceProbe {
     // One invocation shares the daemon's single SignalR connection with DaemonPing, whose deadline is
     // 5 s: a multi-megabyte batch queues the ping behind it, the deadline forces a reconnect, and the
     // retry resends the same batch. Each batch stays under this size unless one envelope alone exceeds it.
-    internal const int DefaultMaxBatchBytes = 256 * 1024;
+    const int DefaultMaxBatchBytes = 256 * 1024;
 
     readonly Func<AcpEventEnvelope[], CancellationToken, Task<AcpBatchAck>> _send;
     readonly ChannelReader<AcpEventEnvelope>                                _envelopes;
@@ -118,7 +118,7 @@ internal sealed class AcpTranscriptForwarder : IAcpPersistenceProbe {
     }
 
     void RecordUserMessage(AcpEventEnvelope envelope) {
-        if (envelope is not { Kind: AcpEventKind.UserMessage, Ephemeral: false, AgentId: null, ItemId: { Length: > 0 } itemId }) return;
+        if (envelope is not { Kind: AcpEventKind.UserMessage, AgentId: null, ItemId: { Length: > 0 } itemId }) return;
 
         lock (_persistence) {
             if (_userMessageSeqs.TryAdd(itemId, envelope.Seq)) _userMessageOrder.Enqueue(itemId);
@@ -243,17 +243,11 @@ internal sealed class AcpTranscriptForwarder : IAcpPersistenceProbe {
 
                     batch = DequeuePendingBatch();
 
-                    // Canonical-only bookkeeping. Ephemerals are fire-and-forget: not retained for
-                    // resend, and not counted in the high-water mark the ack is compared against. An
-                    // all-ephemeral batch therefore leaves _highestSent untouched, so the ack that
-                    // follows cannot look like a terminal-drop.
-                    foreach (var envelope in batch.Where(static e => !e.Ephemeral)) {
+                    foreach (var envelope in batch) {
                         _unacked[envelope.Seq] = envelope;
                         _highestSent           = envelope.Seq;
                     }
                 }
-
-                if (batch.Length == 0) continue; // every pending envelope was an oversized ephemeral
 
                 var ack = await SendWithRetryAsync(batch, ct).ConfigureAwait(false);
 
@@ -328,15 +322,8 @@ internal sealed class AcpTranscriptForwarder : IAcpPersistenceProbe {
 
     /// <summary>
     /// Blocks until at least one new envelope is available (or the channel completes), then drains
-    /// everything immediately available too — "batch opportunistically" per the design spec — and
-    /// stamps each CANONICAL envelope with the next monotonic seq. Returns <see langword="null"/> when
-    /// the channel has completed with nothing left to read.
-    ///
-    /// <para>Ephemeral envelopes consume NO sequence number: they ride the same batch in arrival order,
-    /// are excluded from the server's dup/gap logic, and never advance any cursor. Numbering them would
-    /// inflate this side's <c>_highestSent</c> past the <c>AcceptedSeq</c> the server can ever return
-    /// (it sequences canonical envelopes only), which the ack loop would read as a terminal-drop and
-    /// stop forwarding for the rest of the session.</para>
+    /// everything immediately available too and stamps each envelope with the next monotonic seq.
+    /// Returns <see langword="null"/> when the channel has completed with nothing left to read.
     /// </summary>
     async Task<AcpEventEnvelope[]?> DrainNewEnvelopesAsync(CancellationToken ct) {
         if (!await _envelopes.WaitToReadAsync(ct).ConfigureAwait(false))
@@ -345,68 +332,21 @@ internal sealed class AcpTranscriptForwarder : IAcpPersistenceProbe {
         List<AcpEventEnvelope>? batch = null;
 
         while (_envelopes.TryRead(out var raw)) {
-            var envelope = raw.Ephemeral ? raw : raw with { Seq = _nextSeq++ };
+            var envelope = raw with { Seq = _nextSeq++ };
             RecordUserMessage(envelope);
             (batch ??= []).Add(envelope);
         }
 
-        return batch is null ? null : DropSupersededEphemerals(batch);
+        return batch?.ToArray();
     }
 
-    /// <summary>
-    /// An ephemeral carries its item's whole content so far and a viewer keeps only the latest one, so
-    /// one followed in the same drain by a newer ephemeral of the same item and kind, or by any
-    /// canonical envelope of that item, is never sent. A long command's output would otherwise ride
-    /// once per delta, each copy as large as everything before it.
-    /// </summary>
-    internal static AcpEventEnvelope[] DropSupersededEphemerals(List<AcpEventEnvelope> drained) {
-        var superseded = SupersededEphemerals(drained);
-        var kept       = new List<AcpEventEnvelope>(drained.Count);
-
-        for (var i = 0; i < drained.Count; i++) {
-            if (!superseded[i]) kept.Add(drained[i]);
-        }
-
-        return [.. kept];
-    }
-
-    /// <summary>Which of <paramref name="drained"/> <see cref="DropSupersededEphemerals"/> leaves out, by position.</summary>
-    internal static bool[] SupersededEphemerals(List<AcpEventEnvelope> drained) {
-        var superseded  = new bool[drained.Count];
-        var laterAny    = new HashSet<string>(StringComparer.Ordinal);
-        var laterOfKind = new HashSet<(string, string)>();
-
-        for (var i = drained.Count - 1; i >= 0; i--) {
-            var e = drained[i];
-
-            if (e.ItemId is not { } item) continue;
-
-            if (e.Ephemeral) {
-                superseded[i] = laterAny.Contains(item) || !laterOfKind.Add((item, e.Kind));
-            } else {
-                laterAny.Add(item);
-            }
-        }
-
-        return superseded;
-    }
-
-    /// <summary>
-    /// The next pending batch within <see cref="_maxBatchBytes"/>, at least one envelope. An ephemeral
-    /// over the budget is dropped rather than sent: it is never persisted, and its item's canonical
-    /// envelope delivers the content.
-    /// </summary>
+    /// <summary>The next pending batch within <see cref="_maxBatchBytes"/>, at least one envelope.</summary>
     AcpEventEnvelope[] DequeuePendingBatch() {
         var  batch = new List<AcpEventEnvelope>();
         long bytes = 0;
 
         while (_pending.TryPeek(out var next)) {
             var size = EstimateBytes(next);
-
-            if (next.Ephemeral && size > _maxBatchBytes) {
-                _pending.Dequeue();
-                continue;
-            }
 
             if (batch.Count > 0 && bytes + size > _maxBatchBytes) break;
 

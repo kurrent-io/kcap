@@ -1,62 +1,46 @@
 using System.Runtime.CompilerServices;
+using System.Text;
 using System.Threading.Channels;
-using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.LocalIpc;
+using Capacitor.Cli.Recording;
+using Capacitor.Cli.Recording.Capture;
 
 namespace Capacitor.Cli.Daemon.Services;
 
-/// <summary>The message an agent is writing, for the local chats watching it. Fed redacted envelopes by
-/// <see cref="TranscriptRedactionStage"/>, which never waits on a watcher: each holds only the newest piece, and
-/// a piece is the whole text so far, so one a watcher never read is lost for nothing.</summary>
+/// <summary>The message an agent is writing, for the local chats watching it and nothing else: the journal and the
+/// server take only finished messages. The runtime never waits on a watcher: each holds only the newest piece, and a
+/// piece is the whole text so far, so one a watcher never read is lost for nothing.</summary>
 internal sealed class LiveReplies {
     readonly Lock _lock = new();
     readonly List<Channel<LiveReply>> _watchers = [];
-    LiveReply? _current;
+    readonly StringBuilder _text = new();
+    string? _itemId;
     bool _completed;
 
-    /// <summary>Takes every redacted envelope, a subagent's ignored. A piece of a message becomes the reply so far;
-    /// the message's finished envelope retires it, so a watcher arriving later is not handed text that is done.</summary>
-    public void Observe(AcpEventEnvelope envelope) {
-        if (envelope is not { Kind: AcpEventKind.AssistantText, AgentId: null, ItemId: { } itemId }) return;
-
+    /// <summary>Adds what the agent just wrote of a message. Another message's text starts over.</summary>
+    public void Append(string itemId, string delta) {
         lock (_lock) {
-            if (!envelope.Ephemeral) {
-                if (_current?.ItemId == itemId) _current = null;
-                return;
+            if (_itemId != itemId) {
+                _itemId = itemId;
+                _text.Clear();
             }
-            _current = new LiveReply(itemId, envelope.Text ?? "");
-            foreach (var watcher in _watchers) watcher.Writer.TryWrite(_current);
+
+            _text.Append(delta);
+            if (_watchers.Count == 0) return;
+
+            var piece = new LiveReply(itemId, _text.ToString());
+            foreach (var watcher in _watchers) watcher.Writer.TryWrite(piece);
         }
     }
 
-    /// <summary>The redactor recognizes a secret only once enough of it is written, so a piece loses the word still
-    /// being written, and a PEM block from its first line until its last one is complete. Cut before redaction: a
-    /// key's name in front of the block has the redactor mask the block's opening and leave its body.</summary>
-    public static AcpEventEnvelope WithoutUnfinishedSecret(AcpEventEnvelope envelope) {
-        if (envelope is not { Kind: AcpEventKind.AssistantText, Ephemeral: true, Text: { } text }) return envelope;
-
-        const string begin = "-----BEGIN", end = "-----END", dashes = "-----";
-
-        // The word goes first: taking it off a block's last line afterwards would leave the block open again.
-        text = text[..WordStart(text, text.Length)];
-
-        for (var from = 0; text.IndexOf(begin, from, StringComparison.Ordinal) is >= 0 and var block;) {
-            var footer = text.IndexOf(end, block, StringComparison.Ordinal);
-            from = footer < 0 ? -1 : text.IndexOf(dashes, footer + end.Length, StringComparison.Ordinal);
-            if (from >= 0) continue;
-            text = text[..WordStart(text, block)];
-            break;
+    /// <summary>Retires a finished message, so a watcher arriving later is not handed text that is done.</summary>
+    public void Finish(string itemId) {
+        lock (_lock) {
+            if (_itemId == itemId) _itemId = null;
         }
-
-        return envelope with { Text = text };
     }
 
-    static int WordStart(string text, int end) {
-        while (end > 0 && !char.IsWhiteSpace(text[end - 1])) end--;
-        return end;
-    }
-
-    /// <summary>The reply so far at once, if one is being written, then each newer piece, until
+    /// <summary>The reply so far at once, if one is being written, then each newer piece, redacted, until
     /// <see cref="Complete"/> or <paramref name="ct"/>.</summary>
     public async IAsyncEnumerable<LiveReply> WatchAsync([EnumeratorCancellation] CancellationToken ct) {
         var channel = Channel.CreateBounded<LiveReply>(new BoundedChannelOptions(1) {
@@ -64,14 +48,14 @@ internal sealed class LiveReplies {
         lock (_lock) {
             if (_completed) channel.Writer.TryComplete();
             else {
-                if (_current is { } current) channel.Writer.TryWrite(current);
+                if (_itemId is { } itemId) channel.Writer.TryWrite(new LiveReply(itemId, _text.ToString()));
                 _watchers.Add(channel);
             }
         }
 
         try {
-            await foreach (var reply in channel.Reader.ReadAllAsync(ct).ConfigureAwait(false))
-                yield return reply;
+            await foreach (var piece in channel.Reader.ReadAllAsync(ct).ConfigureAwait(false))
+                if (Redacted(piece) is { } reply) yield return reply;
         } finally {
             lock (_lock) _watchers.Remove(channel);
         }
@@ -81,8 +65,46 @@ internal sealed class LiveReplies {
     public void Complete() {
         lock (_lock) {
             _completed = true;
-            _current = null;
             foreach (var watcher in _watchers) watcher.Writer.TryComplete();
         }
+    }
+
+    /// <summary>Null when nothing can be shown yet, or redaction failed: a later piece carries the same text.</summary>
+    static LiveReply? Redacted(LiveReply piece) {
+        var text = WithoutUnfinishedSecret(piece.Text);
+        if (text.Length == 0) return null;
+
+        try {
+            var budget = new RedactionBudget(TimeProvider.System);
+            return piece with { Text = SecretRedactor.WatcherPatterns.Redact(text, keyIsSecret: false, budget) ?? text };
+        } catch (Exception) {
+            return null;
+        }
+    }
+
+    /// <summary>The redactor recognizes a secret only once enough of it is written, so a piece loses the word still
+    /// being written, and a PEM block from its first line until the end line with the same label. Cut before redaction: a
+    /// key's name in front of the block has the redactor mask the block's opening and leave its body.</summary>
+    static string WithoutUnfinishedSecret(string text) {
+        const string begin = "-----BEGIN", dashes = "-----";
+
+        // The word goes first: taking it off a block's last line afterwards would leave the block open again.
+        text = text[..WordStart(text, text.Length)];
+
+        for (var from = 0; text.IndexOf(begin, from, StringComparison.Ordinal) is >= 0 and var block;) {
+            var label    = block + begin.Length;
+            var labelEnd = text.IndexOf(dashes, label, StringComparison.Ordinal);
+            var footer   = labelEnd < 0 ? null : $"-----END{text[label..labelEnd]}-----";
+            var end      = footer is null ? -1 : text.IndexOf(footer, labelEnd, StringComparison.Ordinal);
+            if (footer is null || end < 0) return text[..WordStart(text, block)];
+            from = end + footer.Length;
+        }
+
+        return text;
+    }
+
+    static int WordStart(string text, int end) {
+        while (end > 0 && !char.IsWhiteSpace(text[end - 1])) end--;
+        return end;
     }
 }

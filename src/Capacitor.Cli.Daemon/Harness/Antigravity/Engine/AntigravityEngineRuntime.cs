@@ -183,7 +183,7 @@ internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTransc
     public string  Cwd           => _cwd;
     public string? ResolvedModel => _model;
     public ChannelReader<AcpEventEnvelope> Envelopes => _transcript.Reader;
-    public int DroppedCanonicalEnvelopes => _transcript.DroppedCanonical;
+    public int DroppedEnvelopes => _transcript.Dropped;
 
     bool IsTerminal {
         get {

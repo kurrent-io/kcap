@@ -8,8 +8,8 @@ using TUnit.Assertions.Enums;
 namespace Capacitor.Cli.Daemon.Tests.Unit.Harness.Codex;
 
 /// <summary>
-/// The codex app-server notification → <see cref="AcpEventEnvelope"/> mapper. Canonical lane =
-/// completed snapshots / tool opens / plan / token deltas; ephemeral lane = accumulated live deltas;
+/// The codex app-server notification → <see cref="AcpEventEnvelope"/> mapper: completed snapshots,
+/// tool opens, plans and token deltas become envelopes, unfinished content does not, and
 /// unknown item types surface generically and bump the drift counter. Shapes are grounded on codex
 /// 0.147.0's generated JSON schema.
 /// </summary>
@@ -34,7 +34,6 @@ public class CodexNotificationMapperTests {
         await Assert.That(e.Kind).IsEqualTo(AcpEventKind.AssistantText);
         await Assert.That(e.Text).IsEqualTo("Hello");
         await Assert.That(e.ItemId).IsEqualTo("i1");
-        await Assert.That(e.Ephemeral).IsFalse();
         await Assert.That(e.TimestampIso).IsNotNull();
     }
 
@@ -216,53 +215,21 @@ public class CodexNotificationMapperTests {
         await Assert.That(e.Text!).Contains("Do Y");
         await Assert.That(e.Text!).Contains("Roadmap");
         await Assert.That(e.ItemId).IsNull();     // turn-level, not item-level
-        await Assert.That(e.Ephemeral).IsFalse();
     }
 
+    /// <summary>What becomes an envelope reaches the journal and the server, and half a secret matches no redaction
+    /// pattern.</summary>
     [Test]
-    public async Task AgentMessage_deltas_accumulate_into_ephemeral_content_and_completion_finalizes() {
-        var m = NewMapper();
-        var d1 = Single(Run(m, "item/agentMessage/delta", """{"itemId":"i1","delta":"Hel","threadId":"t","turnId":"u"}"""));
-        await Assert.That(d1.Ephemeral).IsTrue();
-        await Assert.That(d1.Kind).IsEqualTo(AcpEventKind.AssistantText);
-        await Assert.That(d1.Text).IsEqualTo("Hel");
-        await Assert.That(d1.ItemId).IsEqualTo("i1");
-
-        var d2 = Single(Run(m, "item/agentMessage/delta", """{"itemId":"i1","delta":"lo","threadId":"t","turnId":"u"}"""));
-        await Assert.That(d2.Text).IsEqualTo("Hello");
-
-        // The completed snapshot supersedes and finalizes the item's transient state.
-        Run(m, "item/completed", """{"item":{"type":"agentMessage","id":"i1","text":"Hello"}}""");
-        var after = Single(Run(m, "item/agentMessage/delta", """{"itemId":"i1","delta":"!","threadId":"t","turnId":"u"}"""));
-        await Assert.That(after.Text).IsEqualTo("!"); // fresh buffer — the completed item dropped the old state
-    }
-
-    [Test]
-    public async Task Command_output_deltas_ride_the_ephemeral_tool_result_lane() {
-        var m = NewMapper();
-        Run(m, "item/commandExecution/outputDelta", """{"itemId":"c1","delta":"line1\n","threadId":"t","turnId":"u"}""");
-        var d = Single(Run(m, "item/commandExecution/outputDelta", """{"itemId":"c1","delta":"line2\n","threadId":"t","turnId":"u"}"""));
-        await Assert.That(d.Kind).IsEqualTo(AcpEventKind.ToolResult);
-        await Assert.That(d.Ephemeral).IsTrue();
-        await Assert.That(d.ToolCallId).IsEqualTo("c1");
-        await Assert.That(d.ToolResult).IsEqualTo("line1\nline2\n");
-    }
-
-    [Test]
-    public async Task PatchUpdated_is_a_snapshot_not_accumulated() {
-        var m = NewMapper();
-        var a = Single(Run(m, "item/fileChange/patchUpdated",
-            """{"itemId":"f1","threadId":"t","turnId":"u","changes":[{"path":"a.txt","kind":"update","diff":"v1"}]}"""));
-        await Assert.That(a.Ephemeral).IsTrue();
-        await Assert.That(a.Kind).IsEqualTo(AcpEventKind.ToolCall);
-        await Assert.That(a.ToolInputJson!).Contains("v1");
-
-        // A second snapshot reflects only its own changes — never appended to the first.
-        var b = Single(Run(m, "item/fileChange/patchUpdated",
-            """{"itemId":"f1","threadId":"t","turnId":"u","changes":[{"path":"a.txt","kind":"update","diff":"v2"}]}"""));
-        await Assert.That(b.ToolInputJson!).Contains("v2");
-        await Assert.That(b.ToolInputJson!).DoesNotContain("v1");
-    }
+    [Arguments("item/agentMessage/delta")]
+    [Arguments("item/reasoning/textDelta")]
+    [Arguments("item/reasoning/summaryTextDelta")]
+    [Arguments("item/plan/delta")]
+    [Arguments("item/commandExecution/outputDelta")]
+    [Arguments("item/fileChange/outputDelta")]
+    [Arguments("item/fileChange/patchUpdated")]
+    public async Task Unfinished_content_never_becomes_an_envelope(string method) =>
+        await Assert.That(Run(NewMapper(), method,
+            """{"itemId":"i1","delta":"partial","changes":[{"path":"a.txt","kind":"update","diff":"v1"}],"threadId":"t","turnId":"u"}""")).IsEmpty();
 
     [Test]
     public async Task Token_usage_emits_the_first_whole_total_then_a_component_delta() {
@@ -391,6 +358,5 @@ public class CodexNotificationMapperTests {
         await Assert.That(Run(m, "thread/archived", "{}")).IsEmpty();
         await Assert.That(Run(m, "turn/started", """{"turnId":"u"}""")).IsEmpty();
         await Assert.That(Run(m, "item/completed", "{}")).IsEmpty();                 // no item
-        await Assert.That(Run(m, "item/agentMessage/delta", """{"itemId":"i1"}""")).IsEmpty(); // no delta
     }
 }

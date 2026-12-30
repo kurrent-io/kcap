@@ -7,15 +7,14 @@ namespace Capacitor.Cli.Daemon.Services;
 
 /// <summary>
 /// The one place a hosted runtime's envelopes are redacted. It reads the runtime's channel in order, redacts each
-/// envelope once, records it in the journal, shows it to the live replies and hands it to the forwarder through
-/// <see cref="Envelopes"/>, so the local record, the local chat and the server see the same redacted stream.
+/// envelope once, records it in the journal and hands it to the forwarder through <see cref="Envelopes"/>, so the
+/// local record and the server see the same redacted stream.
 /// </summary>
 /// <remarks>
-/// A canonical envelope whose redaction runs out of time is held and retried under a longer budget, and nothing
+/// An envelope whose redaction runs out of time is held and retried under a longer budget, and nothing
 /// behind it moves until it is redacted: the runtime's own channel absorbs what arrives meanwhile, under that
 /// runtime's overflow policy, and what it drops is noted in the journal as a gap. Once <see cref="StopHolding"/>
-/// runs there is no later to retry in, so a held envelope is withheld instead. An ephemeral is never held: the
-/// item's canonical envelope carries its content.
+/// runs there is no later to retry in, so a held envelope is withheld instead.
 /// </remarks>
 internal sealed class TranscriptRedactionStage {
     internal const int Capacity = 2000;
@@ -27,7 +26,6 @@ internal sealed class TranscriptRedactionStage {
     readonly TimeProvider                    _time;
     readonly Func<AcpEventEnvelope, RedactionBudget, AcpEventEnvelope?> _redact;
     readonly Func<int>                       _droppedUpstream;
-    readonly LiveReplies?                    _liveReplies;
     readonly TaskCompletionSource            _stopHolding   = new(TaskCreationOptions.RunContinuationsAsynchronously);
     readonly TaskCompletionSource            _forwarderGone = new(TaskCreationOptions.RunContinuationsAsynchronously);
     readonly Lock                            _journalGate   = new();
@@ -44,7 +42,7 @@ internal sealed class TranscriptRedactionStage {
 
     /// <param name="lossless">The runtime blocks rather than drops when its channel is full, so this stage
     /// does the same toward the forwarder; otherwise the oldest undelivered envelope gives way.</param>
-    /// <param name="droppedUpstream">How many canonical envelopes the runtime's channel has dropped so far.</param>
+    /// <param name="droppedUpstream">How many envelopes the runtime's channel has dropped so far.</param>
     /// <param name="redact">Test-only: replaces <see cref="AcpEnvelopeRedaction.TryRedact"/>.</param>
     public TranscriptRedactionStage(
             ChannelReader<AcpEventEnvelope> source,
@@ -54,7 +52,6 @@ internal sealed class TranscriptRedactionStage {
             TimeProvider                    time,
             Func<int>?                      droppedUpstream = null,
             int                             capacity = Capacity,
-            LiveReplies?                    liveReplies = null,
             Func<AcpEventEnvelope, RedactionBudget, AcpEventEnvelope?>? redact = null) {
         _source   = source;
         _lossless = lossless;
@@ -63,7 +60,6 @@ internal sealed class TranscriptRedactionStage {
         _time     = time;
         _redact   = redact ?? AcpEnvelopeRedaction.TryRedact;
         _droppedUpstream = droppedUpstream ?? (() => 0);
-        _liveReplies     = liveReplies;
         _output   = Channel.CreateBounded<AcpEventEnvelope>(
             new BoundedChannelOptions(capacity) {
                 SingleReader = true, SingleWriter = true,
@@ -110,8 +106,7 @@ internal sealed class TranscriptRedactionStage {
         // Wall-clock, as the journal's own grace: a test clock advancing is not the stage making progress.
         if (await Completion.FinishedWithinAsync(grace, TimeProvider.System).ConfigureAwait(false)) return true;
 
-        // An attempt in flight cannot be interrupted, and the journal closes next. The source's count includes any
-        // ephemerals it holds, so the note can overstate the gap but never hide one.
+        // An attempt in flight cannot be interrupted, and the journal closes next.
         lock (_journalGate) {
             _abandoned = true;
             _closed    = true;
@@ -140,33 +135,22 @@ internal sealed class TranscriptRedactionStage {
                     first  = _read;
                     _read += available.Count;
                     NoteDroppedUpstream();
-                    _unrecorded = available.Count(e => !e.Ephemeral);
+                    _unrecorded = available.Count;
                 }
 
-                // The forwarder would drop these unsent and the journal keeps no ephemeral, so none is worth redacting.
-                var superseded = AcpTranscriptForwarder.SupersededEphemerals(available);
-
                 for (var i = 0; i < available.Count; i++) {
-                    var raw      = _liveReplies is null ? available[i] : LiveReplies.WithoutUnfinishedSecret(available[i]);
-                    var redacted = superseded[i] || raw is { Ephemeral: true, Text: "" } || (raw.Ephemeral && AcpTranscriptForwarder.EstimateBytes(raw) > AcpTranscriptForwarder.DefaultMaxBatchBytes)
-                        ? null
-                        : await RedactAsync(raw).ConfigureAwait(false);
+                    var redacted = await RedactAsync(available[i]).ConfigureAwait(false);
 
                     lock (_journalGate) {
                         if (_abandoned) return;
 
-                        if (redacted is { } recorded) {
-                            _journal?.Record(recorded);
-                            if (!recorded.Ephemeral) _unrecorded--;
-                        }
-
+                        _journal?.Record(redacted);
+                        _unrecorded--;
                         _handled = first + i + 1;
                         RecordLocalUpTo(_handled);
                     }
 
-                    if (redacted is not { } envelope) continue;
-                    _liveReplies?.Observe(envelope);
-                    await DeliverAsync(envelope).ConfigureAwait(false);
+                    await DeliverAsync(redacted).ConfigureAwait(false);
                 }
             }
 
@@ -185,7 +169,7 @@ internal sealed class TranscriptRedactionStage {
         }
     }
 
-    async Task<AcpEventEnvelope?> RedactAsync(AcpEventEnvelope raw) {
+    async Task<AcpEventEnvelope> RedactAsync(AcpEventEnvelope raw) {
         for (var attempt = 1; ; attempt++) {
             AcpEventEnvelope? redacted;
 
@@ -196,12 +180,10 @@ internal sealed class TranscriptRedactionStage {
                 return AcpEnvelopeRedaction.Withheld(raw);
             }
 
-            if (redacted is not null) {
+            if (redacted is { } done) {
                 if (attempt > 1) _logger.LogInformation("Held {Kind} envelope redacted on attempt {Attempt}", raw.Kind, attempt);
-                return redacted;
+                return done;
             }
-
-            if (raw.Ephemeral) return null;
 
             if (_stopHolding.Task.IsCompleted) {
                 _logger.LogWarning("Held {Kind} envelope still unredacted at shutdown after {Attempts} attempts; its text is withheld", raw.Kind, attempt);
@@ -221,7 +203,7 @@ internal sealed class TranscriptRedactionStage {
     async ValueTask DeliverAsync(AcpEventEnvelope envelope) {
         if (_unforwarded) return;
 
-        if (!_lossless || envelope.Ephemeral) {
+        if (!_lossless) {
             _output.Writer.TryWrite(envelope);
             return;
         }

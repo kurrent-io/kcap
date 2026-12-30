@@ -182,7 +182,7 @@ internal sealed class TranscriptJournal : IDisposable {
     }
 
     public void Record(AcpEventEnvelope envelope) {
-        if (!IsOpen || _latched || envelope.Ephemeral) return;
+        if (!IsOpen || _latched) return;
         var gap = Interlocked.Exchange(ref _pendingGap, 0);
         if (!_queue.Writer.TryWrite(new JournalItem(envelope, gap))) Interlocked.Add(ref _pendingGap, gap + 1);
     }

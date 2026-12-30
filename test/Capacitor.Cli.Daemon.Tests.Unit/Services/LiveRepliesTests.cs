@@ -43,4 +43,29 @@ public class LiveRepliesTests {
             await Assert.That(await ShownAfterCodexWrites("\n")).IsEqualTo("Push with [REDACTED] or this:\nPRIVATE_KEY=[REDACTED]\n");
         });
     }
+
+    /// <summary>The redactor masks a key only between matching lines, so another block's end line must not release it.</summary>
+    [Test]
+    public async Task A_private_key_stays_hidden_behind_another_blocks_end_line() {
+        var replies = new LiveReplies();
+        replies.Append("m1", "Key:\n-----BEGIN RSA PRIVATE KEY-----\nMIIE\n-----END CERTIFICATE-----\n");
+
+        await using var shown = replies.WatchAsync(CancellationToken.None).GetAsyncEnumerator();
+
+        await Assert.That(await shown.MoveNextAsync()).IsTrue();
+        await Assert.That(shown.Current.Text).IsEqualTo("Key:\n");
+    }
+
+    [Test]
+    public async Task A_chat_opened_after_a_reply_finished_is_not_shown_it_as_live() {
+        var replies = new LiveReplies();
+        replies.Append("m1", "All done. ");
+        replies.Finish("m1");
+
+        await using var shown = replies.WatchAsync(CancellationToken.None).GetAsyncEnumerator();
+        var next = shown.MoveNextAsync();
+        replies.Complete();
+
+        await Assert.That(await next).IsFalse();
+    }
 }
