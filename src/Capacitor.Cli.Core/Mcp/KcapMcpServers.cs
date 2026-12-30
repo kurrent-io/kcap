@@ -19,8 +19,11 @@ public sealed record KcapMcpServer(string Name, string[] Args, bool NeedsProject
 public static class KcapMcpServers {
     public const string Command = "kcap";
 
-    /// <summary>The one server whose registration carries a driver stamp (see <see cref="ForHarness"/>).</summary>
     internal const string FlowsServerName = "kcap-flows";
+
+    /// <summary>The servers whose registration carries a driver stamp (see <see cref="ForHarness"/>): those that need to
+    /// know which agent drives them.</summary>
+    static readonly string[] StampedServerNames = [FlowsServerName, "kcap-pages"];
 
     /// <summary>The flag that stamps the driving harness's vendor into the flows registration.</summary>
     internal const string DriverArg = "--driver";
@@ -68,7 +71,7 @@ public static class KcapMcpServers {
     /// the driving vendor when a harness registers it.</summary>
     public static IReadOnlyList<KcapMcpServer> ForCursor => All;
 
-    /// <summary>The server set one JSON harness registers, with its <c>kcap-flows</c> entry stamped
+    /// <summary>The server set one JSON harness registers, with its stamped entries
     /// <c>--driver &lt;vendor&gt;</c>. The stamp is the ONLY per-process signal for the driving harness's
     /// identity on the six JSON harnesses, which — unlike Claude Code and Codex — export no distinctive
     /// env var into the long-lived MCP server child (see <c>DriverVendor</c> / <c>HarnessRequesterContext</c>).
@@ -77,7 +80,7 @@ public static class KcapMcpServers {
     /// differs from it. Claude/Codex stay on env inference (unstamped), so their registrations are
     /// unchanged.</summary>
     public static IReadOnlyList<KcapMcpServer> ForHarness(string vendor) =>
-        [.. ForCursor.Select(s => s.Name == FlowsServerName
+        [.. ForCursor.Select(s => StampedServerNames.Contains(s.Name)
             ? s with { Args = [.. s.Args, DriverArg, vendor] }
             : s)];
 }

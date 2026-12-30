@@ -22,18 +22,18 @@ public class KcapMcpServersTests {
     }
 
     [Test]
-    public async Task ForHarness_stamps_only_the_flows_entry_with_the_driver_vendor() {
+    public async Task ForHarness_stamps_only_the_flows_and_pages_entries_with_the_driver_vendor() {
         var servers = KcapMcpServers.ForHarness("cursor");
 
-        // Same servers, same order as the bare set — only flows' args change.
+        // Same servers, same order as the bare set — only the stamped entries' args change.
         await Assert.That(servers.Select(s => s.Name).ToArray())
             .IsEquivalentTo(KcapMcpServers.ForCursor.Select(s => s.Name).ToArray());
 
-        var flows = servers.Single(s => s.Name == "kcap-flows");
-        await Assert.That(flows.Args).IsEquivalentTo(new[] { "mcp", "flows", "--driver", "cursor" });
+        await Assert.That(servers.Single(s => s.Name == "kcap-flows").Args).IsEquivalentTo(new[] { "mcp", "flows", "--driver", "cursor" });
+        await Assert.That(servers.Single(s => s.Name == "kcap-pages").Args).IsEquivalentTo(new[] { "mcp", "pages", "--driver", "cursor" });
 
-        // Every non-flows server is byte-identical to the bare set (no accidental stamp elsewhere).
-        foreach (var s in servers.Where(s => s.Name != "kcap-flows")) {
+        // Every other server is byte-identical to the bare set (no accidental stamp elsewhere).
+        foreach (var s in servers.Where(s => s.Name is not ("kcap-flows" or "kcap-pages"))) {
             var bare = KcapMcpServers.ForCursor.Single(b => b.Name == s.Name);
             await Assert.That(s.Args).IsEquivalentTo(bare.Args);
         }

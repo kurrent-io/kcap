@@ -21,6 +21,10 @@ public static class KcapToolCatalogue {
         new("search_pages",              ToolCategory.Artefact, "Searched pages",           "query"),
         new("get_page",                  ToolCategory.Artefact, "Read page",                null),
         new("get_page_guide",            ToolCategory.Artefact, "Read the page guide",      null),
+        new("list_page_comments",        ToolCategory.Artefact, "Read page comments",       null),
+        new("post_page_comment",         ToolCategory.Artefact, "Commented on page",        null),
+        new("mark_page_comment_fixed",   ToolCategory.Artefact, "Marked comment fixed",     null),
+        new("delete_page_comment",       ToolCategory.Artefact, "Deleted comment",          null),
         // tools recorded transcripts still carry: set_page_visibility, and the page tools under their artefact names
         new("set_page_visibility",       ToolCategory.Artefact, "Shared page",              "visibility"),
         new("publish_artefact",          ToolCategory.Artefact, "Published page",           "title",  ToolCardKind.Page),

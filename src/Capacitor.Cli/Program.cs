@@ -668,7 +668,7 @@ switch (command) {
             // Existing harness configs may still launch `kcap mcp artefacts`.
             case "pages":
             case "artefacts":
-                return await Run<McpArtefactsServer>().RunAsync();
+                return await Run<McpArtefactsServer>().RunAsync(GetArg(args, "--driver"));
             case "sharing":
                 return await Run<McpSharingServer>().RunAsync();
             case "knowledge":
