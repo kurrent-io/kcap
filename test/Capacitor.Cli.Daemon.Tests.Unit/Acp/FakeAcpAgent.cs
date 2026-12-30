@@ -965,20 +965,17 @@ public sealed class FakeAcpAgent : IAsyncDisposable {
         await _agentWritesToConnection.FlushAsync(ct).ConfigureAwait(false);
     }
 
-    /// <summary>
-    /// Disposes the fixture's streams, then — if a fire-and-forget
-    /// <c>DispatchLineAsync</c> dispatch ever faulted (see <see cref="DispatchFault"/>) — rethrows
-    /// that FIRST captured fault with its original stack trace, so a test that tore this fixture
-    /// down via <c>await using</c> without explicitly checking <see cref="DispatchFault"/> still
-    /// fails loudly instead of the fault being silently dropped. Stream disposal always runs first
-    /// (best-effort cleanup must not be skipped just because a fault will be rethrown after).
-    /// </summary>
+    /// <summary>Disposes the fixture's streams, then rethrows the first dispatch fault captured before
+    /// teardown began (see <see cref="DispatchFault"/>), so a test that never checks it still fails. A
+    /// response still being written when the streams close is teardown, not a fault.</summary>
     public async ValueTask DisposeAsync() {
+        var fault = Volatile.Read(ref _dispatchFault);
+
         await _agentReadsFromConnection.DisposeAsync().ConfigureAwait(false);
         await _agentWritesToConnection.DisposeAsync().ConfigureAwait(false);
         await ClientWriteStream.DisposeAsync().ConfigureAwait(false);
         await ClientReadStream.DisposeAsync().ConfigureAwait(false);
 
-        Volatile.Read(ref _dispatchFault)?.Throw();
+        fault?.Throw();
     }
 }
