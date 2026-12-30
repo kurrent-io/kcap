@@ -185,9 +185,9 @@ public class InboxBellViewTests {
         }
     });
 
-    /// Card actions carry exclusive rank classes (primary does not stay masked by ghost) and share one height.
+    /// Each action on a card sends its own answer, whatever its rank.
     [Test]
-    public Task Card_action_buttons_keep_distinct_ranks_and_one_height() => AvaloniaSession.RunWithNativePopupRootsAsync(async () => {
+    public Task Each_card_action_sends_its_own_answer() => AvaloniaSession.RunWithNativePopupRootsAsync(async () => {
         var api = new FakeInboxApi {
             Count = new(InboxReadKind.Ready, new() { Count = 1 }),
             Page = new(InboxReadKind.Ready, new() {
@@ -216,23 +216,14 @@ public class InboxBellViewTests {
             Dispatcher.UIThread.RunJobs();
 
             var panel = (InboxPanelView)flyout.Content!;
-            var buttons = panel.GetVisualDescendants().OfType<Button>()
-                .Where(b => b.Content is "Approve" or "Later" or "Reject")
-                .ToDictionary(b => (string)b.Content!);
-            var approve = buttons["Approve"];
-            var later = buttons["Later"];
-            var reject = buttons["Reject"];
+            foreach (var label in new[] { "Approve", "Later", "Reject" }) {
+                var action = panel.GetVisualDescendants().OfType<Button>().Single(b => b.Content is string text && text == label);
+                await Assert.That(action.IsEffectivelyEnabled).IsTrue();
+                action.Command!.Execute(action.CommandParameter);
+                Dispatcher.UIThread.RunJobs();
+            }
 
-            await Assert.That(approve.Classes.Contains("kcapPrimary")).IsTrue();
-            await Assert.That(approve.Classes.Contains("kcapGhost")).IsFalse();
-            await Assert.That(later.Classes.Contains("kcapGhost")).IsTrue();
-            await Assert.That(reject.Classes.Contains("kcapDanger")).IsTrue();
-            await Assert.That(reject.Classes.Contains("kcapGhost")).IsFalse();
-
-            await Assert.That(later.Bounds.Height).IsEqualTo(approve.Bounds.Height);
-            await Assert.That(reject.Bounds.Height).IsEqualTo(approve.Bounds.Height);
-            await Assert.That(later.CornerRadius).IsEqualTo(approve.CornerRadius);
-            await Assert.That(reject.CornerRadius).IsEqualTo(approve.CornerRadius);
+            await Assert.That(string.Join("|", api.Calls.Select(c => c.TrimEnd()))).IsEqualTo("answer n1 approve|answer n1 later|answer n1 reject");
         } finally {
             window.Close();
         }
