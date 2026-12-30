@@ -10,6 +10,7 @@ layout=(
   "Local/kcap/current/bin/kcap.exe"
   "Local/kcap/current/bin/kcap-daemon.exe"
   "Local/kcap/current/bin/kcap-service.exe"
+  "Local/kcap/current/bin/e_sqlite3.dll"
   "Roaming/Microsoft/Windows/Start Menu/Programs/kcap.lnk"
 )
 

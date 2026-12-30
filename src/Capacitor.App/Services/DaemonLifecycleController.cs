@@ -267,8 +267,9 @@ public sealed class DaemonLifecycleController : IAsyncDisposable {
         : $"Reloading restarts the daemon and stops its {activeAgents} agent{(activeAgents == 1 ? "" : "s")}. " +
           "Any other agents, launches or evaluations running when it exits also end. Uncommitted work in their worktrees is lost.";
 
-    bool ResumesAgents() {
-        lock (_lock) return _latestResumes;
+    /// Whether the attached daemon keeps its stopped agents for its successor to resume.
+    public bool ResumesAgents {
+        get { lock (_lock) return _latestResumes; }
     }
 
     /// Subscribes to the attach stream. MUST be called before the host calls
@@ -294,7 +295,7 @@ public sealed class DaemonLifecycleController : IAsyncDisposable {
 
     DaemonActivity ActivityOf(DaemonStatusDto snap) {
         var busy = snap.Busy ?? (snap.Daemon.ActiveAgents > 0 || snap.Pending is { Count: > 0 });
-        return new DaemonActivity(snap.Daemon.ActiveAgents, busy, DaemonActivity.QuietIn(snap, ResumesAgents()));
+        return new DaemonActivity(snap.Daemon.ActiveAgents, busy, DaemonActivity.QuietIn(snap, ResumesAgents));
     }
 
     async Task CacheVersionAsync() {
@@ -865,7 +866,7 @@ public sealed class DaemonLifecycleController : IAsyncDisposable {
             var token = linked.Token;
             if (RequireAppRestart()) return;
             var gen0   = CurrentGeneration();
-            var prompt = new LifecyclePrompt(LifecyclePrompt.KindReloadService, null, CliVersion, false, ReloadDisclosure(_latestActiveAgents, ResumesAgents()));
+            var prompt = new LifecyclePrompt(LifecyclePrompt.KindReloadService, null, CliVersion, false, ReloadDisclosure(_latestActiveAgents, ResumesAgents));
             var accepted = await _surface.ConfirmAsync(prompt, token).ConfigureAwait(false);
             if (!accepted || RequireAppRestart()) return;
 

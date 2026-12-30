@@ -348,13 +348,14 @@ public sealed class RemoteSessionViewModel : ReactiveObject, ISessionWorkspace {
             Action? requestSignIn = null, Action? linkGitHub = null, IObservable<Unit>? signInCompleted = null, IPlanSource? plans = null,
             ComposerDrafts? drafts = null, ChatFindMemory? finds = null, Func<string, Action>? inputSending = null,
             LastReads<PullRequestSnapshot>? pullRequestSnapshots = null, Action<string>? pullRequestLinksChanged = null,
+            Action<PullRequestSubjectDto, PullRequestOverviewDto>? pullRequestRevealed = null,
             SubagentEventsReader? readSubagent = null, AccountReadings? readings = null, IMessageSenderSource? senders = null,
             IRemoteAgentsService? remoteAgents = null, IAppNotifier? notifier = null, IObservable<string?>? appSubject = null,
             IServerSessionsService? serverSessions = null, WorkContextLayout? workContextLayout = null,
             Func<AgentRow, HandoffComposerViewModel>? handoff = null, LocalMachine? localMachine = null,
             HandoffOutcomeReader? handoffOutcomes = null, IHeldMessagesApi? heldMessages = null,
             IPageContentSource? pageContent = null, PageLinkRouter? pageLinks = null, IWebViewAvailability? webView = null,
-            Func<bool>? inAppPages = null, Func<Task>? retryConnection = null, LocalServerRecoveryViewModel? localServer = null,
+            Func<Task>? retryConnection = null, LocalServerRecoveryViewModel? localServer = null,
             IAttachmentUploader? uploader = null, RemoteTranscriptCache? transcripts = null,
             IObservable<SessionModelCatalog>? models = null, PendingWakeUps? wakeUps = null, ChatMarks? chatMarks = null,
             PromptImageFiles? promptImages = null, ChatReadingPositions? readingPositions = null, DesktopUsage? usage = null) {
@@ -386,7 +387,7 @@ public sealed class RemoteSessionViewModel : ReactiveObject, ISessionWorkspace {
 
         var planActivity = new PlanActivity();
         Artefacts = new ArtefactsTabViewModel(planArtifacts, planActivity, time, opener: opener,
-            pageContent: pageContent, pageLinks: pageLinks, webView: webView, inAppPages: inAppPages);
+            pageContent: pageContent, pageLinks: pageLinks, webView: webView);
         Artefacts.OpenRequested += ShowArtefacts;
         Artefacts.WhenAnyValue(a => a.HasAny, a => a.IsLoading, (has, loading) => has || (loading && ShowsArtefactsTab))
             .Subscribe(show => {
@@ -412,7 +413,7 @@ public sealed class RemoteSessionViewModel : ReactiveObject, ISessionWorkspace {
             _presence.Select(dto => dto is null ? null : dto with { RepoPath = null, WorktreePath = null, BorrowedFrom = null }),
             pullRequests, time, opener, () => ActiveTab = RemoteTab.PullRequest,
             requestSignIn, linkGitHub, signInCompleted, () => WorkContext.PrimaryRepository, snapshots: pullRequestSnapshots,
-            linksChanged: pullRequestLinksChanged, requestFix: PrefillComposer, canRequestFix: CanPrefillComposer);
+            linksChanged: pullRequestLinksChanged, overviewRevealed: pullRequestRevealed, requestFix: PrefillComposer, canRequestFix: CanPrefillComposer);
         if (PullRequests is { } context)
             context.HasPullRequestChanges.CombineLatest(context.WhenAnyValueUnsafe(pr => pr.HasListed), (has, listed) => (has, listed))
                 .Subscribe(state => {

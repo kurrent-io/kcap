@@ -1,5 +1,6 @@
 using System.Reactive;
 using System.Reactive.Concurrency;
+using System.Text.Json;
 using Capacitor.App.Services;
 using Capacitor.Cli.Core.Http;
 using Capacitor.Cli.Core.Pages;
@@ -89,6 +90,17 @@ public sealed class PageViewerViewModel : ReactiveObject {
         }
     }
 
+    /// The answer the page last asked to send, held until the user sends or discards it: a page's script must never
+    /// answer in the user's name by itself.
+    public PageAnswerViewModel? PendingAnswer {
+        get;
+        private set {
+            if (field == value) return;
+            field?.Dispose();
+            this.RaiseAndSetIfChanged(ref field, value);
+        }
+    }
+
     public bool HasPending => PendingExternalUrl is not null;
 
     public string? PendingPrompt => PendingExternalUrl is { } url
@@ -110,6 +122,7 @@ public sealed class PageViewerViewModel : ReactiveObject {
         var generation = ++_generation;
         var previous = State;
         PendingExternalUrl = null;
+        ReleaseBridge();
         State = PageViewerState.Loading;
         PageContentRead read;
         try {
@@ -180,6 +193,7 @@ public sealed class PageViewerViewModel : ReactiveObject {
         IsClosed = true;
         _generation++;
         PendingExternalUrl = null;
+        PendingAnswer = null;
         Page = null;
         Nonce = null;
         Html = null;
@@ -191,6 +205,7 @@ public sealed class PageViewerViewModel : ReactiveObject {
         if (IsClosed || State == PageViewerState.NoWebView) return;
         _generation++;
         PendingExternalUrl = null;
+        PendingAnswer = null;
         Page = null;
         Nonce = null;
         Html = null;
@@ -200,6 +215,7 @@ public sealed class PageViewerViewModel : ReactiveObject {
     /// The WebView cannot be made safe for a page here, so the page is offered in the browser.
     public void WebViewUnusable() {
         _generation++;
+        PendingAnswer = null;
         Nonce = null;
         Html = null;
         State = PageViewerState.NoWebView;
@@ -207,11 +223,36 @@ public sealed class PageViewerViewModel : ReactiveObject {
 
     /// The bridge for the page this load found, answering only messages carrying its nonce; null
     /// when no page is loaded. The caller starts and disposes it.
-    public PageBridge? CreateBridge(Func<string, Task> postToPage) =>
-        Page is { } page && Nonce is { } nonce
-            ? new PageBridge(_source, page, Version, Access, nonce, postToPage,
-                () => RxSchedulers.MainThreadScheduler.Schedule(SignedOut), Time)
-            : null;
+    public PageBridge? CreateBridge(Func<string, Task> postToPage) {
+        ReleaseBridge();
+        if (Page is not { } page || Nonce is not { } nonce) return null;
+        PageBridge? bridge = null;
+        bridge = _bridge = new PageBridge(_source, page, Version, Access, nonce, postToPage,
+            payload => RxSchedulers.MainThreadScheduler.Schedule(() => Stage(bridge!, payload)),
+            () => RxSchedulers.MainThreadScheduler.Schedule(SignedOut), Time);
+        return bridge;
+    }
+
+    PageBridge? _bridge;
+
+    /// Stops taking answers from the current bridge and drops one still waiting: nothing is left to send it.
+    public void ReleaseBridge() {
+        _bridge = null;
+        PendingAnswer = null;
+    }
+
+    void Stage(PageBridge bridge, JsonElement payload) {
+        if (bridge != _bridge || Page is null) return;
+        PendingAnswer = new PageAnswerViewModel(payload, Time,
+            send: answer => {
+                PendingAnswer = null;
+                _ = bridge.SendAnswerAsync(answer);
+            },
+            discard: () => {
+                PendingAnswer = null;
+                _ = bridge.DiscardAnswerAsync();
+            });
+    }
 
     /// True when the WebView must not perform this navigation. Only the host document and its
     /// frames' srcdoc load in place; any other target, in any frame, is offered for the browser.

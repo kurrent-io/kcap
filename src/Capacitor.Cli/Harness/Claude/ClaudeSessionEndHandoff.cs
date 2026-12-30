@@ -104,18 +104,7 @@ static class ClaudeSessionEndHandoff {
     public static void EnterDetached(string body, ConfigRoot config) {
         ClaudeSessionEndProcess.TakeFromEnvironment();
 
-        TextWriter writer;
-
-        try {
-            var logDir = config.Path("logs");
-            Directory.CreateDirectory(logDir);
-            writer = new StreamWriter(Path.Combine(logDir, $"{LogName(body)}.log"), append: true) { AutoFlush = true };
-        } catch {
-            writer = TextWriter.Null;
-        }
-
-        Console.SetOut(writer);
-        Console.SetError(writer);
+        SessionLog.Redirect(config, LogName(body));
 
         ProcessHelpers.DetachFromControllingTerminal();
     }

@@ -21,7 +21,7 @@
             <Panel Height="28" Margin="0,0,0,4" HorizontalAlignment="Center" IsVisible="{Binding !IsPlain}">
                 <views:AppIcon Kind="LoaderCircle" Size="24" IsVisible="{Binding IsBusy}" views:BusyIndicator.IsBusy="{Binding IsBusy}"
                                Foreground="{StaticResource KcapMutedBrush}" />
-                <views:AppIcon Kind="CircleAlert" Size="24" IsVisible="{Binding ShowsAlert}"
+                <views:AppIcon Kind="CircleExclamationPoint" Size="24" IsVisible="{Binding ShowsAlert}"
                                Foreground="{StaticResource KcapWarningBrush}" />
                 <views:AppIcon x:Name="SessionNoticeInterruptedMark" Kind="CirclePause" Size="24" IsVisible="{Binding ShowsInterrupted}"
                                Foreground="{StaticResource KcapWarningBrush}" />
@@ -43,7 +43,7 @@
                 <Grid ColumnDefinitions="Auto,*">
                     <Panel Width="16" Height="16" VerticalAlignment="Top" Margin="0,2,10,0" IsVisible="{Binding !IsPlain}">
                         <views:AppIcon Kind="LoaderCircle" Size="16" IsVisible="{Binding IsBusy}" views:BusyIndicator.IsBusy="{Binding IsBusy}" Foreground="{StaticResource KcapMutedBrush}" />
-                        <views:AppIcon Kind="CircleAlert" Size="16" IsVisible="{Binding ShowsAlert}" Foreground="{StaticResource KcapWarningBrush}" />
+                        <views:AppIcon Kind="CircleExclamationPoint" Size="16" IsVisible="{Binding ShowsAlert}" Foreground="{StaticResource KcapWarningBrush}" />
                         <views:AppIcon Kind="CirclePause" Size="16" IsVisible="{Binding ShowsInterrupted}" Foreground="{StaticResource KcapWarningBrush}" />
                     </Panel>
                     <StackPanel Grid.Column="1" Spacing="4">
@@ -51,9 +51,10 @@
                                    TextWrapping="Wrap" Foreground="{StaticResource KcapTextBrush}" />
                         <TextBlock views:InlineCodeText.Text="{Binding Detail}" FontSize="{StaticResource KcapFontSizeSmall}" LineHeight="18" TextWrapping="Wrap"
                                    IsVisible="{Binding HasDetail}" Foreground="{StaticResource KcapMutedBrush}" />
-                        <Button x:Name="NoticeAction" Classes.kcapPrimary="{Binding RepairsCause}" Classes.kcapChip="{Binding !RepairsCause}"
+                        <Button x:Name="NoticeAction" Classes="kcapCompact"
+                                Classes.kcapPrimary="{Binding RepairsCause}" Classes.kcapChip="{Binding !RepairsCause}"
                                 Content="{Binding ActionLabel}" Command="{Binding Action}" IsVisible="{Binding HasAction}"
-                                HorizontalAlignment="Left" Margin="0,10,0,0" Padding="12,5" FontSize="{StaticResource KcapFontSizeSmall}" />
+                                HorizontalAlignment="Left" Margin="0,10,0,0" />
                     </StackPanel>
                 </Grid>
             </Border>

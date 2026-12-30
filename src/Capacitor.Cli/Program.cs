@@ -332,7 +332,7 @@ if (commandHelp) {
 // report-version: a no-server host must still hit ReportVersionCommand.HandleAsync's own
 // fail-open logic and return 0 silently, per its doc comment — never the generic
 // "No server configured" exit 1 this gate would otherwise produce.
-string[] offlineCommands = ["--help", "-h", "help", "--version", "-v", "logout", "cleanup", "config", "experimental", "daemon", "setup", "local", "status", "harness", "update", "refresh", "plugin", "accounts", "profile", "use", "repos", "login", "ignore", "allow", "remap", "uninstall", "cursor-verify-appendonly", "agent", "report-version", "muse-assistant", "ide", RefreshTokenHandoff.Command];
+string[] offlineCommands = ["--help", "-h", "help", "--version", "-v", "logout", "cleanup", "config", "experimental", "daemon", "setup", "local", "status", "harness", "update", "refresh", "plugin", "accounts", "profile", "use", "repos", "login", "ignore", "allow", "remap", "uninstall", "agent", "report-version", "muse-assistant", "ide", RefreshTokenHandoff.Command];
 
 // `import --discover` reads local transcripts and never calls the server, so it belongs with the
 // offline commands — and it is most useful before setup has run, which is exactly when there is no
@@ -731,8 +731,8 @@ switch (command) {
         return await Run<UninstallCommand>().HandleAsync(args);
     case "disable": {
         // The sessionId is consumed as a filesystem path component
-        // (watcher PID files, disabled marker file). Validate strictly as a
-        // GUID to prevent path traversal via crafted positional input.
+        // (watcher PID files, disabled marker file), so only an id that can
+        // be no path is taken.
         var resolved = ResolveSessionId(args);
 
         if (resolved is null) {
@@ -742,9 +742,9 @@ switch (command) {
             return 1;
         }
 
-        if (!ArgParsing.TryNormalizeSessionGuid(resolved, out var sessionId)) {
+        if (!SessionIds.TryFileName(resolved, out var sessionId)) {
             Console.Error.WriteLine($"Invalid session ID: '{resolved}'");
-            Console.Error.WriteLine("  Session ID must be a UUID. Use `kcap recap --repo` to find recent session IDs.");
+            Console.Error.WriteLine("  Session ID must be a UUID or an OpenCode ses_ ID. Use `kcap recap --repo` to find recent session IDs.");
 
             return 1;
         }
@@ -1153,15 +1153,6 @@ switch (command) {
             return 1;
         }
     }
-    case "cursor":
-        await Console.Error.WriteLineAsync(
-            "kcap cursor import has been removed. Use 'kcap import --cursor' instead.");
-        return 2;
-    // Internal: empirical append-only verification harness. Hidden — not in help-usage.txt —
-    // run manually against a live Cursor transcript; not part of the normal watch/hook/import
-    // surface.
-    case "cursor-verify-appendonly":
-        return await CursorVerifyAppendOnlyCommand.RunAsync(args, time);
 }
 
 return UnknownCommand.Write(Console.Error, command);

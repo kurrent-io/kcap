@@ -1413,13 +1413,13 @@ public class MainWindowSmokeTests {
     [Test]
     [NotInParallel("AvaloniaSession")]
     public Task Multiple_pr_menu_opens_the_chosen_reader_and_closes_on_access_loss() => AvaloniaSession.RunOnUiAsync(async () => {
-        var source = new FakePullRequestSource(new FakeTimeProvider());
+        var source = new FakePullRequestSource(new FakeTimeProvider()) { Links = [.. Enumerable.Range(1, 5).Select(FakePullRequestSource.Link)] };
         var items = source.Links.Select(link => new RailPullRequestMenuItem(PullRequestWire.Subject(link), $"Change {link.Number}", "Open")).ToArray();
         using var summaries = new BehaviorSubject<IReadOnlyDictionary<string, RailPullRequestSummary>>(
             new Dictionary<string, RailPullRequestSummary> { ["s1"] = new(items) });
         var (vm, window) = RailWindow(pullRequestSummaries: summaries, pullRequests: source);
         try {
-            var pr = window.GetVisualDescendants().OfType<Button>().Single(b => b.IsVisible && b.Classes.Contains("railPr"));
+            var pr = window.GetVisualDescendants().OfType<Button>().Single(b => b.IsVisible && b.Name == "SessionMorePullRequests");
             pr.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Dispatcher.UIThread.RunJobs();
             var flyout = (Flyout)FlyoutBase.GetAttachedFlyout(pr)!;
@@ -1432,13 +1432,13 @@ public class MainWindowSmokeTests {
             Dispatcher.UIThread.RunJobs();
             await Assert.That(flyout.IsOpen).IsTrue();
             var options = ((StackPanel)((ScrollViewer)flyout.Content!).Content!).Children.OfType<Button>().ToArray();
-            await Assert.That(options).Count().IsEqualTo(2);
-            await Assert.That(AutomationProperties.GetName(options[0])).Contains("example/repo #1");
+            await Assert.That(options).Count().IsEqualTo(5);
+            await Assert.That(AutomationProperties.GetName(options[0])).Contains("example/repo #5");
             options[0].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await Assert.That(flyout.IsOpen).IsFalse();
             var workspace = (WorkspaceViewModel)vm.CurrentWorkspace!;
             await WorkspaceFixtures.WaitUntilAsync(() => workspace.PullRequests!.CanReveal && !workspace.PullRequests.IsReading, what: "chosen PR");
-            await Assert.That(workspace.PullRequests!.Selected!.Subject.Number).IsEqualTo(1);
+            await Assert.That(workspace.PullRequests!.Selected!.Subject.Number).IsEqualTo(5);
             pr.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await Assert.That(((Flyout)FlyoutBase.GetAttachedFlyout(pr)!).IsOpen).IsTrue();
             summaries.OnNext(new Dictionary<string, RailPullRequestSummary>());
@@ -1488,7 +1488,7 @@ public class MainWindowSmokeTests {
             vm.Rail!.State = RailState.All;
             AppearanceScope.Pump(window);
             var row = RailRow(window, title);
-            var pr = row.GetVisualParent()!.GetVisualChildren().OfType<Button>().Single(button => button.Name == "SessionPullRequestLink");
+            var pr = row.GetVisualParent()!.GetVisualDescendants().OfType<Button>().Single(button => button.Name == "SessionPullRequestLink");
             pr.Focus(NavigationMethod.Directional);
             AppearanceScope.Press(window, PhysicalKey.F1, RawInputModifiers.Shift);
             await Assert.That(AppearanceScope.Text(pr)).Contains("Merged");
@@ -1534,30 +1534,34 @@ public class MainWindowSmokeTests {
 
             summaries.OnNext(new Dictionary<string, RailPullRequestSummary> { ["s1"] = new([
                 single, new(PullRequestWire.Subject(FakePullRequestSource.Link(143)), null, "Open"),
+                .. Enumerable.Range(139, 3).Select(n => new RailPullRequestMenuItem(PullRequestWire.Subject(FakePullRequestSource.Link(n)), null, "Merged")),
             ]) });
             appearance.Apply(DesktopTheme.Light);
+            AppearanceScope.Pump(window);
+            var more = row.GetVisualParent()!.GetVisualDescendants().OfType<Button>().Single(button => button.Name == "SessionMorePullRequests");
+            more.Focus(NavigationMethod.Directional);
             AppearanceScope.Press(window, PhysicalKey.F1, RawInputModifiers.Shift);
-            await Assert.That(AppearanceScope.Text(pr)).IsEquivalentTo(
-                new[] { "2 pull requests", "Linked session", title }, CollectionOrdering.Matching);
+            await Assert.That(AppearanceScope.Text(more)).IsEquivalentTo(
+                new[] { "5 pull requests", "Linked session", title }, CollectionOrdering.Matching);
             AppearanceScope.Press(window, PhysicalKey.Escape);
             AppearanceScope.Press(window, PhysicalKey.Enter);
             await Assert.That(window.FocusManager.GetFocusedElement()).IsTypeOf<Button>();
             var choice = (Button)window.FocusManager.GetFocusedElement()!;
-            await Assert.That(AutomationProperties.GetName(choice)).Contains("#142");
+            await Assert.That(AutomationProperties.GetName(choice)).Contains("#143");
             AppearanceScope.Press(window, PhysicalKey.F1, RawInputModifiers.Shift);
-            await Assert.That(AppearanceScope.Text(choice)).Contains("Merged");
+            await Assert.That(AppearanceScope.Text(choice)).Contains("Open");
             AppearanceScope.Press(window, PhysicalKey.Escape);
             AppearanceScope.Press(window, PhysicalKey.Escape);
 
-            pr.Focus(NavigationMethod.Directional);
+            more.Focus(NavigationMethod.Directional);
             AppearanceScope.Press(window, PhysicalKey.F1, RawInputModifiers.Shift);
-            await Assert.That(ToolTip.GetIsOpen(pr)).IsTrue();
+            await Assert.That(ToolTip.GetIsOpen(more)).IsTrue();
             appearance.Apply(DesktopTheme.Dark);
             AppearanceScope.Pump(window);
-            await Assert.That(pr.IsFocused).IsTrue();
+            await Assert.That(more.IsFocused).IsTrue();
             AppearanceScope.Press(window, PhysicalKey.F1, RawInputModifiers.Shift);
-            await Assert.That(AppearanceScope.Text(pr)).Contains("2 pull requests");
-            await Assert.That(AutomationProperties.GetHelpText(pr)).Contains($"Linked session · {title}");
+            await Assert.That(AppearanceScope.Text(more)).Contains("5 pull requests");
+            await Assert.That(AutomationProperties.GetHelpText(more)).Contains($"Linked session · {title}");
             AppearanceScope.Press(window, PhysicalKey.Escape);
         } finally {
             window.Close();
@@ -1601,7 +1605,7 @@ public class MainWindowSmokeTests {
                 await Assert.That(ageRight).IsLessThan(prLeft);
                 await Assert.That(AutomationProperties.GetHelpText(pr)).Contains("Linked session · Fix the flaky test");
                 await Assert.That(AutomationProperties.GetName(pr)).Contains("Fix the flaky test");
-                pr.Command!.Execute(null);
+                pr.Command!.Execute(pr.CommandParameter);
                 var workspace = (WorkspaceViewModel)vm.CurrentWorkspace!;
                 await WorkspaceFixtures.WaitUntilAsync(() => workspace.PullRequests!.CanReveal && !workspace.PullRequests.IsReading,
                     what: "native PR reader");
@@ -1632,13 +1636,11 @@ public class MainWindowSmokeTests {
                 ]) });
                 Dispatcher.UIThread.RunJobs();
                 window.UpdateLayout();
-                var updatedPr = window.GetVisualDescendants().OfType<Button>().Single(b => b.IsVisible && b.Classes.Contains("railPr"));
-                await Assert.That(updatedPr.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == "3 PRs")).IsTrue();
-                await Assert.That(updatedPr.GetVisualDescendants().OfType<PullRequestStatusLabel>().Single().IsVisible).IsFalse();
+                await Assert.That(window.GetVisualDescendants().OfType<Button>().Count(b => b.IsEffectivelyVisible && b.Classes.Contains("railPr"))).IsEqualTo(3);
                 summaries.OnNext(new Dictionary<string, RailPullRequestSummary>());
                 Dispatcher.UIThread.RunJobs();
                 window.UpdateLayout();
-                await Assert.That(updatedPr.IsVisible).IsFalse();
+                await Assert.That(window.GetVisualDescendants().OfType<Button>().Any(b => b.IsEffectivelyVisible && b.Classes.Contains("railPr"))).IsFalse();
                 await workspace.TeardownAsync();
             } finally {
                 window.Close();

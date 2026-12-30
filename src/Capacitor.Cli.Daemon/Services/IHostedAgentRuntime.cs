@@ -158,6 +158,13 @@ internal interface IHostedAgentRuntime : IAsyncDisposable {
     /// </summary>
     Task SendRawInputAsync(byte[] data);
 
+    /// <summary>
+    /// Writes <paramref name="data"/> like <see cref="SendRawInputAsync"/>, but only if <paramref name="stillWanted"/>
+    /// holds once the input lane is free. Returns false when nothing was written. A runtime with no screen to check
+    /// writes nothing.
+    /// </summary>
+    Task<bool> SendRawInputIfAsync(byte[] data, Func<bool> stillWanted) => Task.FromResult(false);
+
     /// <summary>Viewer resize; a no-op without a terminal.</summary>
     void Resize(ushort cols, ushort rows);
 

@@ -39,6 +39,10 @@ public interface IHarness<TSelf> : IHarness where TSelf : IHarness<TSelf> {
     new abstract static string    Label     { get; }
     new abstract static string    CliBinary { get; }
 
+    /// <summary>This harness's own name, which differs from <see cref="Label"/> only where harnesses sharing
+    /// a label form one product and a message must say which of them it means.</summary>
+    static virtual string Name => TSelf.Label;
+
     HarnessId IHarness.Id        => TSelf.Id;
     string    IHarness.Label     => TSelf.Label;
     string    IHarness.CliBinary => TSelf.CliBinary;

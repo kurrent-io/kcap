@@ -178,7 +178,8 @@ internal sealed partial class PtyHostedAgentRuntimeFactory(
             awaitsSessionStart: hooksReachDaemon && launcher.SessionStartMeansComposerUp,
             confirmsLaunchPrompt: hooksReachDaemon,
             inputLog: ctx.InputLog,
-            agentId: ctx.AgentId);
+            agentId: ctx.AgentId,
+            resumed: ctx.ResumeSessionId is not null);
 
         if (launchPrompt is not null) {
             runtime.DeliverLaunchPrompt(launchPrompt, ctx.LaunchDispatchId);

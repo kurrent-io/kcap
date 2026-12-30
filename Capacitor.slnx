@@ -16,6 +16,7 @@
     <Project Path="src\Capacitor.Cli.Service\Capacitor.Cli.Service.csproj" />
     <Project Path="src\Capacitor.Cli.Sqlite\Capacitor.Cli.Sqlite.csproj" />
     <Project Path="src\Capacitor.Cli\Capacitor.Cli.csproj" />
+    <Project Path="src\Capacitor.Models.ToolViews\Capacitor.Models.ToolViews.csproj" />
     <Project Path="src\Capacitor.Models.Transcripts\Capacitor.Models.Transcripts.csproj" />
     <Project Path="src\Capacitor.Remote.Models\Capacitor.Remote.Models.csproj" />
     <Project Path="src\Capacitor.Telemetry.Catalog\Capacitor.Telemetry.Catalog.csproj" />
@@ -35,6 +36,7 @@
     <Project Path="test\Capacitor.Remote.Models.Tests.Unit\Capacitor.Remote.Models.Tests.Unit.csproj" />
     <Project Path="test\Capacitor.Cli.Tests.Unit\Capacitor.Cli.Tests.Unit.csproj" />
     <Project Path="test\Capacitor.Cli.Tests.Unit.NativeTestHost\Capacitor.Cli.Tests.Unit.NativeTestHost.csproj" />
+    <Project Path="test\Capacitor.Models.ToolViews.Tests.Unit\Capacitor.Models.ToolViews.Tests.Unit.csproj" />
     <Project Path="test\Capacitor.Models.Transcripts.Tests.Unit\Capacitor.Models.Transcripts.Tests.Unit.csproj" />
     <Project Path="test\Capacitor.SourceGuards.Tests.Unit\Capacitor.SourceGuards.Tests.Unit.csproj" />
     <Project Path="test\Capacitor.Telemetry.Catalog.Tests.Unit\Capacitor.Telemetry.Catalog.Tests.Unit.csproj" />

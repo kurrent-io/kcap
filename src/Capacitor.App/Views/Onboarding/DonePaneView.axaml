@@ -41,7 +41,7 @@
 
                 <Border Classes="onboardingWarning danger" IsVisible="{Binding FailedVisible}">
                     <Grid ColumnDefinitions="Auto,*" ColumnSpacing="9">
-                        <views:AppIcon Kind="TriangleAlert" Size="14" VerticalAlignment="Top" Margin="0,2,0,0"
+                        <views:AppIcon Kind="TriangleExclamationPoint" Size="14" VerticalAlignment="Top" Margin="0,2,0,0"
                                        Foreground="{StaticResource KcapDangerBrush}" />
                         <StackPanel Grid.Column="1" Spacing="5">
                             <TextBlock x:Name="FailedTitleText" Classes="onboardingLabel" FontSize="{StaticResource KcapFontSizeSmall}" Text="{Binding FailedTitle}" />
@@ -64,7 +64,7 @@
                                     <Border Grid.Column="1" Classes="kcapBadge word" Classes.success="{Binding !NeedsYou}" Classes.attention="{Binding NeedsYou}">
                                         <StackPanel Orientation="Horizontal" Spacing="5">
                                             <views:AppIcon Kind="CircleCheck" Size="12" IsVisible="{Binding !NeedsYou}" />
-                                            <views:AppIcon Kind="TriangleAlert" Size="12" IsVisible="{Binding NeedsYou}" />
+                                            <views:AppIcon Kind="TriangleExclamationPoint" Size="12" IsVisible="{Binding NeedsYou}" />
                                             <TextBlock Classes="kcapStatusWord" Text="{Binding State}" />
                                         </StackPanel>
                                     </Border>
@@ -126,7 +126,7 @@
 
                 <Border x:Name="ServiceProblem" Classes="onboardingWarning danger" IsVisible="{Binding ServiceFailed}">
                     <Grid ColumnDefinitions="Auto,*" ColumnSpacing="9">
-                        <views:AppIcon Kind="TriangleAlert" Size="14" VerticalAlignment="Top" Margin="0,2,0,0"
+                        <views:AppIcon Kind="TriangleExclamationPoint" Size="14" VerticalAlignment="Top" Margin="0,2,0,0"
                                        Foreground="{StaticResource KcapDangerBrush}" />
                         <StackPanel Grid.Column="1" Spacing="8">
                             <TextBlock x:Name="ServiceProblemText" Classes="onboardingLabel" FontSize="{StaticResource KcapFontSizeSmall}" TextWrapping="Wrap"
@@ -149,7 +149,7 @@
         <!-- The dashboard opens only once this machine is registered with the server. -->
         <Border x:Name="NotReadyPanel" Classes="onboardingWarning danger" IsVisible="{Binding NotReadyVisible}">
             <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="9">
-                <views:AppIcon Kind="TriangleAlert" Size="14" VerticalAlignment="Top" Margin="0,2,0,0"
+                <views:AppIcon Kind="TriangleExclamationPoint" Size="14" VerticalAlignment="Top" Margin="0,2,0,0"
                                Foreground="{StaticResource KcapDangerBrush}" />
                 <StackPanel Grid.Column="1" Spacing="5">
                     <TextBlock x:Name="NotReadyTitleText" Classes="onboardingLabel" FontSize="{StaticResource KcapFontSizeSmall}" Text="{Binding NotReadyTitle}" />

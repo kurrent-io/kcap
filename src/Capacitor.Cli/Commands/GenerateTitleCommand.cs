@@ -16,11 +16,7 @@ sealed class GenerateTitleCommand(ConfigRoot config, ProfileContext profiles, Ha
     public const string Name = TitleGeneration.HandOffCommand;
 
     public async Task<int> HandleAsync(string baseUrl, string sessionId, string vendor, string transcriptPath) {
-        var logDir = config.Path("logs");
-        Directory.CreateDirectory(logDir);
-        var logWriter = new StreamWriter(Path.Combine(logDir, $"{sessionId}-title.log"), append: true) { AutoFlush = true };
-        Console.SetOut(logWriter);
-        Console.SetError(logWriter);
+        var logWriter = SessionLog.Redirect(config, $"{sessionId}-title");
 
         try {
             return await GenerateAsync(baseUrl, sessionId, vendor, transcriptPath);
