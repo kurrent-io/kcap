@@ -52,7 +52,7 @@ public static class ToolSummary {
 
     public static ToolCategory Categorize(string name, string? inputJson) {
         if (KcapToolCatalogue.Match(name) is { } kcap) return kcap.Category;
-        var category = Names.TryGetValue(name, out var known) ? known : ToolCategory.Other;
+        var category = Names.GetValueOrDefault(name, ToolCategory.Other);
         if (category is not (ToolCategory.Read or ToolCategory.Command) || string.IsNullOrEmpty(inputJson)) return category;
         try {
             using var doc = JsonDocument.Parse(inputJson);

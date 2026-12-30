@@ -167,10 +167,11 @@ internal sealed partial class ModAttachments : IAsyncDisposable {
 
     /// <summary>The live attachment of the session, by its canonical id, when its owner may answer its prompts.</summary>
     public (string AgentId, string ProcessKey)? SteeredBy(string canonicalSessionId) {
-        lock (_gate)
+        lock (_gate) {
             return _live.TryGetValue(AgentIdFor(canonicalSessionId), out var runtime) && runtime.RemoteApprovals
                 ? (runtime.AgentId, runtime.ProcessKey)
                 : null;
+        }
     }
 
     /// <summary>Whether <paramref name="processKey"/> is still the process attached as the agent.</summary>

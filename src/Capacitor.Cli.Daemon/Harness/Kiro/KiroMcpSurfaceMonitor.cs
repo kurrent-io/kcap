@@ -26,7 +26,7 @@ internal sealed class KiroMcpSurfaceMonitor {
     readonly IReadOnlySet<string> _injected;
     readonly string _resultChannelWireName;
     readonly HashSet<string> _seen = new(StringComparer.Ordinal);
-    readonly object _gate = new();
+    readonly Lock _gate = new();
     readonly TaskCompletionSource _resultChannelSettled = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     string? _violation;
@@ -79,10 +79,11 @@ internal sealed class KiroMcpSurfaceMonitor {
                 break;
 
             case EngineStatusMethod when payload.Arr("servers") is { } servers:
-                foreach (var server in servers.EnumerateArray())
+                foreach (var server in servers.EnumerateArray()) {
                     if (server.Str("name") is { Length: > 0 } name)
                         Judge(name, started: server.Str("status") == "connected", failed: server.Str("status") == "failed",
                             server.Str("errorMessage"));
+                }
                 break;
         }
     }

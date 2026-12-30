@@ -29,7 +29,7 @@ public static class SkillsRendering {
         var sb = new StringBuilder(value.Length + 2).Append('"');
         foreach (var c in value) {
             sb.Append(c switch {
-                '\\' => "\\\\", '"' => "\\\"", '\n' => "\\n", '\r' => "\\r", '\t' => "\\t",
+                '\\' => @"\\", '"' => "\\\"", '\n' => "\\n", '\r' => "\\r", '\t' => "\\t",
                 _ => c.ToString(),
             });
         }

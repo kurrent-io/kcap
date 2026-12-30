@@ -5,8 +5,8 @@ namespace Capacitor.App.ViewModels;
 /// reports the version the bug is about.</summary>
 public static class FeedbackTrailer {
     public static string Build(string appVersion, string daemonName, string? snapshotVersion, string? cliVersion) {
-        var version = snapshotVersion is { Length: > 0 } observed ? observed
-            : cliVersion is { Length: > 0 } installed ? $"cli {installed}"
+        var version = snapshotVersion is { Length: > 0 } ? snapshotVersion
+            : cliVersion is { Length: > 0 } ? $"cli {cliVersion}"
             : "version unknown";
 
         return $"Sent from kcap Desktop {appVersion} · daemon {daemonName} {version}";

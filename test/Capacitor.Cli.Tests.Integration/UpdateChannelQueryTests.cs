@@ -229,7 +229,7 @@ public class UpdateChannelQueryTests : IDisposable {
         var request = Request.Create().WithPath($"/@kurrent/kcap/{channel}").UsingGet();
         _server.Given(request).RespondWith(Response.Create().WithStatusCode(200).WithBody("not json"));
 
-        using var uncapped = new ServiceCollection()
+        await using var uncapped = new ServiceCollection()
             .AddCapacitorForeignClients()
             .AddHttpClient<NpmRegistryClient>(c => {
                 c.BaseAddress = new Uri(_server.Url! + "/");

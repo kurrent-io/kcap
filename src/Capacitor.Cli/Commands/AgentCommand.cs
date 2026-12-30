@@ -112,7 +112,7 @@ internal sealed class AgentCommand(
             return 1;
         }
 
-        var hasTerminal = HarnessNames.From(parsed.Vendor) is HarnessId.Claude or HarnessId.Codex;
+        var hasTerminal = HarnessId.From(parsed.Vendor) is HarnessId.Claude or HarnessId.Codex;
 
         // A daemon still starting is left to refuse the start itself.
         if (!hasTerminal && await HelloProbe.RunAsync(store, name, time, HelloTimeout) is { Reachable: true } hello
@@ -147,7 +147,7 @@ internal sealed class AgentCommand(
             return null;
         }
 
-        if (HarnessNames.From(parsed.Vendor) is not ({ } vendor and (HarnessId.Claude or HarnessId.Codex))) {
+        if (HarnessId.From(parsed.Vendor) is not ({ } vendor and (HarnessId.Claude or HarnessId.Codex))) {
             await console.Error.WriteLineAsync($"kcap agent start: cannot use --account with {parsed.Vendor}: accounts apply to claude and codex only");
 
             return null;

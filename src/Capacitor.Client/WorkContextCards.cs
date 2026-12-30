@@ -44,7 +44,7 @@ public static class WorkContextCards {
         if (read.Item is { } item) card = ApplyItem(card, item, read.Assignments, requester);
         else if (!samePrimary) card = ClearItem(card) with { Title = read.Primary.Label };
 
-        if (!read.TopologyFailed && read.Topology is { } topology) card = ApplyTopology(card, topology);
+        if (read is { TopologyFailed: false, Topology: { } topology }) card = ApplyTopology(card, topology);
         else if (!samePrimary) card = ClearTopology(card);
 
         return card with { Phase = WorkContextPhase.Ready, IsStale = read.ItemFailed || read.TopologyFailed || read.SummaryFailed };
@@ -65,7 +65,7 @@ public static class WorkContextCards {
             Overview = item.IsOverviewMechanical ? null : FirstNonBlank(item.Overview),
             StateKind = item.State?.Kind,
             Parts = [.. item.Parts.OrderBy(p => p.Ordinal).Select(p => new WorkContextPart(p.WorkItemId, p.Title, PartMark(p, attached)))],
-            Issues = Issues(item.Links.Where(l => l.Kind == "issue" && l.LinkClass == "link")),
+            Issues = Issues(item.Links.Where(l => l is { Kind: "issue", LinkClass: "link" })),
             ContributorRows = rows,
             Contributors = People(rows, card.Viewer, requester, card.Contributors),
             SessionCount = item.SessionCount,

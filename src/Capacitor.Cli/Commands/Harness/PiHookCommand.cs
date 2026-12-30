@@ -258,8 +258,8 @@ sealed class PiHookCommand(
     /// neither yields a uuid (a stray, non-Pi <c>.jsonl</c>).
     /// </summary>
     internal static string? ExtractSessionId(string file, string? headerUuid) {
-        if (headerUuid is { Length: > 0 } h && Guid.TryParse(h, out _))
-            return h.Replace("-", "");
+        if (headerUuid is { Length: > 0 } && Guid.TryParse(headerUuid, out _))
+            return headerUuid.Replace("-", "");
 
         return PiSessionFile.SessionIdOf(file);
     }

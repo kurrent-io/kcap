@@ -51,7 +51,7 @@ public class AdoptionEvidenceReaderTests {
         new AdoptionEvidenceReader(_runner, new FakeLoginShellProbe { TerminalPathBehavior = _ => Task.FromResult(loginPath) },
             new DaemonStore(Tmp.CreateDir("daemons")), Home, Bundle, links ?? [Tmp.CreateDir("links")]).ReadAsync(CancellationToken.None);
 
-    [Test, RunOn(OS.MacOs)]
+    [Test, RunOn(OS.MacOS)]
     public async Task A_mac_with_no_other_install_runs_no_launchctl() {
         Plist("work", $"{Bundle}/Contents/MacOS/kcap-daemon");
         Exe("Kcap.app/Contents/MacOS/kcap-daemon");
@@ -64,7 +64,7 @@ public class AdoptionEvidenceReaderTests {
         await Assert.That(evidence.Units[0].Loaded).IsFalse();
     }
 
-    [Test, RunOn(OS.MacOs)]
+    [Test, RunOn(OS.MacOS)]
     public async Task Units_are_printed_only_once_an_install_is_found() {
         Plist("work", NpmDaemon());
 
@@ -78,7 +78,7 @@ public class AdoptionEvidenceReaderTests {
         await Assert.That(evidence.Units[0].LoadedProgram).IsEqualTo("/loaded/kcap-daemon");
     }
 
-    [Test, RunOn(OS.MacOs)]
+    [Test, RunOn(OS.MacOS)]
     public async Task A_unit_naming_something_other_than_the_bundle_is_printed_even_when_it_is_no_install() {
         Plist("work", Exe("opt/homebrew/bin/kcap-daemon"));
 
@@ -88,7 +88,7 @@ public class AdoptionEvidenceReaderTests {
         await Assert.That(evidence.Installs.Count).IsEqualTo(0);
     }
 
-    [Test, RunOn(OS.MacOs)]
+    [Test, RunOn(OS.MacOS)]
     public async Task A_running_daemon_is_read_from_its_pid_file_with_its_executable() {
         var store = new DaemonStore(Tmp.CreateDir("daemons"));
         File.WriteAllText(store.PidPath("work"), $"{Environment.ProcessId}\n{ProcessStartToken.ForCurrent()}\n");
@@ -103,7 +103,7 @@ public class AdoptionEvidenceReaderTests {
         await Assert.That(evidence.Daemons[0].Executable).IsEqualTo(ProcessExecutable.Of(Environment.ProcessId));
     }
 
-    [Test, RunOn(OS.MacOs)]
+    [Test, RunOn(OS.MacOS)]
     public async Task The_login_PATH_and_each_unit_PATH_report_their_first_kcap_unresolved() {
         var real = Exe("real/kcap");
         var login = Tmp.CreateDir("login-bin");
@@ -118,7 +118,7 @@ public class AdoptionEvidenceReaderTests {
         await Assert.That(evidence.Units[0].KcapOnStoredPath).IsEqualTo(stored);
     }
 
-    [Test, RunOn(OS.MacOs)]
+    [Test, RunOn(OS.MacOS)]
     public async Task Evidence_from_a_unit_a_PATH_and_a_link_names_one_install_once() {
         Tmp.CreateFile("kcap-home/install.json", "{}");
         Exe("kcap-home/versions/1.0.0/bin/kcap");
@@ -139,7 +139,7 @@ public class AdoptionEvidenceReaderTests {
     }
 
     /// <summary>A kcap a PATH reaches only after another is a link all the same, which dangles once its install goes.</summary>
-    [Test, RunOn(OS.MacOs)]
+    [Test, RunOn(OS.MacOS)]
     public async Task A_kcap_later_on_the_login_PATH_or_a_unit_PATH_is_link_evidence() {
         Exe("first-bin/kcap");
         var later  = Tmp.CreateDir("later-bin");
@@ -156,7 +156,7 @@ public class AdoptionEvidenceReaderTests {
 
     /// <summary>An install no fixed folder and no first PATH match reaches is found through a later PATH match, so its
     /// link and the install are switched together.</summary>
-    [Test, RunOn(OS.MacOs)]
+    [Test, RunOn(OS.MacOS)]
     public async Task An_install_only_a_later_PATH_match_reaches_is_found() {
         NpmDaemon();
         Exe("first-bin/kcap");
@@ -172,7 +172,7 @@ public class AdoptionEvidenceReaderTests {
 
     /// <summary>npm links an install's command into its own prefix, which no PATH may list, as for an nvm version not in
     /// use.</summary>
-    [Test, RunOn(OS.MacOs)]
+    [Test, RunOn(OS.MacOS)]
     public async Task An_npm_install_s_own_link_is_link_evidence_on_no_PATH() {
         Plist("work", NpmDaemon());
         File.CreateSymbolicLink(Tmp.CreateDir("prefix", "bin").PathTo("kcap"), "../lib/node_modules/@kurrent/kcap/bin/kcap.js");

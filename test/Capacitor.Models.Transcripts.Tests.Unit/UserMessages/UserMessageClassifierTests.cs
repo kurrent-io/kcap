@@ -292,9 +292,13 @@ public class UserMessageClassifierTests {
     /// The origin is read from the extension the transcript projection writes, under the keys the server writes.
     [Test]
     public async Task The_origin_is_read_from_the_claude_code_extension() {
-        var message = new UserMessageReceived { Content = "plain words" };
-        message.Extensions[ClaudeCodeExtension.Slug] = ClaudeCodeExtension.Flags(false, isMeta: true, originKind: "peer",
-            origin: new ClaudeCodeExtension.Origin(IsHandback: true, PromptSource: null, PromptIndex: null))!;
+        var message = new UserMessageReceived {
+            Content = "plain words",
+            Extensions = {
+                [ClaudeCodeExtension.Slug] = ClaudeCodeExtension.Flags(false, isMeta: true, originKind: "peer",
+                    origin: new ClaudeCodeExtension.Origin(IsHandback: true, PromptSource: null, PromptIndex: null))!,
+            },
+        };
 
         await Assert.That(UserMessageOrigin.Of(message)).IsEqualTo(new UserMessageOrigin { IsMeta = true, Kind = "peer", IsHandback = true });
         await Assert.That(UserMessageOrigin.Of(new UserMessageReceived { Content = "x" })).IsNull();
@@ -320,8 +324,10 @@ public class UserMessageClassifierTests {
 
     [Test]
     public async Task The_origin_is_read_from_the_pi_extension() {
-        var message = new UserMessageReceived { Content = "Request: list the files" };
-        message.Extensions[PiExtension.Slug] = PiExtension.Custom("router-mini", display: true, details: null);
+        var message = new UserMessageReceived {
+            Content = "Request: list the files",
+            Extensions = { [PiExtension.Slug] = PiExtension.Custom("router-mini", display: true, details: null) },
+        };
 
         await Assert.That(UserMessageOrigin.Of(message)).IsEqualTo(new UserMessageOrigin { PiCustomType = "router-mini" });
         await Assert.That(UserMessageClassifier.Classify(message, "pi").Kind).IsEqualTo(UserMessageKind.Continuation);
@@ -422,8 +428,10 @@ public class UserMessageClassifierTests {
     [Test]
     public async Task Only_the_persons_loop_schedules_and_a_persons_line_is_never_a_firing() {
         var scheduled = new ScheduledPrompts();
-        var peer = new UserMessageReceived { Content = "/loop 10m deploy" };
-        peer.Extensions[ClaudeCodeExtension.Slug] = ClaudeCodeExtension.Flags(false, originKind: "peer")!;
+        var peer = new UserMessageReceived {
+            Content = "/loop 10m deploy",
+            Extensions = { [ClaudeCodeExtension.Slug] = ClaudeCodeExtension.Flags(false, originKind: "peer")! },
+        };
         scheduled.Observe(peer);
 
         await Assert.That(KindOf("deploy", scheduled: scheduled)).IsEqualTo(UserMessageKind.Person);

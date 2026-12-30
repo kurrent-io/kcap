@@ -175,7 +175,7 @@ public partial class ServiceFilesTests {
         ServiceFiles.WriteOwnerOnly(tmp.PathTo("unit.plist"), "SECRET-COMMAND");
 
         await Assert.That(await File.ReadAllTextAsync(tmp.PathTo("unit.plist"))).IsEqualTo("SECRET-COMMAND");
-        await Assert.That(File.GetUnixFileMode(tmp.Path) & SharedWrite).IsEqualTo(default(UnixFileMode));
+        await Assert.That(File.GetUnixFileMode(tmp.Path) & SharedWrite).IsEqualTo(default);
         await Assert.That(File.GetUnixFileMode(tmp.Path).HasFlag(UnixFileMode.OtherRead)).IsTrue()
             .Because("only the write bits are the hazard; read and traverse are left as the operator set them");
     }

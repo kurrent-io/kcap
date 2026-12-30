@@ -14,6 +14,11 @@ public static class SchemaExtensions {
         AssistantToolCallsGenerated m => m.Extensions,
         ToolResultReceived m          => m.Extensions,
         SessionStarted m              => m.Extensions,
+        ToolProgressReported m        => m.Extensions,
+        ToolResultAmended m           => m.Extensions,
+        InterruptIssued m             => m.Extensions,
+        InterruptResolved m           => m.Extensions,
+        Kurrent.Agent.Schema.Events.UsageApplied m => m.Extensions,
         _                             => null,
     };
 

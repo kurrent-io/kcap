@@ -11,7 +11,7 @@ public class WorktreeRootExclusionTests {
     [Test]
     [Arguments("", "/.capacitor/worktrees/")]
     [Arguments("sub/dir/", "/sub/dir/.capacitor/worktrees/")]
-    [Arguments("a*b/c?[d]/e\\f/", "/a\\*b/c\\?\\[d]/e\\\\f/.capacitor/worktrees/")]
+    [Arguments("a*b/c?[d]/e\\f/", @"/a\*b/c\?\[d]/e\\f/.capacitor/worktrees/")]
     public async Task The_pattern_is_anchored_at_the_launch_directory_with_glob_characters_escaped(string prefix, string expected) =>
         await Assert.That(WorktreeRootExclusion.Pattern(prefix)).IsEqualTo(expected);
 

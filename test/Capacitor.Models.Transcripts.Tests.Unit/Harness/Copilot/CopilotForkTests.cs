@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Capacitor.Models.Transcripts.Harness.Copilot;
@@ -197,7 +198,7 @@ public class CopilotForkTests {
     [Test]
     public async Task A_context_seeded_with_the_stored_start_holds_back_the_lines_before_it() {
         var ctx = Context();
-        ctx.Seed(isFork: false, transcriptStart: DateTimeOffset.Parse(StartAt));
+        ctx.Seed(isFork: false, transcriptStart: DateTimeOffset.Parse(StartAt, CultureInfo.InvariantCulture));
 
         var events = Project([Copied(1, "user.message", """{"content":"parent's"}"""), Line(2, "user.message", """{"content":"own"}""", "2026-11-05T04:30:00.000Z")], ctx);
 
@@ -208,7 +209,7 @@ public class CopilotForkTests {
     [Test]
     public async Task A_context_seeded_as_a_fork_reports_no_totals_and_no_code_changes() {
         var ctx = Context();
-        ctx.Seed(isFork: true, transcriptStart: DateTimeOffset.Parse(StartAt));
+        ctx.Seed(isFork: true, transcriptStart: DateTimeOffset.Parse(StartAt, CultureInfo.InvariantCulture));
 
         var events = Project([Line(1, "session.shutdown", """{"totalNanoAiu":5,"codeChanges":{"linesAdded":4}}""", "2026-11-05T04:30:00.000Z")], ctx);
 

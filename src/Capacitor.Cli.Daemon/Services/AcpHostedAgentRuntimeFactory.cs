@@ -72,19 +72,14 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
         // Kiro only: where the engine runs from in place of Crew's own folder; null runs it there.
         KiroCrewEngineCopies? crewEngineCopies = null
     ) : IHostedAgentRuntimeFactory {
-    readonly Func<string, string?>? _resolveVendorVersion = resolveVendorVersion;
-    readonly TimeProvider _timeProvider = timeProvider;
-    readonly PermissionPromptBroker? _permissionBroker = permissionBroker;
-    readonly PermissionDecisionLog? _permissionDecisionLog = permissionDecisionLog;
-
     /// <summary>The delegate the interaction bridge calls to answer a request. With a desktop
     /// surface wired, a permission is raced across the web card and the desktop card (first wins);
     /// without one it is the raw server request, unchanged.</summary>
     Func<AcpInteractionRequest, CancellationToken, Task<AcpInteractionDecision>> RequestInteraction =>
-        _permissionBroker is { } broker
+        permissionBroker is { } broker
             ? new AcpPermissionSurface(
-                    broker, descriptor.Vendor, connection.RequestAcpInteractionAsync, _timeProvider,
-                    connection.ResolveAcpInteractionAsync, _permissionDecisionLog).RequestAsync
+                    broker, descriptor.Vendor, connection.RequestAcpInteractionAsync, timeProvider,
+                    connection.ResolveAcpInteractionAsync, permissionDecisionLog).RequestAsync
             : connection.RequestAcpInteractionAsync;
 
     readonly Func<RuntimeStartContext, (Stream Input, Stream Output, IAcpProcess Process)> _connectionSource =
@@ -127,7 +122,7 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
     public UnattendedSupport DescribeUnattendedSupport() {
         if (!descriptor.SupportsUnattended) return new(false, null);
 
-        var withheld = ReviewerRefusal(descriptor, config, _resolveVendorVersion, CrewEngine(config, findCrewEngine), out var probeFailed);
+        var withheld = ReviewerRefusal(descriptor, config, resolveVendorVersion, CrewEngine(config, findCrewEngine), out var probeFailed);
 
         return new(withheld is null, withheld, probeFailed);
     }
@@ -184,7 +179,7 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
         return CliModelListProbe.RunAsync(
             Vendor, () => ResolveCli(descriptor, config), modelList,
             CliModelListProbe.DirectoryFor(config.Store.StateDirectory(config.Name), Vendor),
-            config.Binaries, _timeProvider, _logger, ct,
+            config.Binaries, timeProvider, _logger, ct,
             retry: () => requestCatalogRefresh?.Invoke(Vendor));
     }
 
@@ -255,7 +250,7 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
         // "Unbypassable" has to mean before any source, not before the default one. The builder keeps its own
         // check as defence in depth, since a direct builder call is its own path.
         var crewEngine = CrewEngine(config, findCrewEngine);
-        RequireReviewerCapability(descriptor, config, ctx.IsReviewFlow, _resolveVendorVersion, crewEngine);
+        RequireReviewerCapability(descriptor, config, ctx.IsReviewFlow, resolveVendorVersion, crewEngine);
 
         // Fail closed BEFORE _connectionSource spawns a child (a later gate would leak one). Null for
         // a non-review launch; the built MCP list for a valid review flow.
@@ -306,7 +301,7 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
             // candidate is spawned by the same code path — argv, env, cwd — as the original child, and
             // carries no registration/forwarder/slot side effects.
             var reconnect = descriptor.SupportsReconnectResume && !ctx.IsReviewFlow && config.AcpReconnectEnabled
-                ? new AcpReconnectSupport { Spawn = () => _connectionSource(ctx), TimeProvider = _timeProvider }
+                ? new AcpReconnectSupport { Spawn = () => _connectionSource(ctx), TimeProvider = timeProvider }
                 : null;
             // PidCallbacks defaults to AcpPidRecordCallbacks.Unwired — fail-closed: a crash during the
             // orchestrator's wiring window fails its attempts rather than proceeding with an unrecorded
@@ -327,7 +322,7 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
                 requestInteraction: RequestInteraction,
                 // Drives the handshake's per-stage caps (RunHandshakeStageAsync), so a test's
                 // FakeTimeProvider controls them without a real 90-second wait.
-                time: _timeProvider,
+                time: timeProvider,
                 debugFrames: config.DebugFrames,
                 vendor: descriptor.Vendor,
                 modelSelector: crewEngine is null ? descriptor.ModelSelector : KiroCrewEngineLaunch.ModelSelector,
@@ -473,7 +468,7 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
         // "Opening browser..." and STAYS ALIVE FOREVER. Nothing else here bounds that: the runtime
         // bounds only its settlement wait, and a server-side round timeout would fail the round while
         // leaving this child, and its transcript-bearing home, behind.
-        using var launchCap      = ReviewerLaunchCap(descriptor, config, ctx, _timeProvider);
+        using var launchCap      = ReviewerLaunchCap(descriptor, config, ctx, timeProvider);
         using var launchDeadline = launchCap is null
             ? null
             : CancellationTokenSource.CreateLinkedTokenSource(ct, launchCap.Token);

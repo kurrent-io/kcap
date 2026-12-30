@@ -2,12 +2,15 @@ using System.Text.Json;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Core.Harness.Claude;
+using Capacitor.Cli.Core.History;
 using Capacitor.Cli.Core.Http;
 using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Daemon.Pty;
 using Capacitor.Cli.Daemon.Services;
 using Capacitor.Cli.Daemon.Tests.Unit.Pty;
 using Capacitor.Cli.Recording;
+using Capacitor.Cli.Recording.History;
+using Capacitor.Cli.Sqlite.History;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Capacitor.Cli.Daemon.Tests.Unit.Services;
@@ -520,6 +523,108 @@ public class AgentOrchestratorRecordingTests {
         var ack = AckOf(await AnswerAsync(stream => f.Orch.HandleLocalDisableSessionAsync(Moved, stream, CancellationToken.None)));
 
         await Assert.That(ack.MarkFailed).IsTrue();
+    }
+
+    /// <summary>The command deletes under its own config directory, which this daemon needn't share.</summary>
+    [Test]
+    public async Task The_disable_frame_deletes_the_history_this_daemon_keeps() {
+        await using var f = new Fixture(Tmp, new StartingFactory());
+        var identity = new HistoryIdentity("default", f.Config.ServerUrl, "GitHubApp:1");
+        var path     = Tmp.CreateFile("kept.jsonl", $$$$"""{"type":"user","uuid":"{{{{Guid.NewGuid()}}}}","timestamp":"2026-09-04T10:00:00Z","message":{"role":"user","content":"keep this"}}""" + "\n");
+        using var history = new LocalHistory(f.Config.ConfigRoot, () => Task.FromResult<HistoryIdentity?>(identity), new(f.Config.Store), file => new SqliteSessionHistory(file, TimeProvider.System));
+        using var stop    = new CancellationTokenSource();
+        var keeping = history.KeepAsync(
+            new RecordingSource(Moved, null, path, "claude", null), new NoStamps(), TimeProvider.System,
+            new CapacitorServer(f.Config.ServerUrl, f.Config.ConfigRoot, Resolutions.None(f.Config.ConfigRoot)), _ => { }, () => true, stop.Token);
+        var store = new SqliteSessionHistory(new HistoryLocation(f.Config.ConfigRoot).Database(identity), TimeProvider.System);
+        using var disposing = store as IDisposable;
+        await WaitHarness.PollUntilAsync(async () => await store.ReadAsync(Moved, 0, CancellationToken.None).AnyAsync(), "history to be kept");
+
+        var ack = AckOf(await AnswerAsync(stream => f.Orch.HandleLocalDisableSessionAsync(Moved, stream, CancellationToken.None)));
+        await stop.CancelAsync();
+        await keeping;
+
+        await Assert.That(ack.HistoryLeft).IsFalse();
+        await Assert.That(await store.ReadAsync(Moved, 0, CancellationToken.None).AnyAsync()).IsFalse();
+    }
+
+    [Test]
+    public async Task The_disable_frame_says_when_history_could_not_be_deleted() {
+        await using var f = new Fixture(Tmp, new StartingFactory());
+        var database = new HistoryLocation(f.Config.ConfigRoot).Database(new("default", f.Config.ServerUrl, "GitHubApp:1"));
+        Directory.CreateDirectory(Path.GetDirectoryName(database)!);
+        await File.WriteAllTextAsync(database, new string('x', 8192));
+
+        var ack = AckOf(await AnswerAsync(stream => f.Orch.HandleLocalDisableSessionAsync(Moved, stream, CancellationToken.None)));
+
+        await Assert.That(ack.HistoryLeft).IsTrue();
+    }
+
+    /// <summary>The command stops waiting before a slow deletion ends, and then could not tell that the recording stopped.</summary>
+    [Test]
+    public async Task The_disable_frame_is_answered_while_the_history_is_still_being_deleted() {
+        await using var f = new Fixture(Tmp, new StartingFactory());
+        var reports = new HistoryLocation(f.Config.ConfigRoot).BlockedDirectory;
+        var report  = Path.Combine(reports, "claude.json");
+        Directory.CreateDirectory(reports);
+        await File.WriteAllTextAsync(report, $$"""{"vendor":"claude","session_id":"{{Moved}}","agent_id":"","reason":"StorageFull","detail":"","since":"2026-09-04T10:00:00Z"}""");
+
+        DisableSessionAckDto ack;
+
+        using (f.Config.ConfigRoot.AcquireLock("history-blocked"))
+            ack = AckOf(await AnswerAsync(stream => f.Orch.HandleLocalDisableSessionAsync(Moved, stream, CancellationToken.None)));
+
+        await Assert.That(ack.HistoryLeft).IsTrue();
+        await WaitHarness.PollUntilAsync(() => !File.Exists(report));
+    }
+
+    /// <summary>A daemon can exit before a deletion it started is over, and the person was only told that some may be
+    /// left.</summary>
+    [Test]
+    public async Task A_history_deletion_cut_short_is_finished_at_the_next_boot() {
+        await using var f = new Fixture(Tmp, new StartingFactory());
+        var reports = new HistoryLocation(f.Config.ConfigRoot).BlockedDirectory;
+        var report  = Path.Combine(reports, "claude.json");
+        var store   = new HistoryLocation(f.Config.ConfigRoot).Database(new("default", f.Config.ServerUrl, "GitHubApp:1"));
+        Directory.CreateDirectory(reports);
+        await File.WriteAllTextAsync(report, $$"""{"vendor":"claude","session_id":"{{Moved}}","agent_id":"","reason":"StorageFull","detail":"","since":"2026-09-04T10:00:00Z"}""");
+        Directory.CreateDirectory(Path.GetDirectoryName(store)!);
+        await File.WriteAllTextAsync(store, "");
+
+        // Stands for the exit: nothing after the store is reached.
+        await Assert.That(async () => await LocalHistory.DeleteAsync(f.Config.ConfigRoot, Moved, _ => throw new OperationCanceledException(), CancellationToken.None))
+            .Throws<OperationCanceledException>();
+        await Assert.That(File.Exists(report)).IsTrue();
+
+        await f.Orch.ResumeOnBootAsync(CancellationToken.None).WithinDeadlineAsync("the boot");
+
+        await WaitHarness.PollUntilAsync(() => !File.Exists(report));
+    }
+
+    /// <summary>Stopping the recording comes first and can take seconds, and an exit within them must not lose the deletion.</summary>
+    [Test]
+    public async Task A_disable_is_noted_for_the_next_boot_before_the_recording_has_stopped() {
+        await using var f = new Fixture(Tmp, new StartingFactory());
+        var location = new HistoryLocation(f.Config.ConfigRoot);
+        Directory.CreateDirectory(location.Root);
+        var transcript = Tmp.CreateFile("moved.jsonl", "");
+        await f.Recorder.TryRecordAsync(new RecordedSource("live", Moved, null, transcript, "claude", null, SkipTitle: false), CancellationToken.None);
+        f.Transport.SilenceAnswer = new TaskCompletionSource<bool>().Task;
+        using var cut = new CancellationTokenSource();
+        await cut.CancelAsync();
+
+        await Assert.That(async () => await f.Orch.HandleLocalDisableSessionAsync(Moved, Stream.Null, cut.Token)).Throws<OperationCanceledException>();
+
+        await Assert.That(File.Exists(Path.Combine(location.DeletingDirectory, SessionIds.Canonical(Moved)!))).IsTrue();
+    }
+
+    [Test]
+    public async Task The_disable_frame_marks_an_opencode_session() {
+        await using var f = new Fixture(Tmp, new StartingFactory());
+
+        await AnswerAsync(stream => f.Orch.HandleLocalDisableSessionAsync("ses_1f0c2a9b7ffeQx3LkPzR8vTnWm", stream, CancellationToken.None));
+
+        await Assert.That(DisabledSessions.IsDisabledByPerson("ses_1f0c2a9b7ffeQx3LkPzR8vTnWm", f.Config.ConfigRoot)).IsTrue();
     }
 
     /// <summary>The frame comes from any local process, and an id that isn't a session would put the marker's file

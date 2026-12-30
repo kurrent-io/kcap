@@ -1,5 +1,6 @@
 using System.Reactive.Linq;
 using Avalonia.Threading;
+using Capacitor.App.Tests.Unit.Services;
 using Capacitor.App.Services;
 using Capacitor.App.ViewModels;
 using Capacitor.Cli.Core;
@@ -157,7 +158,7 @@ public class SettingsWindowsServiceTests {
     /// it cannot run while one does.</summary>
     [Test]
     public Task The_move_waits_for_a_background_intelligence_save() => AvaloniaSession.RunOnUiAsync(async () => {
-        var cli = new Capacitor.App.Tests.Unit.Services.FakeKcapCli();
+        var cli = new FakeKcapCli();
         var server = new Cli.Core.Setup.Intelligence.IntelligenceSettings("none", null, null, null, true, false, 300, false, []);
         cli.IntelligenceStatusBehavior = () => Task.FromResult<Cli.Core.Setup.Intelligence.IntelligenceSettingsOutcome>(
             new Cli.Core.Setup.Intelligence.IntelligenceSettingsOutcome.Read(server));

@@ -10,13 +10,13 @@ public static class SetupLocation {
 
     public const string HarnessesSettings = "Settings → Harnesses";
 
-    public static string NoneFoundTail { get; } = $". Install one later and connect it in {HarnessesSettings}";
+    public static string NoneFoundTail => $". Install one later and connect it in {HarnessesSettings}";
 
-    public static string ConnectLaterNote { get; } = $"You can connect coding tools later in {HarnessesSettings}.";
+    public static string ConnectLaterNote => $"You can connect coding tools later in {HarnessesSettings}.";
 
     public static string NothingSelectedNote { get; } = $"No new connections selected. {ConnectLaterNote}";
 
-    public static string DisconnectLaterNote { get; } = $"These connection choices are saved. You can turn a harness off later in {HarnessesSettings}.";
+    public static string DisconnectLaterNote => $"These connection choices are saved. You can turn a harness off later in {HarnessesSettings}.";
 
     public static string ReopenAnytimeNote { get; } = $"You can reopen setup anytime from {Path}.";
 

@@ -40,7 +40,7 @@ public class PollingServiceVerifyTests {
         public Func<bool> DaemonAnswered = () => true;
         public bool PutBackFails;
         public bool CaptureFails;
-        public IUnitCapture? Captured;   // what a capture hands back, once
+        IUnitCapture? Captured;   // what a capture hands back, once
 
         public bool RestoresUnits => true;
 

@@ -11,9 +11,7 @@ public static class GrokHooksInstaller {
     public const string HookCommand    = "kcap hook --grok";
     public const string MarkerFileName = ".kcap-hooks-version";
 
-    /// <summary>Start records the session and starts the watcher; Stop restarts a watcher that died. The
-    /// watcher ends the session once Grok exits, which a 1.5 s session-end hook could not wait for.</summary>
-    public static readonly string[] Events = ["SessionStart", "Stop"];
+    public static readonly string[] Events = ["SessionStart", "Stop", "SessionEnd"];
 
     /// <summary>Seconds; Grok's default of 5 is too short for the session-start post.</summary>
     const int TimeoutSeconds = 30;

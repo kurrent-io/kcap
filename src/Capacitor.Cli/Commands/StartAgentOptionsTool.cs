@@ -123,7 +123,7 @@ static class StartAgentOptionsTool {
             (null, _) or (_, null) => "agent slots not reported",
             // A daemon configured with 0 runs any number of agents.
             (0, var a)             => $"{a} agents running, no limit",
-            (var m, var a)         => a >= m ? $"at capacity ({a} of {m} agent slots in use)" : $"{a} of {m} agent slots in use"
+            var (m, a)         => a >= m ? $"at capacity ({a} of {m} agent slots in use)" : $"{a} of {m} agent slots in use"
         });
 
         line.Append("; harnesses: ").Append(daemon.Arr("supported_vendors") is { } vendors

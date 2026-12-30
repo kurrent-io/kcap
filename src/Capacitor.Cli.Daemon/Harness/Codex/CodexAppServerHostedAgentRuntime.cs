@@ -356,7 +356,7 @@ internal sealed partial class CodexAppServerHostedAgentRuntime : IHostedAgentRun
         connection.OnNotification  += HandleNotification;
         // A launch that raises approvals forwards requestApproval to the user; one under never keeps
         // declining, since a request there is a protocol violation, not a prompt.
-        connection.OnServerRequest  = _approvalBridge is { } bridge ? bridge.HandleAsync : DeclineServerRequestAsync;
+        connection.OnServerRequest  = _approvalBridge is not null ? _approvalBridge.HandleAsync : DeclineServerRequestAsync;
 
         _childCts = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token);
         _runLoop  = RunConnectionAsync(connection, _childCts.Token);

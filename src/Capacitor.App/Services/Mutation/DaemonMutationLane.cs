@@ -47,11 +47,13 @@ public sealed class DaemonMutationLane : IAsyncDisposable {
     // source itself is disposed, but a token value obtained earlier stays safely readable/storable.
     readonly CancellationToken _lifetimeToken;
 
-    readonly object _gate = new();
+    readonly Lock _gate = new();
     ActionSlot? _owned;
     readonly List<ActionSlot> _queue = [];
     readonly HashSet<string> _retiredServiceIds = new(StringComparer.Ordinal);
     bool _restartRequired;
+    // Set once the daemon was stopped for a quit: a start still queued, or admitted late, would undo it.
+    bool _stoppedForQuit;
     TaskCompletionSource _quiescent = CompletedSignal();
     bool _disposed;
 
@@ -256,7 +258,8 @@ public sealed class DaemonMutationLane : IAsyncDisposable {
 
         // Detach BEFORE resolving the outcome below: closes the window where a fresh RunAsync for
         // the SAME request could coalesce onto a slot whose result is already decided.
-        var next = DetachAndAdmitNext(slot, latches);
+        var next = DetachAndAdmitNext(slot, latches,
+            stoppedForQuit: slot.Request.Verb == MutationVerb.StopForQuit && outcome is MutationOutcome.Succeeded);
 
         if (outcome is not null) Deliver(slot, outcome);
         else if (cancelled is not null) DeliverCancelled(slot, cancelled);
@@ -267,12 +270,13 @@ public sealed class DaemonMutationLane : IAsyncDisposable {
         if (next is not null) StartAction(next);
     }
 
-    // The latch is set in the same critical section that detaches the switch, so no request can coalesce onto
-    // its finished slot after the latch.
-    ActionSlot? DetachAndAdmitNext(ActionSlot finished, bool latchRestart = false) {
+    // The latches are set in the same critical section that detaches the finished action, so no request can coalesce
+    // onto its slot or start behind it unseen.
+    ActionSlot? DetachAndAdmitNext(ActionSlot finished, bool latchRestart = false, bool stoppedForQuit = false) {
         ActionSlot? next = null;
         lock (_gate) {
             if (latchRestart) _restartRequired = true;
+            if (stoppedForQuit) _stoppedForQuit = true;
             Debug.Assert(ReferenceEquals(_owned, finished), "DetachAndAdmitNext: the finishing action must still be the owned slot.");
             _owned = null;
             if (_queue.Count > 0) {
@@ -327,10 +331,16 @@ public sealed class DaemonMutationLane : IAsyncDisposable {
     async Task<MutationOutcome> ExecuteBodyAsync(
             MutationRequest request, Func<CancellationToken, Task<MutationOutcome>> body, CancellationToken ct) {
         ct.ThrowIfCancellationRequested();
+        ThrowIfStoppedForQuit();
         if (RestartRequired) return ProfileSwitchedRefusal();
         if (IsRetired(request.DaemonName))
             return new MutationOutcome.Refused("daemon_renamed_restart_app", RecoverySurface.Attention);
         return await body(ct).ConfigureAwait(false);
+    }
+
+    // Cancelled rather than refused: the app is quitting, so there is nobody to show an outcome to.
+    void ThrowIfStoppedForQuit() {
+        lock (_gate) if (_stoppedForQuit) throw new OperationCanceledException("The daemon was stopped for the app to quit.");
     }
 
     static MutationOutcome ProfileSwitchedRefusal() => new MutationOutcome.Refused("profile_switched_restart_app", RecoverySurface.Attention);
@@ -343,6 +353,7 @@ public sealed class DaemonMutationLane : IAsyncDisposable {
     async Task<MutationOutcome> ExecuteVerbAsync(ActionSlot slot, CancellationToken ct) {
         var request = slot.Request;
         ct.ThrowIfCancellationRequested(); // a disposed lane's cancelled token must stop admission before any spawn
+        ThrowIfStoppedForQuit();
 
         if (RestartRequired) return ProfileSwitchedRefusal();
 
@@ -743,7 +754,7 @@ public sealed class DaemonMutationLane : IAsyncDisposable {
 
     // The executor's synthetic refusal never spawned the CLI; any other result came from a CLI that may have written.
     static ActivationEvidence ActivationEvidenceOf(MutationRequest request, ProcessResult result) {
-        if (!result.TimedOut && result.ExitCode == VerifyExitCodes.RetireRefused && result.Stdout.Length == 0
+        if (result is { TimedOut: false, ExitCode: VerifyExitCodes.RetireRefused, Stdout.Length: 0 }
             && result.Stderr.Trim() == KcapCli.CliUnsupportedLine)
             return ActivationEvidence.NotActivated;
         foreach (var line in result.Stdout.Split('\n')) {

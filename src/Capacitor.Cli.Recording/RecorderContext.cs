@@ -1,4 +1,5 @@
 using Capacitor.Cli.Core.Http;
+using Capacitor.Cli.Recording.History;
 
 namespace Capacitor.Cli.Recording;
 
@@ -9,4 +10,7 @@ namespace Capacitor.Cli.Recording;
 /// <param name="Log">Where it logs: a recorder never touches the console, because it may not own the process.</param>
 /// <param name="Beat">Called at least once a loop, and before each long wait, so its host can tell a wedged
 /// loop from a quiet one.</param>
-public sealed record RecorderContext(CapacitorServer Server, IRecorderHousekeeping Housekeeping, TimeProvider RedactionClock, Action<string> Log, Action Beat);
+public sealed record RecorderContext(CapacitorServer Server, IRecorderHousekeeping Housekeeping, TimeProvider RedactionClock, Action<string> Log, Action Beat) {
+    /// <summary>Where the recorder also keeps the session's history on this machine, beside sending it. Null keeps none.</summary>
+    public LocalHistory? History { get; init; }
+}

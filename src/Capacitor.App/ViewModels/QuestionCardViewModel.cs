@@ -221,7 +221,7 @@ public sealed class QuestionCardViewModel : PendingCardViewModel {
         foreach (var q in Questions) {
             var step = HasReview ? Steps[q.Index] : null;
             Disposables.Add(q.Answered.Subscribe(answered => {
-                if (step is not null) step.IsAnswered = answered;
+                step?.IsAnswered = answered;
                 if (q.Index == _currentIndex) UpdateNavigation();
             }));
         }

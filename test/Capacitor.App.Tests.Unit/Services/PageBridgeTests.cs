@@ -28,6 +28,7 @@ public class PageBridgeTests {
         public FakePageContentSource Source { get; } = new();
         public FakeTimeProvider Time { get; } = new();
         public List<JsonObject> Posts { get; } = [];
+        public List<JsonElement> Staged { get; } = [];
         public int SignedOutRaised;
         PageBridge? _bridge;
 
@@ -35,12 +36,18 @@ public class PageBridgeTests {
             _bridge = new PageBridge(Source, Page(), Version, access, Nonce, json => {
                 lock (Posts) Posts.Add(JsonNode.Parse(json)!.AsObject());
                 return Task.CompletedTask;
-            }, () => Interlocked.Increment(ref SignedOutRaised), Time);
+            }, Staged.Add, () => Interlocked.Increment(ref SignedOutRaised), Time);
             if (start) _bridge.Start();
             return _bridge;
         }
 
         public Task Send(string data) => _bridge!.OnNativeMessageAsync(Wrap(data));
+
+        /// A submit from the page that the viewer then confirms.
+        public async Task SubmitConfirmed(string data) {
+            await Send(data);
+            await _bridge!.SendAnswerAsync(Staged[^1]);
+        }
 
         public async Task Tick() {
             Time.Advance(PageBridge.PollInterval);
@@ -183,7 +190,7 @@ public class PageBridgeTests {
 
         await h.Send("""{"kcap":"v1","type":"ready"}""");
         await h.Send("""{"kcap":"v1","type":"refresh"}""");
-        await h.Send("""{"kcap":"v1","type":"submit","payload":{"a":1}}""");
+        await h.SubmitConfirmed("""{"kcap":"v1","type":"submit","payload":{"a":1}}""");
         h.Time.Advance(TimeSpan.FromMinutes(1));
 
         await Assert.That(h.Calls()).IsEquivalentTo(new[] { "mine", "submit" }, TUnit.Assertions.Enums.CollectionOrdering.Matching);
@@ -269,7 +276,7 @@ public class PageBridgeTests {
         h.Bridge(PageResultsAccess.Hidden);
 
         await h.Send("""{"kcap":"v1","type":"ready"}""");
-        await h.Send("""{"kcap":"v1","type":"submit","payload":{"a":1}}""");
+        await h.SubmitConfirmed("""{"kcap":"v1","type":"submit","payload":{"a":1}}""");
 
         await Assert.That(h.Calls()).IsEquivalentTo(new[] { "mine", "submit" }, TUnit.Assertions.Enums.CollectionOrdering.Matching);
         await Assert.That(h.Types()).IsEquivalentTo(new[] { "ack" });
@@ -345,6 +352,33 @@ public class PageBridgeTests {
     }
 
     [Test]
+    public async Task A_submit_posts_nothing_until_it_is_confirmed() {
+        await using var h = new Harness();
+        h.Bridge(PageResultsAccess.Hidden);
+
+        await h.Send("""{"kcap":"v1","type":"submit","payload":{"choice":"b"}}""");
+
+        await Assert.That(h.Staged.Single().GetRawText()).IsEqualTo("""{"choice":"b"}""");
+        await Assert.That(h.Source.BridgeRequested).IsEmpty();
+        await Assert.That(h.Posts).IsEmpty();
+    }
+
+    [Test]
+    public async Task A_discarded_answer_is_acked_as_refused_and_never_posted() {
+        await using var h = new Harness();
+        var bridge = h.Bridge(PageResultsAccess.Hidden);
+        await h.Send("""{"kcap":"v1","type":"submit","payload":{"choice":"b"}}""");
+
+        await bridge.DiscardAnswerAsync();
+
+        var ack = h.Posts.Single();
+        await Assert.That((string)ack["type"]!).IsEqualTo("ack");
+        await Assert.That((bool)ack["accepted"]!).IsFalse();
+        await Assert.That((string)ack["error"]!).IsEqualTo("You chose not to send this answer.");
+        await Assert.That(h.Source.BridgeRequested).IsEmpty();
+    }
+
+    [Test]
     public async Task An_accepted_submit_acks_and_pushes_fresh_results() {
         await using var h = new Harness();
         h.Source.EnqueueReply("submit", Reply(201, """{"response_id":"r1"}"""));
@@ -352,7 +386,7 @@ public class PageBridgeTests {
         h.Bridge(PageResultsAccess.Visible);
 
         await h.Send("""{"kcap":"v1","type":"refresh"}""");
-        await h.Send("""{"kcap":"v1","type":"submit","payload":{"choice":"b"}}""");
+        await h.SubmitConfirmed("""{"kcap":"v1","type":"submit","payload":{"choice":"b"}}""");
 
         await Assert.That(h.Types()).IsEquivalentTo(new[] { "results", "ack", "results" }, TUnit.Assertions.Enums.CollectionOrdering.Matching);
         var ack = h.Posts[1];
@@ -369,7 +403,7 @@ public class PageBridgeTests {
         await using var h = new Harness();
         h.Bridge(PageResultsAccess.Hidden);
 
-        await h.Send("""{"kcap":"v1","type":"submit"}""");
+        await h.SubmitConfirmed("""{"kcap":"v1","type":"submit"}""");
 
         await Assert.That(h.Source.BridgeRequested[0].Payload!.Value.GetRawText()).IsEqualTo("{}");
     }
@@ -385,7 +419,7 @@ public class PageBridgeTests {
         h.Source.EnqueueReply("submit", Reply(status, body));
         h.Bridge(PageResultsAccess.Visible);
 
-        await h.Send("""{"kcap":"v1","type":"submit","payload":{}}""");
+        await h.SubmitConfirmed("""{"kcap":"v1","type":"submit","payload":{}}""");
 
         await Assert.That(h.Types()).IsEquivalentTo(new[] { "ack" });
         var ack = h.Posts[0];
@@ -401,7 +435,7 @@ public class PageBridgeTests {
         h.Source.EnqueueReply("submit", Reply(0));
         h.Bridge(PageResultsAccess.Hidden);
 
-        await h.Send("""{"kcap":"v1","type":"submit","payload":{}}""");
+        await h.SubmitConfirmed("""{"kcap":"v1","type":"submit","payload":{}}""");
 
         var ack = h.Posts.Single();
         await Assert.That((bool)ack["accepted"]!).IsFalse();
@@ -437,7 +471,7 @@ public class PageBridgeTests {
     public async Task A_throwing_post_does_not_escape_the_message_handler() {
         var source = new FakePageContentSource();
         await using var bridge = new PageBridge(source, Page(), Version, PageResultsAccess.Hidden, Nonce,
-            _ => throw new InvalidOperationException("webview gone"), () => { }, new FakeTimeProvider());
+            _ => throw new InvalidOperationException("webview gone"), _ => { }, () => { }, new FakeTimeProvider());
 
         await bridge.OnNativeMessageAsync(Wrap("""{"kcap":"v1","type":"ready"}"""));
 
@@ -457,7 +491,7 @@ public class PageBridgeTests {
             h.Source.EnqueueReply("results", Reply(200, Results("e1")));
             h.Bridge(PageResultsAccess.Visible);
             await h.Send($$"""{"kcap":"v1","type":"{{type}}"}""");
-            await Assert.That(h.Source.BridgeRequested.Count + h.Posts.Count).IsGreaterThan(0);
+            await Assert.That(h.Source.BridgeRequested.Count + h.Posts.Count + h.Staged.Count).IsGreaterThan(0);
         }
     }
 
@@ -471,8 +505,8 @@ public class PageBridgeTests {
         h.Bridge(PageResultsAccess.Visible);
 
         await h.Send("""{"kcap":"v1","type":"ready"}""");
-        await h.Send("""{"kcap":"v1","type":"submit","payload":{}}""");
-        await h.Send("""{"kcap":"v1","type":"submit","payload":{}}""");
+        await h.SubmitConfirmed("""{"kcap":"v1","type":"submit","payload":{}}""");
+        await h.SubmitConfirmed("""{"kcap":"v1","type":"submit","payload":{}}""");
         await h.Send("""{"kcap":"v1","type":"refresh"}""");
 
         await Assert.That(h.Types().Distinct()).IsEquivalentTo(outbound.Keys);

@@ -89,7 +89,7 @@ public class DetailsFoldTests {
     [Test]
     public async Task A_second_summary_rejects_its_block_and_the_pair() =>
         await Assert.That(Trees.Dump("<details>\n<summary>A</summary>\n<summary>B</summary>\n\n</details>"))
-            .IsEqualTo("doc(html('<details>\\n<summary>A</summary>\\n<summary>B</summary>'),html('</details>'))");
+            .IsEqualTo(@"doc(html('<details>\n<summary>A</summary>\n<summary>B</summary>'),html('</details>'))");
 
     /// A block that closes one pair and opens another that never closes is rejected whole, and
     /// that rejection reaches the pair it closed.

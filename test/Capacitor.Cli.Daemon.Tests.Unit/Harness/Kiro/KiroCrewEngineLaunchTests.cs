@@ -68,9 +68,10 @@ public class KiroCrewEngineLaunchTests {
         current = EngineOf("2.0.0");
         await Assert.That(async () => await factory.StartAsync(Ctx(), CancellationToken.None).WaitAsync(HangGuard)).Throws<AcpHostedAgentRuntime.AcpHandshakeFailedException>();
 
-        foreach (var version in (string[])["1.0.0", "2.0.0"])
+        foreach (var version in (string[])["1.0.0", "2.0.0"]) {
             await Assert.That(await File.ReadAllLinesAsync(Tmp.PathTo(version, "argv")))
                 .IsEquivalentTo(["--experimental-wasm-modules", Tmp.PathTo(version, "acp-server.js"), "--transport=stdio"]);
+        }
     }
 
     /// <summary>A full disk must not stop an agent that Crew's own folder can still run.</summary>
@@ -254,10 +255,10 @@ public class KiroCrewEngineLaunchTests {
 
     [Test]
     public async Task The_advertised_version_is_that_of_the_agent_a_launch_would_run() {
-        await Assert.That(((IHostedAgentRuntimeFactory)Factory(Config(), () => Engine)).AdvertisedCliVersion(_ => null)).IsEqualTo(Engine.Version);
+        await Assert.That(Factory(Config(), () => Engine).AdvertisedCliVersion(_ => null)).IsEqualTo(Engine.Version);
 
         Tmp.CreateExecutable(Path.Combine("bin", OperatingSystem.IsWindows() ? "kiro-cli.exe" : "kiro-cli"), "");
-        await Assert.That(((IHostedAgentRuntimeFactory)Factory(Config(), () => Engine)).AdvertisedCliVersion(_ => "3.13.0")).IsEqualTo("3.13.0");
+        await Assert.That(Factory(Config(), () => Engine).AdvertisedCliVersion(_ => "3.13.0")).IsEqualTo("3.13.0");
     }
 
     bool IsInside(JsonElement? p) =>

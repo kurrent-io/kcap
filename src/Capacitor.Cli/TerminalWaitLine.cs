@@ -32,7 +32,7 @@ sealed class TerminalWaitLine(bool tty, TimeProvider time, TextWriter? control =
 
     readonly Func<int?> _measure = measure ?? Measure;
 
-    readonly object _gate = new();
+    readonly Lock _gate = new();
 
     ITimer? _timer;
     string? _text;

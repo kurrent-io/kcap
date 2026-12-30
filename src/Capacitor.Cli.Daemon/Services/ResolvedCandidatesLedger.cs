@@ -17,7 +17,7 @@ namespace Capacitor.Cli.Daemon.Services;
 internal sealed partial class ResolvedCandidatesLedger {
     readonly string _path;
     readonly ILogger _logger;
-    readonly object _lock = new();
+    readonly Lock _lock = new();
     readonly Dictionary<(string AgentId, string OldEpoch), ResolvedStartupCandidate> _entries = new();
     long _nextGeneration = 1;
 

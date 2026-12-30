@@ -51,7 +51,7 @@ public static class KcapMcpRegistry {
     public static KcapMcpServerDescriptor? Resolve(string? name) {
         if (string.IsNullOrWhiteSpace(name)) return null;
 
-        return Entries.TryGetValue(name.Trim(), out var d) ? d : null;
+        return Entries.GetValueOrDefault(name.Trim());
     }
 
     // ── Unattended review-flow reviewer auto-approval ──────────────────────────────────

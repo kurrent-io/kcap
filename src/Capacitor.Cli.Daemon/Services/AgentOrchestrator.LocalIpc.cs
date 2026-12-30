@@ -1,3 +1,4 @@
+using Capacitor.Cli.Sqlite.History;
 using System.Collections.Frozen;
 using System.Text;
 using System.Text.Json;
@@ -12,6 +13,7 @@ using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Core.Resume;
 using Capacitor.Cli.Daemon.Harness.Claude;
 using Capacitor.Cli.Daemon.Harness.Cursor;
+using Capacitor.Cli.Recording.History;
 using Microsoft.Extensions.Logging;
 
 namespace Capacitor.Cli.Daemon.Services;
@@ -196,6 +198,7 @@ internal partial class AgentOrchestrator {
                 LiveSubagents: a.ActivityClock.LiveSubagents is { } live ? (a.Status == "Running" ? live : 0) : null,
                 UsageLimit: a.Status == "Running" ? a.UsageLimit : null,
                 TerminalDialog: a.Status == "Running" ? a.TerminalDialog : null,
+                SignInRequired: a.Status == "Running" && a.SignInRequired,
                 WorkingSince: a is { Status: "Running", ActivityClock.WorkingFor: { } working }
                     ? (_time.GetUtcNow() - working).UtcDateTime : null,
                 AccountDirectory: a.Account?.Directory, AccountId: a.Account?.AccountId, AccountLabel: CurrentAccountLabel(a.Account?.AccountId, a.Account?.Label),
@@ -1003,24 +1006,29 @@ internal partial class AgentOrchestrator {
         // Where this daemon reads it, which a daemon under another config directory doesn't share: a restart would otherwise
         // pick the session up again. The id names a file, and any local process can send the frame.
         var markFailed = false;
+        var isSession  = SessionIds.TryFileName(sessionId, out var session);
 
-        if (Guid.TryParse(sessionId, out var guid) && guid.ToString("N") is var session) {
+        if (isSession) {
             try {
                 DisabledSessions.Mark(session, _config.ConfigRoot);
             } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
                 LogDisableMarkFailed(ex, session);
                 markFailed = true;
             }
+
+            LocalHistory.NoteDeletion(_config.ConfigRoot, session);
         }
 
         var outcome = _recorder is { } recorder ? await recorder.DisableSessionAsync(sessionId, ct) : RecordingDisable.NotHeld;
+
+        var historyLeft = isSession && !await DeleteHistoryAsync(session);
 
         var answer = new DisableSessionAckDto(outcome switch {
             RecordingDisable.Stopped       => RecordingIpc.Stopped,
             RecordingDisable.SendInFlight  => RecordingIpc.SendInFlight,
             RecordingDisable.StillStopping => RecordingIpc.StillStopping,
             _                              => RecordingIpc.NotHeld,
-        }, HostsLiveOutput(sessionId), _config.ServerUrl, markFailed);
+        }, HostsLiveOutput(sessionId), _config.ServerUrl, HistoryLeft: historyLeft, MarkFailed: markFailed);
 
         try {
             await FrameCodec.WriteAsync(stream, LocalFrame.DisableSessionAck(JsonSerializer.Serialize(answer, RecordingIpcJsonContext.Default.DisableSessionAckDto)), ct);
@@ -1028,6 +1036,39 @@ internal partial class AgentOrchestrator {
             // The command's budget ran out first.
         }
     }
+
+    /// <summary>How long a disable waits for the history to go. With <see cref="DaemonRecorder.DisableBound"/> it stays within
+    /// what the command waits, or how the recording stopped would go unsaid.</summary>
+    static readonly TimeSpan HistoryDeleteBound = TimeSpan.FromSeconds(2);
+
+    /// <summary>Whether or not this daemon keeps history now: what is there can be from a run that did. A deletion that
+    /// outlasts <see cref="HistoryDeleteBound"/> goes on, and one the daemon's exit cuts short is finished by the next boot.</summary>
+    /// <returns>False when some of it is, or may still be, there.</returns>
+    async Task<bool> DeleteHistoryAsync(string session) {
+        // Off this thread, because waiting for a store or a lock can block it.
+        var deleting = Task.Run(async () => {
+            var left = await LocalHistory.DeleteAsync(_config.ConfigRoot, session, path => new SqliteSessionHistory(path, _time), CancellationToken.None);
+            if (left is not null) LogDisableHistoryLeft(session, left);
+
+            return left is null;
+        });
+
+        try {
+            return await deleting.WaitAsync(HistoryDeleteBound, _time);
+        } catch (TimeoutException) {
+            return false;
+        }
+    }
+
+    /// <summary>Finishes what a disable began and an exit cut short. Beside the boot, which a store can hold up. Never throws.</summary>
+    Task FinishHistoryDeletionsAsync() => Task.Run(async () => {
+        try {
+            foreach (var (session, reason) in await LocalHistory.FinishDeletionsAsync(_config.ConfigRoot, path => new SqliteSessionHistory(path, _time), CancellationToken.None))
+                LogDisableHistoryLeft(session, reason);
+        } catch (Exception ex) {
+            LogHistoryDeletionsUnfinished(ex);
+        }
+    });
 
     // A disable leaves a live agent's output going, whichever runtime carries it, so the person has to be told: a PTY's
     // terminal mirror, or an ACP agent's transcript, whose forwarder starts at the bind and sends what came before it.
@@ -1266,4 +1307,10 @@ internal partial class AgentOrchestrator {
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Disable: session {SessionId} could not be marked where this daemon reads it")]
     partial void LogDisableMarkFailed(Exception ex, string sessionId);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Disable: this daemon may still hold local history of session {SessionId}: {Reason}")]
+    partial void LogDisableHistoryLeft(string sessionId, string reason);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The history deletions an earlier run left could not be finished")]
+    partial void LogHistoryDeletionsUnfinished(Exception ex);
 }

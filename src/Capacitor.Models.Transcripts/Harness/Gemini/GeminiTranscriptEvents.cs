@@ -135,8 +135,7 @@ public sealed class GeminiTranscriptEvents : ITranscriptProjection {
         if (thoughts is not null) usage.ReasoningTokens = thoughts.Value;
         if (model is not null) usage.Model              = model;
         if (tool is > 0) {
-            usage.AdditionalCounts = new Struct();
-            usage.AdditionalCounts.Fields["tool_use_prompt_tokens"] = Value.ForNumber(tool.Value);
+            usage.AdditionalCounts = new Struct { Fields = { ["tool_use_prompt_tokens"] = Value.ForNumber(tool.Value) } };
         }
         return usage;
     }

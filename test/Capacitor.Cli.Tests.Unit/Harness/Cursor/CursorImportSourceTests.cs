@@ -2267,7 +2267,7 @@ public class CursorImportSourceTests {
         await Assert.That((int)lineNumbers[0]!).IsEqualTo(1);
     }
 
-    [Test, RunOn(OS.MacOs | OS.Windows)]
+    [Test, RunOn(OS.MacOS | OS.Windows)]
     public async Task discover_cwd_filter_matches_case_insensitively_on_macos_and_windows() {
         // cwd comparison must be case-insensitive where the filesystem is; Linux keeps Ordinal.
         using var fx = new ProjectsDirFixture();

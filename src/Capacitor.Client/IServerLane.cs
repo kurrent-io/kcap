@@ -1,4 +1,6 @@
+using Capacitor.Cli.Core.Files;
 using Capacitor.Cli.Core.Http;
+using Capacitor.Cli.Core.LocalIpc;
 using Eventuous.SignalR;
 
 namespace Capacitor.Client;
@@ -70,13 +72,13 @@ public interface IServerLane {
         (await SendUserInputAsync(agentId, text, [], ct).ConfigureAwait(false), null);
     /// Asks the daemon running an agent, or the one named to start it, which commands it has. Null when the lane has no
     /// live connection or the call failed.
-    Task<Capacitor.Cli.Core.LocalIpc.CommandsQueryReplyDto?> QueryCommandsAsync(Capacitor.Cli.Core.LocalIpc.CommandsQueryDto query, CancellationToken ct) =>
-        Task.FromResult<Capacitor.Cli.Core.LocalIpc.CommandsQueryReplyDto?>(null);
+    Task<CommandsQueryReplyDto?> QueryCommandsAsync(CommandsQueryDto query, CancellationToken ct) =>
+        Task.FromResult<CommandsQueryReplyDto?>(null);
 
     /// Asks the daemon running an agent, or the one named to start it, for the files a message can mention. Null when the
     /// lane has no live connection or the call failed.
-    Task<Capacitor.Cli.Core.Files.FileSearchResult?> QueryFilesAsync(Capacitor.Cli.Core.LocalIpc.FilesQueryDto query, CancellationToken ct) =>
-        Task.FromResult<Capacitor.Cli.Core.Files.FileSearchResult?>(null);
+    Task<FileSearchResult?> QueryFilesAsync(FilesQueryDto query, CancellationToken ct) =>
+        Task.FromResult<FileSearchResult?>(null);
     Task<HubCallOutcome> DiscardQueuedInputAsync(string agentId, Guid dispatchId, CancellationToken ct);
     Task<HubCallOutcome> SendSpecialKeyAsync(string agentId, string key, CancellationToken ct);
     Task<HubCallOutcome> SendTerminalInputAsync(string agentId, byte[] data, CancellationToken ct);

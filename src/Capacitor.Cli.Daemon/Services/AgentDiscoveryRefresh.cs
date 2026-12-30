@@ -5,7 +5,7 @@ namespace Capacitor.Cli.Daemon.Services;
 
 /// <summary>Polls agent discovery and refreshes the terminal PATH where supported.</summary>
 internal sealed class AgentDiscoveryRefresh(
-        AgentPathEnvironment? environment, AgentOrchestrator orchestrator,
+        IAgentPathEnvironment? environment, AgentOrchestrator orchestrator,
         TimeProvider time, ILogger<AgentDiscoveryRefresh> logger) : BackgroundService {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken) {
         using var timer = new PeriodicTimer(TimeSpan.FromMinutes(1), time);

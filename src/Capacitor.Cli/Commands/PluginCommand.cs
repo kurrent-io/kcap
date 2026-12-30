@@ -48,6 +48,8 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
         var exit = args[1] switch {
             "install" => await Install(args),
             "remove"  => await Remove(args),
+            "install-recording" when RecordingTarget(args) => await Install(args),
+            "remove-recording" when RecordingTarget(args)  => await Remove(args),
             _         => PrintUsage()
         };
         return args.Contains("--strict-refresh") && _refreshFailed ? 1 : exit;
@@ -99,13 +101,12 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
 
     const string ToolsOnlyFlag = "--tools-only";
 
+    static bool RecordingTarget(string[] args) => args is [_, _, "--cursor" or "--grok"];
+
     Task<int> InstallHarness(string[] args) {
         if (args.Contains(ToolsOnlyFlag)) {
             if (args.Contains("--codex"))
                 return RefuseToolsOnlyAsync("Codex", "its hooks and skills install as one unit");
-
-            if (args.Contains("--grok"))
-                return RefuseToolsOnlyAsync("Grok Build", "kcap installs no tools for it; Grok Build loads the ones set up for Claude Code");
 
             if (!ExclusiveTargetFlags.Any(args.Contains))
                 return RefuseToolsOnlyAsync("Claude Code", "its MCP servers and skills ship inside the plugin that records sessions");
@@ -129,7 +130,7 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
     async Task<int> RefuseToolsOnlyAsync(string vendor, string reason) {
         await env.Stderr.WriteLineAsync(
             $"--tools-only is not supported for {vendor}: {reason}. "
-          + "It applies to --cursor, --copilot, --gemini, --kiro, --pi, --opencode, --antigravity, --mistral-vibe and --muse."
+          + "It applies to --cursor, --copilot, --gemini, --kiro, --pi, --opencode, --antigravity, --mistral-vibe, --grok and --muse."
         );
 
         return 1;
@@ -992,12 +993,14 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
             );
         }
 
+        if (args[1] == "install-recording") return 0;
+
         if (!args.Contains("--skip-cursor-mcp"))
             await RegisterCursorMcpServersAsync();
 
         await SharedSkillsAsync(HarnessId.Cursor, args, refreshOnly);
 
-        if (toolsOnly && !refreshOnly) await NoteCaptureSkippedAsync("Cursor");
+        if (toolsOnly && !refreshOnly) await NoteCaptureSkippedAsync(CursorHarness.Name);
 
         return 0;
     }
@@ -1049,9 +1052,8 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
             }
         }
 
-        // Cursor is user-scope only (no --project split like Codex), so the kcap MCP
-        // entries are always unregistered here, independent of whether hooks.json
-        // existed — the two files are unrelated on disk.
+        if (args[1] == "remove-recording") return hooksFailed ? 1 : 0;
+
         var mcpChange = HarnessMcpProjections.Cursor.Unregister(cursor.UserMcpJson, env.Home);
         var mcpFailed = mcpChange == JsonMcpConfigWriter.Change.Failed;
 
@@ -1650,7 +1652,7 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
             if (AgentsSkillsInstaller.IsInstalled(dir))
                 await env.Stdout.WriteLineAsync(
                     $"Agent skills kept ({dir}): still used by {ConsumerNames(release.Remaining)}. "
-                  + $"{HarnessRegistry.LabelOf(vendor)} reads the same shared folder, so it can still load them until the last integration using them is removed.");
+                  + $"{HarnessRegistry.NameOf(vendor)} reads the same shared folder, so it can still load them until the last integration using them is removed.");
 
             return release.Removal;
         }
@@ -1676,9 +1678,9 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
     }
 
     static string ConsumerNames(IEnumerable<string> consumers) =>
-        string.Join(", ", consumers.Select(c => HarnessNames.From(c) is { } id
-            ? HarnessRegistry.LabelOf(id)
-            : c == SharedSkillsConsumers.Explicit ? "the standalone `kcap plugin install --skills`" : c));
+        string.Join(", ", consumers.Select(c => HarnessId.From(c) is { } id
+            ? HarnessRegistry.NameOf(id)
+            : c == SharedSkillsConsumers.Explicit ? "the standalone `kcap plugin install --skills`" : c).Distinct());
 
     /// <summary>
     /// A skills tree only one vendor reads, under that vendor's skip flag: a fresh install with the flag
@@ -2779,29 +2781,49 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
     }
 
     async Task<int> InstallGrok(string[] args) {
-        var hooksPath   = GetArg(args, "--grok-hooks-path") ?? env.Harnesses.Of<GrokHarness>().Paths.KcapHooksJson;
+        var grok        = env.Harnesses.Of<GrokHarness>().Paths;
+        var hooksPath   = GetArg(args, "--grok-hooks-path") ?? grok.KcapHooksJson;
         var refreshOnly = args.Contains("--if-installed");
+        var hooksInstalled = GrokHooksInstaller.IsInstalled(hooksPath);
+        var toolsOnly = ToolsOnly(args, refreshOnly, hooksInstalled);
 
-        if (refreshOnly && !GrokHooksInstaller.IsInstalled(hooksPath)) return 0;
+        var mcpInstalled = GrokConfigToml.OwnsAnything(grok) || GrokKcapMcp.HasLedger(grok);
+        if (refreshOnly && !hooksInstalled && !mcpInstalled) return 0;
 
-        // The hook file names the bare `kcap hook --grok` command, so Grok must find kcap on PATH.
-        if (!refreshOnly && !KcapOnPath) {
+        if (!toolsOnly && !refreshOnly && !KcapOnPath) {
             await env.Stderr.WriteLineAsync(
                 "Cannot install Grok Build hooks: 'kcap' is not on PATH. " + InstallProvenance.NotOnPathHint());
             return 1;
         }
 
-        if (!GrokHooksInstaller.Install(hooksPath)) {
+        if (!toolsOnly && !GrokHooksInstaller.Install(hooksPath)) {
             _refreshFailed = true;
             await env.Stderr.WriteLineAsync($"Could not write Grok Build hooks to {hooksPath}.");
             return refreshOnly ? 0 : 1;
         }
 
-        await env.Stdout.WriteLineAsync(refreshOnly ? $"Grok Build hooks refreshed ({hooksPath})" : $"Grok Build hooks installed ({hooksPath})");
+        if (!toolsOnly)
+            await env.Stdout.WriteLineAsync(refreshOnly ? $"Grok Build hooks refreshed ({hooksPath})" : $"Grok Build hooks installed ({hooksPath})");
 
+        if (args[1] == "install-recording") return 0;
+
+        var mcp = TomlConfigFile.Outcome.Unchanged;
+        if (args.Contains("--skip-grok-mcp")) {
+            if (!refreshOnly) mcp = GrokConfigToml.UnregisterKcapMcpServers(grok);
+        } else if (!refreshOnly || mcpInstalled) {
+            mcp = GrokConfigToml.RegisterKcapMcpServers(grok, env.ResolveMcpBinaryPath);
+        }
+        if (mcp == TomlConfigFile.Outcome.Updated)
+            await env.Stdout.WriteLineAsync($"Grok Build MCP configuration updated ({grok.ConfigToml}).");
+        if (mcp == TomlConfigFile.Outcome.Failed) {
+            await env.Stderr.WriteLineAsync($"Could not update Grok Build MCP servers in {grok.ConfigToml}.");
+            _refreshFailed = true;
+        }
+
+        if (toolsOnly && !refreshOnly) await NoteCaptureSkippedAsync("Grok Build");
         await SharedSkillsAsync(HarnessId.Grok, args, refreshOnly);
 
-        return 0;
+        return mcp == TomlConfigFile.Outcome.Failed && !refreshOnly ? 1 : 0;
     }
 
     async Task<int> RemoveGrok(string[] args) {
@@ -2817,9 +2839,27 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
             hooksFailed = true;
         }
 
+        if (args[1] == "remove-recording") return hooksFailed ? 1 : 0;
+
+        var grok      = env.Harnesses.Of<GrokHarness>().Paths;
+        var mcpFailed = false;
+        switch (GrokConfigToml.UnregisterKcapMcpServers(grok)) {
+            case TomlConfigFile.Outcome.Updated:
+                await env.Stdout.WriteLineAsync($"Grok Build MCP servers removed ({grok.ConfigToml}).");
+                break;
+            case TomlConfigFile.Outcome.Failed:
+                await env.Stderr.WriteLineAsync($"Could not remove Grok Build MCP servers from {grok.ConfigToml}.");
+                mcpFailed = true;
+                break;
+        }
+        if (GrokKcapMcp.Restore(grok) == TomlConfigFile.Outcome.Failed) {
+            await env.Stderr.WriteLineAsync($"Could not restore the Grok Build MCP servers kcap disabled in {grok.ConfigToml}.");
+            mcpFailed = true;
+        }
+
         var skills = await ReleaseSharedSkillsAsync(HarnessId.Grok);
 
-        return hooksFailed || skills.HadErrors ? 1 : 0;
+        return hooksFailed || mcpFailed || skills.HadErrors ? 1 : 0;
     }
 
     async Task<int> InstallVibe(string[] args) {
@@ -3131,6 +3171,7 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
         env.Stderr.WriteLine(
             "Usage: kcap plugin <install|remove> [--project] [--codex|--cursor|--copilot|--gemini|--kiro|--pi|--opencode|--antigravity|--skills] [--tools-only] [--if-installed]"
         );
+        env.Stderr.WriteLine("       kcap plugin <install-recording|remove-recording> <--cursor|--grok>");
 
         return 1;
     }

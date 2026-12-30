@@ -600,7 +600,7 @@ public class SkillsOwnershipRecoveryTests {
         fx.WriteLegacyLedger($$"""
             {"etag":"etag-0",
              "skills":[{"doc_id":"{{alpha.DocId}}","slug":"alpha","version":1,"content_hash":"h",
-                        "path":"{{global.Replace("\\", "\\\\")}}",
+                        "path":"{{global.Replace("\\", @"\\")}}",
                         "file_hash":"{{SkillsMaterializer.FileHash("the global copy")}}"}]}
             """);
 

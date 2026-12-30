@@ -642,7 +642,7 @@ public class AntigravityReviewerLaunchTests {
     /// <summary>On a mac host each turn finds the user's keychains in its private home, which is where agy
     /// keeps its sign-in, and releasing the agent removes the home without touching what the link pointed at.</summary>
     [Test]
-    [RunOn(OS.Linux | OS.MacOs)]
+    [RunOn(OS.Linux | OS.MacOS)]
     public async Task On_a_mac_host_a_turn_signs_in_from_the_user_keychains_and_release_leaves_them() {
         using var user     = new TempDir("kc");
         var       keychain = user.CreateFile(["Library", "Keychains", "login.keychain-db"], "kc");

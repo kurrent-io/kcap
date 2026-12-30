@@ -914,7 +914,7 @@ public class SkillsSyncFlowTests {
     internal static string Rendered(SkillSnapshotItem item) => SkillsRendering.RenderSkillFile(item);
 
     /// <summary>A path inside a JSON string literal — Windows separators are escapes there.</summary>
-    static string JsonPath(string path) => path.Replace("\\", "\\\\");
+    static string JsonPath(string path) => path.Replace("\\", @"\\");
 
     /// <summary>A settled ledger written at <paramref name="anchor"/>, recording the receipt a
     /// completed sync would have — so a run at another anchor has real evidence to weigh.</summary>

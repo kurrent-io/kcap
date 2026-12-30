@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Text;
 using System.Text.Json;
@@ -335,7 +336,7 @@ partial class SessionsCommand(
             _                                    => repo.Hash
         };
 
-    static string Local(DateTimeOffset instant) => instant.ToLocalTime().ToString("yyyy-MM-dd HH:mm");
+    static string Local(DateTimeOffset instant) => instant.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
 
     static int? TerminalWidth() {
         if (Console.IsOutputRedirected) return null;

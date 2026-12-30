@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using Capacitor.Cli.Core;
@@ -47,7 +48,7 @@ class RecapCommand(
         await Console.Out.WriteLineAsync();
 
         foreach (var entry in entries) {
-            var date  = entry.StartedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm");
+            var date  = entry.StartedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
             var title = entry.Title ?? "(untitled)";
             await Console.Out.WriteLineAsync($"## {title}");
             await Console.Out.WriteLineAsync($"*Session {SessionIds.Display(entry.SessionId)} | {date}*");
@@ -351,8 +352,8 @@ class RecapCommand(
     static string FormatTurnTime(JsonElement turn, string prop) =>
         turn.TryGetProperty(prop, out var el)
         && el.ValueKind == JsonValueKind.String
-        && DateTimeOffset.TryParse(el.GetString(), out var dto)
-            ? dto.ToLocalTime().ToString("HH:mm")
+        && DateTimeOffset.TryParse(el.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.None, out var dto)
+            ? dto.ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture)
             : "?";
 
     /// <summary>Distinct tool names for a turn JSON object, in first-seen order.</summary>

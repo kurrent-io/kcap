@@ -2,6 +2,7 @@ using Capacitor.App.Tests.Unit.Services;
 using System.Reactive.Linq;
 using System.Reactive.Subjects;
 using System.Reactive.Threading.Tasks;
+using Capacitor.Cli.Core.Harness;
 using ReactiveUI.Reactive;
 using Avalonia;
 using Avalonia.Automation;
@@ -244,16 +245,16 @@ public class LauncherPaneViewSmokeTests {
             var busy = Find<AppIcon>(window, "BannerBusyIcon")!;
             // The banner Border owns visibility; the text/button stay in the tree.
             var banner = notice.FindAncestorOfType<Border>()!;
-            var before = (banner.IsVisible, signIn.IsVisible);
+            var before = (Banner: banner.IsVisible, SignIn: signIn.IsVisible);
 
             service.SnapshotsSubject.OnNext(FakeDaemonClientService.Snap(connection: "disconnected"));
             Dispatcher.UIThread.RunJobs();
-            var after = (banner.IsVisible, notice.Text, signIn.IsVisible, busy.IsVisible);
+            var after = (Banner: banner.IsVisible, notice.Text, SignIn: signIn.IsVisible, Busy: busy.IsVisible);
 
             window.Close();
             Dispatcher.UIThread.RunJobs();
             vm.Dispose();
-            return (before.Item1, before.Item2, after.Item1, after.Item2, after.Item3, after.Item4);
+            return (before.Banner, before.SignIn, after.Banner, after.Text, after.SignIn, after.Busy);
         });
 
         await Assert.That(noticeBefore).IsFalse();
@@ -1303,7 +1304,7 @@ public class LauncherPaneViewSmokeTests {
             var (vm, service, _, tmp) = Build();
             using var _tmp = tmp;
             string[] vendors = [
-                .. Capacitor.Cli.Core.Harness.HarnessRegistry.Identities.Select(h => h.VendorId),
+                .. HarnessRegistry.Identities.Select(h => h.VendorId),
                 "extra-one", "extra-two", "extra-three", "extra-four",
             ];
             service.SnapshotsSubject.OnNext(FakeDaemonClientService.Snap(supportedVendors: vendors));

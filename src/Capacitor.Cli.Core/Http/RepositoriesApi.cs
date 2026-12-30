@@ -42,7 +42,7 @@ internal sealed class RepositoriesApi(ICapacitorHttpClient http, CapacitorServer
     public async Task<SkillsSnapshotResult> GetSkillsSnapshotAsync(
             string repoHash, string? vendor, string? etag, CancellationToken ct = default) {
         var url = $"{server.Url}/api/repositories/{repoHash}/skills"
-                + (vendor is { } v ? $"?vendor={v}" : "?")
+                + (vendor is not null ? $"?vendor={vendor}" : "?")
                 + (HostPlatform.Normalized is { } platform ? $"&platform={platform}" : "");
 
         using var request = new HttpRequestMessage(HttpMethod.Get, url);

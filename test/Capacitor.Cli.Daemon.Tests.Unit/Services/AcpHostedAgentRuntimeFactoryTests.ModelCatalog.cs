@@ -138,7 +138,7 @@ public partial class AcpHostedAgentRuntimeFactoryTests {
     }
 
     [Test]
-    [RunOn(OS.Linux | OS.MacOs)]
+    [RunOn(OS.Linux | OS.MacOS)]
     public async Task A_vendor_with_a_list_command_is_listed_by_it() {
         using var tmp = new TempDir();
         var reported  = new ReportedModelCatalog(tmp.PathTo("reported"));

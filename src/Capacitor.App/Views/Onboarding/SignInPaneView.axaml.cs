@@ -23,10 +23,10 @@ public partial class SignInPaneView : UserControl {
             var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
             if (clipboard is null) return;
             await clipboard.SetTextAsync(text);
-            if (button is not null) button.Content = "Copied";
+            button?.Content = "Copied";
         } catch (Exception ex) {
             Console.Error.WriteLine($"kcap: clipboard unavailable: {ex.Message}");
-            if (button is not null) button.Content = "Could not copy — try again";
+            button?.Content = "Could not copy — try again";
         }
     }
 }

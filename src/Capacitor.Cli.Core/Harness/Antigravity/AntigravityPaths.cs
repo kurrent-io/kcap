@@ -124,12 +124,12 @@ public sealed class AntigravityPaths(GeminiPaths gemini) {
     /// <c>&lt;root&gt;/brain/&lt;id&gt;/.system_generated/logs/transcript_full.jsonl</c> shape.
     /// </summary>
     public static string? ConversationDbFromTranscript(string transcriptPath) =>
-        RootAndIdFromTranscript(transcriptPath) is (var root, var convId) ? Path.Combine(root, "conversations", $"{convId}.db") : null;
+        RootAndIdFromTranscript(transcriptPath) is var (root, convId) ? Path.Combine(root, "conversations", $"{convId}.db") : null;
 
     /// <summary>The product root's single <c>conversation_summaries.db</c>, keyed by the dashed conversation id
     /// this returns beside it. Null when the path is not a <c>transcript_full.jsonl</c> in the expected shape.</summary>
     public static (string DbPath, string ConversationId)? SummaryDbFromTranscript(string transcriptPath) =>
-        RootAndIdFromTranscript(transcriptPath) is (var root, var convId) ? (Path.Combine(root, "conversation_summaries.db"), convId) : null;
+        RootAndIdFromTranscript(transcriptPath) is var (root, convId) ? (Path.Combine(root, "conversation_summaries.db"), convId) : null;
 
     // Requires exactly <root>/brain/<id>/.system_generated/logs/transcript_full.jsonl, so an unexpected
     // path yields null rather than a guessed location.

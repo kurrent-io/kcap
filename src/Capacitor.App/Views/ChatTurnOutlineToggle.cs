@@ -24,7 +24,7 @@ internal sealed class ChatTurnOutlineToggle : Border {
     protected override AutomationPeer OnCreateAutomationPeer() => new TogglePeer(this);
 
     protected override void OnKeyDown(KeyEventArgs e) {
-        if (e.KeyModifiers == KeyModifiers.None && e.Key is Key.Enter or Key.Space) {
+        if (e is { KeyModifiers: KeyModifiers.None, Key: Key.Enter or Key.Space }) {
             ChangeOutline?.Invoke(!IsOpen);
             e.Handled = true;
         }

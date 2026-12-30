@@ -18,7 +18,7 @@ public class AntigravityModelCatalogTests {
             NullLoggerFactory.Instance, TimeProvider.System, modelList: list);
 
     [Test]
-    [RunOn(OS.Linux | OS.MacOs)]
+    [RunOn(OS.Linux | OS.MacOS)]
     public async Task The_catalog_is_what_agy_models_lists() {
         var agy = Tmp.CreateExecutable("agy",
             "#!/bin/sh\n[ \"$1\" = models ] && printf 'gemini-4-neon-high\\tGemini 4 Neon (High)\\nclaude-opus-5-5-high\\tClaude Opus 5.5 (High)\\n'\n");

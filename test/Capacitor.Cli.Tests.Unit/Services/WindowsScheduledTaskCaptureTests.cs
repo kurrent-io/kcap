@@ -104,7 +104,7 @@ public class WindowsScheduledTaskCaptureTests {
     public async Task A_task_kcap_did_not_write_is_not_captured() {
         Install(Old);
 
-        var manager = Manager("""<Task><Actions><Exec><Command>other.exe</Command><Arguments>/x</Arguments></Exec></Actions></Task>""");
+        var manager = Manager("<Task><Actions><Exec><Command>other.exe</Command><Arguments>/x</Arguments></Exec></Actions></Task>");
 
         await Assert.That(manager.CaptureUnit("laptop")).IsNull();
     }

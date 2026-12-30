@@ -525,7 +525,7 @@ public partial class ChatTabViewSmokeTests {
             var navigator = Navigator(host.View);
             var list = TurnOutline(navigator);
             var latest = navigator.Latest;
-            Control Focused() => (Control)host.Window.FocusManager!.GetFocusedElement()!;
+            Control Focused() => (Control)host.Window.FocusManager.GetFocusedElement()!;
             bool Ringed() => Focused().Classes.Contains(":focus-visible");
             bool InRow(ChatItemViewModel row) =>
                 host.View.NavigatorTranscript.ContainerFromItem(row) is { } container && container.IsVisualAncestorOf(Focused());
@@ -1074,7 +1074,7 @@ public partial class ChatTabViewSmokeTests {
         var host = new Host(marks: false);
         try {
             TurnPreview(true);
-            var paragraph = string.Join("\\n\\n", Enumerable.Repeat(
+            var paragraph = string.Join(@"\n\n", Enumerable.Repeat(
                 "Streaming output without a prompt still needs a working scrollbar while the native bar is hidden.", 32));
             var tall = "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"" + paragraph + "\"}]}}";
             var path = Tmp.CreateFile("single.jsonl", tall + "\n");

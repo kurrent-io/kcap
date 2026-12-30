@@ -257,5 +257,5 @@ public class RecapTranscriptTests {
 
     [Test]
     public async Task Open_activity_is_empty_when_the_last_turn_has_no_end_time() =>
-        await Assert.That(RecapTranscript.OpenActivity([Row("user_prompt", "later", T0.AddMinutes(20))], [(0, (DateTimeOffset?)null)])).IsEmpty();
+        await Assert.That(RecapTranscript.OpenActivity([Row("user_prompt", "later", T0.AddMinutes(20))], [(0, null)])).IsEmpty();
 }

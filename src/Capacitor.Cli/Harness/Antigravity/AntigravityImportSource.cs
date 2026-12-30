@@ -404,7 +404,7 @@ internal sealed class AntigravityImportSource : IImportSource {
             ImportContext ctx, string sessionId, string transcriptPath, DateTimeOffset? createdAt, CancellationToken ct) {
         if (AntigravityPaths.ConversationDbFromTranscript(transcriptPath) is not { } dbPath) return true;
 
-        var rows = AntigravityGenMetadataDb.ReadUsageLines(dbPath, afterIdx: -1, createdAt: createdAt?.ToString("O"));
+        var rows = AntigravityGenMetadataDb.ReadUsageLines(dbPath, afterIdx: -1, createdAt: createdAt?.ToString("O", CultureInfo.InvariantCulture));
         if (rows.Count == 0) return true;
 
         var lines       = new string[rows.Count];

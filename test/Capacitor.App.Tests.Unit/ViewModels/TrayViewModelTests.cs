@@ -1452,12 +1452,14 @@ public class TrayViewModelTests {
             await vm.UpdateActionCommand.Execute().ToTask();
             update.OnNext(new UpdateMenuItem(true, "Restart to update to 9.9.9"));
             await vm.UpdateActionCommand.Execute().ToTask();
+            await vm.QuitAndStopDaemonCommand.Execute().ToTask();
             await vm.QuitCommand.Execute().ToTask();
 
             await Assert.That(opened).IsEqualTo(2);
             await Assert.That(probe.Values("tray_action", "action")).IsEquivalentTo([
                 "open_kcap", "stop_agent", "open_in_web", "review_pending", "launch_approvals", "pause_launches", "resume_launches",
-                "settings", "install_cli", "finish_switching", "check_updates", "restart_to_update", "quit",
+                "settings", "install_cli", "finish_switching", "check_updates", "restart_to_update",
+                "quit_and_stop_daemon", "quit",
             ], CollectionOrdering.Matching);
         });
     }

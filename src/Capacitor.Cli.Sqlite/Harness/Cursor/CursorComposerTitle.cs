@@ -12,8 +12,6 @@ namespace Capacitor.Cli.Sqlite.Harness.Cursor;
 /// agent transcript. Blank until named; <c>"New Agent"</c> is the unnamed default and reads as no title.
 /// The store is in WAL mode, which <see cref="SqliteReadOnly"/> reads whether or not the IDE is running.</summary>
 public sealed class CursorComposerTitle(string stateDbPath, string dashedSessionId) : IHarnessTitleStore {
-    static CursorComposerTitle() => SqliteNativeResolver.Register();
-
     /// <summary>Null where the IDE keeps no state database.</summary>
     public static CursorComposerTitle? ForTranscript(CursorPaths paths, string transcriptPath) =>
         paths.GlobalStateDb is { } stateDb ? new CursorComposerTitle(stateDb, Path.GetFileNameWithoutExtension(transcriptPath)) : null;

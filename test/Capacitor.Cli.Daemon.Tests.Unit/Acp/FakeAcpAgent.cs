@@ -44,7 +44,7 @@ public sealed class FakeAcpAgent : IAsyncDisposable {
 
     readonly ConcurrentQueue<(IReadOnlyList<JsonElement> Updates, JsonElement Result)> _promptScripts = new();
     readonly List<(string Method, JsonElement? Params)> _receivedCalls = new();
-    readonly object _receivedCallsLock = new();
+    readonly Lock _receivedCallsLock = new();
 
     string? _pendingServerRequestToolCallJson;
     string? _pendingServerRequestOptionsJson;
@@ -59,7 +59,7 @@ public sealed class FakeAcpAgent : IAsyncDisposable {
     (int Code, string Message)? _failNextInitialize;
 
     readonly List<(string Method, JsonElement? Params)>          _sentServerRequests = new();
-    readonly object                                              _sentServerRequestsLock = new();
+    readonly Lock                                                _sentServerRequestsLock = new();
     // One reference, written once the clone is complete. JsonElement is a multi-word struct;
     // a test sampling the fields mid-assignment reads a torn value and throws.
     volatile ServerRequestReply?                                 _serverRequestReply;

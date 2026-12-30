@@ -346,9 +346,9 @@ public class AgentOrchestratorResumeInPlaceLaunchTests {
         Skip.When(OperatingSystem.IsWindows(), "symlinks need a privilege on Windows");
         var link   = Tmp.PathTo("link");
         var policy = Tmp.CreateDir("consent");
-        var store  = new LaunchConsentStore(policy, Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, TimeProvider.System);
-        var gate = new LaunchConsentGate(store, new LaunchConsentDecisionLog(policy, Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance),
-            prompter: null, TimeProvider.System, Microsoft.Extensions.Logging.Abstractions.NullLogger<LaunchConsentGate>.Instance);
+        var store  = new LaunchConsentStore(policy, NullLogger.Instance, TimeProvider.System);
+        var gate = new LaunchConsentGate(store, new LaunchConsentDecisionLog(policy, NullLogger.Instance),
+            prompter: null, TimeProvider.System, NullLogger<LaunchConsentGate>.Instance);
         await using var f = new Fixture(Tmp, new LoadableFactory("claude"), consent: gate);
         Directory.CreateSymbolicLink(link, f.Checkout);
         store.TryReplace(new LaunchConsentPolicy(LaunchConsentDefault.Allow, 5, [new LaunchConsentRule("deny", null, null, f.Checkout, null)]), out _);
@@ -456,11 +456,11 @@ public class AgentOrchestratorResumeInPlaceLaunchTests {
     }
 
     static LaunchConsentGate PromptingGate(string dir, Action during) {
-        var store = new LaunchConsentStore(dir, Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, TimeProvider.System);
+        var store = new LaunchConsentStore(dir, NullLogger.Instance, TimeProvider.System);
         store.TryReplace(new LaunchConsentPolicy(LaunchConsentDefault.Prompt, 5, []), out _);
 
-        return new LaunchConsentGate(store, new LaunchConsentDecisionLog(dir, Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance),
-            new ActingPrompter(during), TimeProvider.System, Microsoft.Extensions.Logging.Abstractions.NullLogger<LaunchConsentGate>.Instance);
+        return new LaunchConsentGate(store, new LaunchConsentDecisionLog(dir, NullLogger.Instance),
+            new ActingPrompter(during), TimeProvider.System, NullLogger<LaunchConsentGate>.Instance);
     }
 
     /// <summary>The recorded store is checked again after consent: one gone while the owner was asked is refused rather

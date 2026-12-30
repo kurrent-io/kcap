@@ -96,7 +96,7 @@ public class LineSelectionTests {
         var (layout, host) = control switch {
             TextBox box => (box.GetVisualDescendants().OfType<TextPresenter>().First().TextLayout,
                 (Visual)box.GetVisualDescendants().OfType<TextPresenter>().First()),
-            SelectableTextBlock block => (block.TextLayout, (Visual)block),
+            SelectableTextBlock block => (block.TextLayout, block),
             _ => throw new ArgumentException("unsupported", nameof(control))
         };
         var textLine = layout.TextLines[line];

@@ -9,14 +9,11 @@ sealed class FakeHandoffLaunchClient : ILaunchClient {
     public IReadOnlySet<string>? Features = FrozenSet.Create("handoff/1");
     public List<LaunchRequest> Requests { get; } = [];
     public LaunchOutcome Next = new(true, LaunchedId, null);
-    public Action<LaunchRequest>? During;
-    public Exception? Throw;
 
     public Task<IReadOnlySet<string>?> GetLaunchFeaturesAsync(CancellationToken ct) => Task.FromResult(Features);
 
     public Task<LaunchOutcome> StartAsync(LaunchRequest request, CancellationToken ct) {
         Requests.Add(request);
-        During?.Invoke(request);
-        return Throw is { } ex ? Task.FromException<LaunchOutcome>(ex) : Task.FromResult(Next);
+        return Task.FromResult(Next);
     }
 }

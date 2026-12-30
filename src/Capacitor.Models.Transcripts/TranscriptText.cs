@@ -18,14 +18,10 @@ public static class TranscriptText {
     public static Struct StructOf(JsonElement obj) => Struct.Parser.ParseJson(obj.GetRawText());
 
     public static Struct Wrap(string property, JsonElement value) {
-        var s = new Struct();
-        s.Fields[property] = Value.Parser.ParseJson(value.GetRawText());
-        return s;
+        return new Struct { Fields = { [property] = Value.Parser.ParseJson(value.GetRawText()) } };
     }
 
     public static Struct Wrap(string property, string value) {
-        var s = new Struct();
-        s.Fields[property] = Value.ForString(value);
-        return s;
+        return new Struct { Fields = { [property] = Value.ForString(value) } };
     }
 }

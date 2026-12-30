@@ -43,7 +43,7 @@ public sealed record HandedSessionEndRequest(string Payload, string ClaimedPath,
     public string Route => $"session-end/{Vendor}";
 
     /// <summary>Whether <paramref name="vendor"/>'s SessionEnd hook hands its end to the session's watcher.</summary>
-    public static bool HandedOverBy(string vendor) => vendor is "muse" or "codex";
+    public static bool HandedOverBy(string vendor) => vendor is "muse" or "codex" or "grok";
 
     /// <summary>The coding-agent process whose hook handed the end over, when it could tell: an end of a process the
     /// session has since moved on from is not the session's.</summary>
