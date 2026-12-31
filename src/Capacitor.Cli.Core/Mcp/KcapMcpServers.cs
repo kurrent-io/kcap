@@ -38,7 +38,7 @@ public static class KcapMcpServers {
         new("kcap-memory",   ["mcp", "memory"],   NeedsProjectCwd: true,
             "Team memory — search, read, and save durable learnings."),
         new("kcap-workitems", ["mcp", "workitems"], NeedsProjectCwd: true,
-            "Attach the current session to a work item (issue, PR, or a brand-new item), and list what a session is attached to.", AutoApprove: true),
+            "Attach the current session to a work item (an existing one by id, or a new one by title), and list what a session is attached to.", AutoApprove: true),
         new("kcap-plans", ["mcp", "plans"], NeedsProjectCwd: true,
             "Declare the plan, spec or design document a session works from and the plan's task list; update task status and read the plan back after compaction.", AutoApprove: true),
         new("kcap-handoff", ["mcp", "handoff"], NeedsProjectCwd: false,

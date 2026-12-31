@@ -18,7 +18,7 @@ public partial class WorkspaceView : UserControl {
 
     public WorkspaceView() {
         InitializeComponent();
-        ContextPaneSizing.Attach(this, SplitGrid.ColumnDefinitions[1], WorkContextHost, WorkContextHost, ContextSplitter,
+        ContextPaneSizing.Attach(this, SplitGrid.ColumnDefinitions[1], ContextColumn, WorkContextHost.HideButton, ContextSplitter,
             ContextShowButton);
         RailClearance.Attach(this, SessionHeader);
         ModernHeaderOverlap.Attach(this, HeaderOverlay, ConnectionBanner, ChatHost, PullRequestHost);

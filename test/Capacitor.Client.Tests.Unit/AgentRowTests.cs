@@ -11,7 +11,7 @@ public class AgentRowTests {
         StartedAt = new DateTimeOffset(2026, 10, 22, 13, 4, 24, TimeSpan.Zero),
         EndedAt = status == "ended" ? new DateTimeOffset(2026, 10, 22, 16, 56, 41, TimeSpan.Zero) : null,
         LastActivityAt = new DateTimeOffset(2026, 10, 22, 16, 56, 41, TimeSpan.Zero),
-        Cwd = cwd, Stale = stale,
+        Cwd = cwd,
         Repo = repoOwner is null ? null : new() { Hash = "830e1690b97dd8c0", Owner = repoOwner, Name = repoName },
     };
 
@@ -123,12 +123,11 @@ public class AgentRowTests {
 
     [Test]
     public async Task Live_server_row_is_a_terminal_session_unless_hosted() {
-        var terminal = AgentRow.FromServer(Listed(status: "active", stale: true), hostedPresentation: false);
+        var terminal = AgentRow.FromServer(Listed(status: "active"), hostedPresentation: false);
         var hosted = AgentRow.FromServer(Listed(status: "active"), hostedPresentation: true);
 
         await Assert.That(terminal.Status).IsEqualTo("Running");
         await Assert.That(terminal.IsTerminalSession).IsTrue();
-        await Assert.That(terminal.IsStale).IsTrue();
         await Assert.That(terminal.IsEndedSession).IsFalse();
         await Assert.That(terminal.EndedAt).IsNull();
         await Assert.That(hosted.IsTerminalSession).IsFalse();
@@ -137,7 +136,7 @@ public class AgentRowTests {
     /// Nothing runs a parked participant between rounds, which can take hours, so no daemon row stands for it.
     [Test]
     public async Task Parked_server_row_is_parked_rather_than_a_stale_terminal_session() {
-        var row = AgentRow.FromServer(Listed(status: "active", stale: true) with { Parked = true }, hostedPresentation: false);
+        var row = AgentRow.FromServer(Listed(status: "active") with { Parked = true, Stale = true }, hostedPresentation: false);
 
         await Assert.That(row.Status).IsEqualTo(AgentRow.ParkedStatus);
         await Assert.That(row.IsTerminalSession).IsFalse();
