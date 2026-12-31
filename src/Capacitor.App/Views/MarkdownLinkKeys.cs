@@ -1,3 +1,5 @@
+using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Windows.Input;
 using Avalonia;
 using Avalonia.Controls;
@@ -39,6 +41,25 @@ sealed class MarkdownLinkKeys {
         viewer.AddHandler(InputElement.PointerPressedEvent, (_, _) => keys.Clear(), RoutingStrategies.Tunnel, handledEventsToo: true);
         return keys;
     }
+
+    /// MarkView walks a document's links and buttons with Tab itself. Its stops are emptied, so each link
+    /// is visited once, and the document's buttons go back to the default order. Its stand-ins stay:
+    /// they are what a screen reader finds the links by. Run after each render, which rebuilds them.
+    public static void TakeOver(MarkdownViewer viewer) {
+        if (viewer.Content is not Grid content || LayerField.GetValue(viewer) is not { } layer) return;
+        Stops(layer).Clear();
+        KeyboardNavigation.SetTabNavigation(content, KeyboardNavigationMode.Continue);
+    }
+
+    const string LayerType = "MarkView.Avalonia.Rendering.LinkFocusLayer, MarkView.Avalonia";
+
+    // An accessor cannot name a field whose type is inaccessible, so this one is read by reflection.
+    static readonly FieldInfo LayerField =
+        typeof(MarkdownViewer).GetField("_linkFocusLayer", BindingFlags.Instance | BindingFlags.NonPublic)
+        ?? throw new MissingFieldException(typeof(MarkdownViewer).FullName, "_linkFocusLayer");
+
+    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_stops")]
+    static extern ref List<IInputElement> Stops([UnsafeAccessorType(LayerType)] object layer);
 
     /// The address of the link the keyboard is on, for a test to read.
     internal string? CurrentUrl => _current?.Url;

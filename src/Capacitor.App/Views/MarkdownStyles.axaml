@@ -91,20 +91,20 @@
         <Setter Property="FontSize" Value="{StaticResource KcapFontSizeBody}" />
         <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
     </Style>
-    <Style Selector="mv|MarkdownViewer TextBlock.markdown-mermaid-title">
+    <Style Selector="mv|MarkdownViewer TextBlock.kcap-mermaid-title">
         <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
         <Setter Property="FontSize" Value="{StaticResource KcapFontSizeLarge}" />
         <Setter Property="FontWeight" Value="SemiBold" />
     </Style>
-    <Style Selector="mv|MarkdownViewer TextBlock.markdown-mermaid-note">
+    <Style Selector="mv|MarkdownViewer TextBlock.kcap-mermaid-note">
         <Setter Property="Foreground" Value="{StaticResource KcapMutedBrush}" />
         <Setter Property="FontSize" Value="{StaticResource KcapFontSizeBody}" />
     </Style>
-    <Style Selector="mv|MarkdownViewer WrapPanel.markdown-mermaid-actions > :is(Button)">
+    <Style Selector="mv|MarkdownViewer WrapPanel.kcap-mermaid-actions > :is(Button)">
         <Setter Property="Margin" Value="0,0,8,0" />
     </Style>
     <!-- ToggleButton is a distinct theme/type selector; match the surrounding kcapChip actions. -->
-    <Style Selector="mv|MarkdownViewer ToggleButton.markdown-mermaid-toggle">
+    <Style Selector="mv|MarkdownViewer ToggleButton.kcap-mermaid-toggle">
         <Setter Property="Background" Value="{StaticResource KcapSurfaceRaisedBrush}" />
         <Setter Property="BorderBrush" Value="{StaticResource KcapBorderBrush}" />
         <Setter Property="BorderThickness" Value="1" />
@@ -113,14 +113,14 @@
         <Setter Property="Padding" Value="{DynamicResource KcapActionPadding}" />
         <Setter Property="FontSize" Value="{StaticResource KcapFontSizeBody}" />
     </Style>
-    <Style Selector="mv|MarkdownViewer ToggleButton.markdown-mermaid-toggle /template/ ContentPresenter#PART_ContentPresenter">
+    <Style Selector="mv|MarkdownViewer ToggleButton.kcap-mermaid-toggle /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="Background" Value="{StaticResource KcapSurfaceRaisedBrush}" />
         <Setter Property="BorderBrush" Value="{StaticResource KcapBorderBrush}" />
         <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
     </Style>
-    <Style Selector="mv|MarkdownViewer ToggleButton.markdown-mermaid-toggle:pointerover /template/ ContentPresenter#PART_ContentPresenter,
-                     mv|MarkdownViewer ToggleButton.markdown-mermaid-toggle:pressed /template/ ContentPresenter#PART_ContentPresenter,
-                     mv|MarkdownViewer ToggleButton.markdown-mermaid-toggle:checked /template/ ContentPresenter#PART_ContentPresenter">
+    <Style Selector="mv|MarkdownViewer ToggleButton.kcap-mermaid-toggle:pointerover /template/ ContentPresenter#PART_ContentPresenter,
+                     mv|MarkdownViewer ToggleButton.kcap-mermaid-toggle:pressed /template/ ContentPresenter#PART_ContentPresenter,
+                     mv|MarkdownViewer ToggleButton.kcap-mermaid-toggle:checked /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="Background" Value="{StaticResource KcapBorderBrush}" />
         <Setter Property="BorderBrush" Value="{StaticResource KcapBorderBrush}" />
         <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
@@ -129,21 +129,21 @@
          than invisible, because an invisible control is skipped by tab navigation and the buttons
          would be reachable by pointer alone; focus inside it reveals it as a hover does. The
          revealing rules must follow the resting one to win. -->
-    <Style Selector="mv|MarkdownViewer Panel.markdown-code-host > StackPanel.markdown-code-actions">
+    <Style Selector="mv|MarkdownViewer Panel.kcap-code-host > StackPanel.kcap-code-actions">
         <Setter Property="Opacity" Value="0" />
         <Setter Property="IsHitTestVisible" Value="False" />
         <Setter Property="Margin" Value="0,7,7,0" />
     </Style>
-    <Style Selector="mv|MarkdownViewer Panel.markdown-code-host:pointerover > StackPanel.markdown-code-actions">
+    <Style Selector="mv|MarkdownViewer Panel.kcap-code-host:pointerover > StackPanel.kcap-code-actions">
         <Setter Property="Opacity" Value="1" />
         <Setter Property="IsHitTestVisible" Value="True" />
     </Style>
-    <Style Selector="mv|MarkdownViewer Panel.markdown-code-host.focusVisibleWithin > StackPanel.markdown-code-actions">
+    <Style Selector="mv|MarkdownViewer Panel.kcap-code-host.focusVisibleWithin > StackPanel.kcap-code-actions">
         <Setter Property="Opacity" Value="1" />
         <Setter Property="IsHitTestVisible" Value="True" />
     </Style>
     <!-- Opaque: the strip floats over the block's first line, which it would otherwise show through. -->
-    <Style Selector="mv|MarkdownViewer Button.markdown-code-action">
+    <Style Selector="mv|MarkdownViewer Button.kcap-code-action">
         <Setter Property="Background" Value="{StaticResource KcapSurfaceRaisedBrush}" />
         <Setter Property="BorderBrush" Value="{StaticResource KcapBorderBrush}" />
         <Setter Property="BorderThickness" Value="1" />
@@ -153,12 +153,12 @@
         <Setter Property="MinHeight" Value="0" />
         <Setter Property="FontSize" Value="{StaticResource KcapFontSizeCaption}" />
     </Style>
-    <Style Selector="mv|MarkdownViewer Button.markdown-code-action:pointerover /template/ ContentPresenter">
+    <Style Selector="mv|MarkdownViewer Button.kcap-code-action:pointerover /template/ ContentPresenter">
         <Setter Property="Background" Value="{StaticResource KcapSurfaceRaisedBrush}" />
         <Setter Property="BorderBrush" Value="{StaticResource KcapBorderBrush}" />
         <Setter Property="TextElement.Foreground" Value="{StaticResource KcapTextBrush}" />
     </Style>
-    <Style Selector="mv|MarkdownViewer Button.markdown-code-action:disabled /template/ ContentPresenter">
+    <Style Selector="mv|MarkdownViewer Button.kcap-code-action:disabled /template/ ContentPresenter">
         <Setter Property="Background" Value="{StaticResource KcapSurfaceRaisedBrush}" />
         <Setter Property="BorderBrush" Value="{StaticResource KcapBorderBrush}" />
         <Setter Property="TextElement.Foreground" Value="{StaticResource KcapFaintBrush}" />
@@ -222,7 +222,7 @@
     </Style>
     <!-- The same card, header row and chevron as a chat tool group. A nested section keeps only
          the row; the rules for it must follow the card's to win at equal specificity. -->
-    <Style Selector="mv|MarkdownViewer Border.markdown-details">
+    <Style Selector="mv|MarkdownViewer Border.kcap-details">
         <Setter Property="Background" Value="{StaticResource KcapSurfaceBrush}" />
         <Setter Property="BorderBrush" Value="{StaticResource KcapBorderBrush}" />
         <Setter Property="BorderThickness" Value="1" />
@@ -230,31 +230,31 @@
         <Setter Property="Padding" Value="6" />
         <Setter Property="Margin" Value="0" />
     </Style>
-    <Style Selector="mv|MarkdownViewer Border.markdown-details.markdown-details-nested">
+    <Style Selector="mv|MarkdownViewer Border.kcap-details.kcap-details-nested">
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="BorderThickness" Value="0" />
         <Setter Property="CornerRadius" Value="0" />
         <Setter Property="Padding" Value="0" />
     </Style>
-    <Style Selector="mv|MarkdownViewer StackPanel.markdown-details-content">
+    <Style Selector="mv|MarkdownViewer StackPanel.kcap-details-content">
         <Setter Property="Margin" Value="6,4,6,6" />
     </Style>
     <!-- Past the nested summary's chevron so body sits under the label; keep it modest — a list
          inside already carries its own marker column. -->
-    <Style Selector="mv|MarkdownViewer Border.markdown-details-nested StackPanel.markdown-details-content">
+    <Style Selector="mv|MarkdownViewer Border.kcap-details-nested StackPanel.kcap-details-content">
         <Setter Property="Margin" Value="14,4,0,4" />
     </Style>
     <!-- Inside a section a pre is prose set in monospace, not a code sample: a box around it in a
          card that already has one reads as a box in a box. -->
-    <Style Selector="mv|MarkdownViewer Border.markdown-details Border.markdown-pre">
+    <Style Selector="mv|MarkdownViewer Border.kcap-details Border.markdown-pre">
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="BorderThickness" Value="0" />
         <Setter Property="Padding" Value="0" />
     </Style>
-    <Style Selector="mv|MarkdownViewer views|AppIcon.markdown-details-chevron">
+    <Style Selector="mv|MarkdownViewer views|AppIcon.kcap-details-chevron">
         <Setter Property="Foreground" Value="{StaticResource KcapMutedBrush}" />
     </Style>
-    <Style Selector="mv|MarkdownViewer ToggleButton.markdown-details-summary">
+    <Style Selector="mv|MarkdownViewer ToggleButton.kcap-details-summary">
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="BorderThickness" Value="0" />
         <Setter Property="Padding" Value="6,4" />
@@ -264,17 +264,17 @@
         <Setter Property="HorizontalContentAlignment" Value="Left" />
         <Setter Property="VerticalContentAlignment" Value="Center" />
     </Style>
-    <Style Selector="mv|MarkdownViewer ToggleButton.markdown-details-summary /template/ ContentPresenter#PART_ContentPresenter">
+    <Style Selector="mv|MarkdownViewer ToggleButton.kcap-details-summary /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="BorderThickness" Value="0" />
     </Style>
-    <Style Selector="mv|MarkdownViewer ToggleButton.markdown-details-summary:checked /template/ ContentPresenter#PART_ContentPresenter">
+    <Style Selector="mv|MarkdownViewer ToggleButton.kcap-details-summary:checked /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="Background" Value="Transparent" />
     </Style>
-    <Style Selector="mv|MarkdownViewer ToggleButton.markdown-details-summary:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Style Selector="mv|MarkdownViewer ToggleButton.kcap-details-summary:pointerover /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="Background" Value="{StaticResource KcapSurfaceRaisedBrush}" />
     </Style>
-    <Style Selector="mv|MarkdownViewer ToggleButton.markdown-details-summary:pressed /template/ ContentPresenter#PART_ContentPresenter">
+    <Style Selector="mv|MarkdownViewer ToggleButton.kcap-details-summary:pressed /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="Background" Value="{StaticResource KcapSurfaceRaisedBrush}" />
     </Style>
     <Style Selector="mv|MarkdownViewer Border.markdown-indent">
@@ -312,7 +312,7 @@
     <Style Selector="mv|MarkdownViewer Span.markdown-marked">
         <Setter Property="Background" Value="{StaticResource KcapSurfaceRaisedBrush}" />
     </Style>
-    <Style Selector="mv|MarkdownViewer :is(TextBlock).markdown-details-label">
+    <Style Selector="mv|MarkdownViewer :is(TextBlock).kcap-details-label">
         <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
         <Setter Property="FontSize" Value="{StaticResource KcapFontSizeBody}" />
         <Setter Property="FontWeight" Value="SemiBold" />

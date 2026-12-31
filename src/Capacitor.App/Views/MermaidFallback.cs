@@ -19,33 +19,33 @@ internal sealed class MermaidFallback : StackPanel {
     public MermaidFallback(MarkdownView view, Control code, string source, int position) {
         _view = view;
         Spacing = 8;
-        Classes.Add("markdown-mermaid");
+        Classes.Add("kcap-mermaid");
         _open.Classes.Add("kcapChip");
-        _open.Classes.Add("markdown-mermaid-open");
-        _open.Classes.Add("markdown-mermaid-action");
+        _open.Classes.Add("kcap-mermaid-open");
+        _open.Classes.Add("kcap-mermaid-action");
         var copy = CodeBlockActionRenderer.CopyButton(source, "Copy source", view.CopyGuard);
-        copy.Classes.Remove("markdown-code-action");
+        copy.Classes.Remove("kcap-code-action");
         copy.Classes.Add("kcapChip");
-        copy.Classes.Add("markdown-mermaid-copy");
-        copy.Classes.Add("markdown-mermaid-action");
+        copy.Classes.Add("kcap-mermaid-copy");
+        copy.Classes.Add("kcap-mermaid-action");
         var expanded = view.IsMermaidSourceExpanded(position);
         var toggle = new ToggleButton { Content = expanded ? "Hide source" : "Show source", IsChecked = expanded, Tag = position };
         toggle.Classes.Add("kcapChip");
-        toggle.Classes.Add("markdown-mermaid-toggle");
-        toggle.Classes.Add("markdown-mermaid-action");
+        toggle.Classes.Add("kcap-mermaid-toggle");
+        toggle.Classes.Add("kcap-mermaid-action");
         toggle.Click += (_, _) => view.ToggleMermaidSource(position, toggle.IsChecked == true);
         _open.GotFocus += RevealKeyboardFocus;
         copy.GotFocus += RevealKeyboardFocus;
         toggle.GotFocus += RevealKeyboardFocus;
         var actions = new WrapPanel { LineSpacing = 8, Children = { _open, copy, toggle } };
-        actions.Classes.Add("markdown-mermaid-actions");
+        actions.Classes.Add("kcap-mermaid-actions");
         var title = new TextBlock { Text = "Mermaid diagram", TextWrapping = TextWrapping.Wrap };
-        title.Classes.Add("markdown-mermaid-title");
+        title.Classes.Add("kcap-mermaid-title");
         var note = new TextBlock {
             Text = "Diagram preview is not available here. You can show or copy the source.",
             TextWrapping = TextWrapping.Wrap,
         };
-        note.Classes.Add("markdown-mermaid-note");
+        note.Classes.Add("kcap-mermaid-note");
         Children.Add(title);
         Children.Add(note);
         Children.Add(actions);
@@ -54,7 +54,7 @@ internal sealed class MermaidFallback : StackPanel {
         // in its ordinary document flow; an inner clipped viewport would hide text from its
         // selection index or let selection paint outside that viewport.
         if (expanded) {
-            code.Classes.Add("markdown-mermaid-source");
+            code.Classes.Add("kcap-mermaid-source");
             Children.Add(code);
         }
     }
@@ -96,7 +96,7 @@ internal sealed class MermaidFallback : StackPanel {
 
     void OnActionKey(object? sender, KeyEventArgs e) {
         if (e.KeyModifiers != KeyModifiers.None || e.Source is not Button { IsFocused: true } target
-            || !target.Classes.Contains("markdown-mermaid-action")
+            || !target.Classes.Contains("kcap-mermaid-action")
             || _view.FindAncestorOfType<ScrollViewer>() is not { } document
             || document.Extent.Height <= document.Viewport.Height) return;
         // MarkView's disabled internal scroller consumes paging keys before the outer reader.

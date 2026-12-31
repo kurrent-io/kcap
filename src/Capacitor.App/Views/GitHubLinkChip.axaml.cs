@@ -4,6 +4,7 @@ using Avalonia.Input;
 using Avalonia.VisualTree;
 using Capacitor.App.Services;
 using Capacitor.App.ViewModels;
+using MarkView.Avalonia.Rendering;
 
 namespace Capacitor.App.Views;
 
@@ -25,6 +26,7 @@ public partial class GitHubLinkChip : UserControl {
         InitializeComponent();
         Margin = new Thickness(0, 0, 0, -Hang);
         DataContext = new GitHubLinkChipViewModel(link, null);
+        MarkdownSelection.SetCopyText(this, link.Url);
     }
 
     public GitHubLink Link { get; }

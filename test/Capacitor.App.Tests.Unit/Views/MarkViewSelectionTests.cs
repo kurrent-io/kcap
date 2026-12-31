@@ -119,7 +119,7 @@ public class MarkViewSelectionTests {
             try {
                 view.SelectAll();
                 await Assert.That(await Copied(view)).IsEqualTo(
-                    "• see https://github.com/kurrent-io/kcap/issues/7 too\nThen https://github.com/kurrent-io/kcap/pull/2625 now.");
+                    "• see https://github.com/kurrent-io/kcap/issues/7 too" + Environment.NewLine + "Then https://github.com/kurrent-io/kcap/pull/2625 now.");
             } finally { window.Close(); }
         });
     }
@@ -186,7 +186,7 @@ public class MarkViewSelectionTests {
     }
 
     /// The copy shortcut goes through the app's extraction, not MarkView's, which would drop the
-    /// item's tail.
+    /// item's marker.
     [Test]
     [NotInParallel("AvaloniaSession")]
     public async Task The_copy_shortcut_copies_the_whole_list_item() {
@@ -255,12 +255,12 @@ public class MarkViewSelectionTests {
     }
 
     [Test]
-    [Arguments("above")]
-    [Arguments("below")]
-    [Arguments("left")]
-    [Arguments("right")]
+    [Arguments("above", "hel")]
+    [Arguments("below", "lo world")]
+    [Arguments("left", "")]
+    [Arguments("right", "lo world")]
     [NotInParallel]
-    public async Task A_drag_outside_code_line_padding_does_not_start_selection(string side) {
+    public async Task A_drag_from_beside_a_code_line_selects_from_the_nearest_text_inside_the_view(string side, string expected) {
         await RunOnUiAsync(async () => {
             var (window, view, _) = Show("```\nhello world\n```\n\nNearby text");
             try {
@@ -274,8 +274,8 @@ public class MarkViewSelectionTests {
                     "left" => new Point(origin.X - 8, line.Y),
                     _ => At(window, block, block.Bounds.Width + 8),
                 };
-                Drag(window, start, At(window, block, 30));
-                await Assert.That(MarkViewSelection.HasSelection(Viewer(view))).IsFalse();
+                Drag(window, start, At(window, block, block.TextLayout.HitTestTextPosition(3).X + 0.5));
+                await Assert.That(MarkViewSelection.SelectedText(Viewer(view))).IsEqualTo(expected);
                 await Assert.That(MarkViewSelection.IsSelecting(Viewer(view))).IsFalse();
             } finally { window.Close(); }
         });
@@ -293,7 +293,7 @@ public class MarkViewSelectionTests {
                 window.MouseDown(start, MouseButton.Left);
                 await Assert.That(MarkViewSelection.IsSelecting(Viewer(view))).IsFalse();
                 window.MouseMove(At(window, BlockReading(view, "Nearby text"), 30), RawInputModifiers.LeftMouseButton);
-                await Assert.That(MarkViewSelection.HasSelection(Viewer(view))).IsFalse();
+                await Assert.That(Viewer(view).HasSelection).IsFalse();
                 window.MouseUp(start, MouseButton.Left);
             } finally { window.Close(); }
         });
