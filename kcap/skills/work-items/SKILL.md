@@ -17,20 +17,20 @@ Work items and their parts live on the kcap server and are reached through the
    on, each with its status (`open`, `in_progress`, `blocked`, `in_review` or `done`).
    `list_work` (`work_item_id`) lists a work item and its parts, each with its status, the
    parts it waits on and its PRs and issues. If nothing fits, ask the user.
-2. **Start it.** `get_context` (`work_item_id`) puts this session on the work item or part
+2. **Start it.** `start_work` (`work_item_id`) puts this session on the work item or part
    and answers its job (title and goal), what to read first, what it waits on and your open
    loose ends under it. Read the Pages it lists with the kcap-pages tool `get_page` and the
    Page's `id`. A blocked item still starts, and its status says so. When a person put the
    session on other work, it is refused, naming that work: tell the user.
 3. **Do the work** with your own tools.
-4. **Publish.** `publish` (`work_item_id`, `result`) hands in the PRs and issues the work
+4. **Publish.** `publish_work` (`work_item_id`, `result`) hands in the PRs and issues the work
    produced (`result.links`, such as `AI-123` or `owner/repo#12`) and what is still left
    (`result.unfinished`, which keeps the item from reading done until a later publish leaves
    it out). It answers `accepted` with the item's status, or `rejected` with `feedback`, a
    line per thing to fix, having saved nothing: fix each and publish again. A PR already on
    another work item is for the user to move.
 
-`leave_work` (`work_item_id`) takes the session off work `get_context` put it on by mistake.
+`leave_work` (`work_item_id`) takes the session off work `start_work` put it on by mistake.
 
 ## Creating and splitting work
 
@@ -39,7 +39,7 @@ Only when the user asks:
 - `create_work_item` (`title`, `goal`) creates one in the project the session was started
   in, else the one holding this repository. When the repository is in several projects it
   answers them: ask the user which, then call again with its `project_id`. It doesn't start
-  the work: call `get_context` next.
+  the work: call `start_work` next.
 - `write_part` (`work_item_id`, `title`) creates a part. With `part_id` it updates that
   part: a field left out keeps its value, and `waits_on` replaces the whole list of parts it
   can't start before. A part can't have parts, and waits only on parts of the same work
