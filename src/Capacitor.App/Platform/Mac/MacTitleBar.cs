@@ -33,6 +33,10 @@ internal static partial class MacTitleBar {
 
     internal static event Action? LayoutChanged;
 
+    // Every window activation syncs, so going back to the estimates each time would shift the header twice.
+    static (double CenterY, double Right)? _unifiedMeasured;
+    static (double CenterY, double Right)? _compactMeasured;
+
     static bool _installed;
     static readonly ConditionalWeakTable<Window, Wait> Waits = new();
 
@@ -76,7 +80,7 @@ internal static partial class MacTitleBar {
         var ns = NsWindow(window);
         if (ns == 0) return;
         AppKitInterop.SendVoid(ns, AppKitInterop.Selector("setTitlebarAppearsTransparent:"), 1);
-        if (window is Views.MainWindow) Measure(ns);
+        if (window is Views.MainWindow) Measure(ns, UsesUnifiedBar(window));
     }
 
     /// Only the 52pt floating-island shells (Modern main/Settings windows and onboarding) take the
@@ -92,7 +96,10 @@ internal static partial class MacTitleBar {
         var unified = UsesUnifiedBar(window);
         if (Responds(ns, "setToolbarStyle:"))
             AppKitInterop.SendVoid(ns, AppKitInterop.Selector("setToolbarStyle:"), (nint)(unified ? Unified : UnifiedCompact));
-        if (window is Views.MainWindow) Seed(unified ? 26 : 20, unified ? 79 : 72);
+        if (window is Views.MainWindow) {
+            var (centerY, right) = unified ? _unifiedMeasured ?? (26, 79) : _compactMeasured ?? (20, 72);
+            Seed(centerY, right);
+        }
         if (Responds(ns, "setTitlebarSeparatorStyle:"))
             AppKitInterop.SendVoid(ns, AppKitInterop.Selector("setTitlebarSeparatorStyle:"), (nint)SeparatorNone);
         AppKitInterop.SendVoid(ns, AppKitInterop.Selector("setTitleVisibility:"), (nint)TitleHidden);
@@ -123,7 +130,7 @@ internal static partial class MacTitleBar {
         return (AppKitInterop.Send(ident, AppKitInterop.Selector("isEqualToString:"), expected) & 0xFF) != 0;
     }
 
-    static void Measure(nint window) {
+    static void Measure(nint window, bool unified) {
         var button = AppKitInterop.Send(window, AppKitInterop.Selector("standardWindowButton:"), (nint)ZoomButton);
         if (button == 0) return;
         var frame = Frame(button);
@@ -133,6 +140,8 @@ internal static partial class MacTitleBar {
         var centerY = bounds.Height - frame.Y - frame.Height / 2;
         var right = frame.X + frame.Width;
         if (centerY is < 8 or > 64 || right is < 40 or > 160) return;
+        if (unified) _unifiedMeasured = (centerY, right);
+        else _compactMeasured = (centerY, right);
         Seed(centerY, right);
     }
 
