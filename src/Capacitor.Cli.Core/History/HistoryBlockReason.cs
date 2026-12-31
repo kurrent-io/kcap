@@ -13,7 +13,7 @@ public enum HistoryBlockReason {
 
     SourceUnreadable,
 
-    /// <summary>The saved continuation is damaged, or of a version this build cannot read.</summary>
+    /// <summary>The saved continuation is damaged.</summary>
     CheckpointUnusable,
 
     /// <summary>A line's redaction ran out of time and is being retried.</summary>

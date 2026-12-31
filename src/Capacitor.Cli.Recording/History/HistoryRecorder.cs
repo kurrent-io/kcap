@@ -194,8 +194,6 @@ sealed class HistoryRecorder(
             stampers.Keeping.Acknowledged(_checkpoint.Cursor.NextLine - 1);
         }
 
-        _projection ??= new(_source, _checkpoint);
-
         FollowMoved();
 
         var chunk = await Reader.ReadAsync(_path, _checkpoint.Cursor, final, ct).ConfigureAwait(false);
@@ -207,6 +205,9 @@ sealed class HistoryRecorder(
 
             return false;
         }
+
+        // The chunk was read past the cursor, so the bytes before it are known to be the ones recorded.
+        _projection ??= HistoryProjection.Restore(_source, _checkpoint) ?? await RebuildAsync(_checkpoint.Cursor, ct).ConfigureAwait(false);
 
         var lines = chunk.Lines;
 
@@ -253,6 +254,40 @@ sealed class HistoryRecorder(
         if (_stopBefore is null) await UnblockAsync().ConfigureAwait(false);
 
         return chunk.More || captured.Consumed < chunk.Lines.Count;
+    }
+
+    /// <summary>The projection as it stands at <paramref name="end"/>, from the lines before it, for a state saved by a kcap
+    /// that kept it differently. What those lines produce is recorded already, and so is who sent them.</summary>
+    async Task<HistoryProjection> RebuildAsync(SourceCursor end, CancellationToken ct) {
+        _log($"Local history reads {end.NextLine} line(s) again: another version of kcap saved how to continue");
+
+        var projection = new HistoryProjection(_source);
+        var receivedAt = time.GetUtcNow();
+
+        for (var at = SourceCursor.Start; at.Offset < end.Offset;) {
+            // Final, because the last line recorded may still have no newline.
+            var chunk = await Reader.ReadAsync(_path, at, final: true, ct).ConfigureAwait(false);
+            if (chunk.IsEmpty) throw Changed();
+
+            foreach (var line in chunk.Lines.TakeWhile(line => line.Start < end.Offset)) {
+                ct.ThrowIfCancellationRequested();
+                if (line.Number >= end.NextLine) throw Changed();
+
+                var captured = TranscriptCapture.EncodeRecorded(line.Text, redactionClock);
+
+                // Its marker would leave the state without what the line says.
+                if (captured.Loss is { } loss && loss.IsTransient())
+                    throw new HistoryException(HistoryBlockReason.RedactionHeld, $"Redacting line {line.Number} again takes longer than allowed so far");
+
+                projection.Project(captured.Line, line.Number, receivedAt, () => null);
+            }
+
+            at = chunk.After(chunk.Lines.Count);
+        }
+
+        return projection;
+
+        static HistoryException Changed() => new(HistoryBlockReason.SourceChanged, "The transcript is not the one recorded: its lines are no longer where they were");
     }
 
     Task<bool> HoldUnplacedAsync() =>
