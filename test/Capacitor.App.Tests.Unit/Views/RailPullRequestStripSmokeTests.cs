@@ -9,6 +9,7 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Capacitor.App.ViewModels;
 using Capacitor.App.Views;
+using Capacitor.App.Views.Rail;
 using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Core.PullRequests;
 using DynamicData;
@@ -73,7 +74,7 @@ public class RailPullRequestStripSmokeTests {
 
     static RailPullRequestMenuItem[] Five => [Item(3601), Item(3602), Item(3603, "Open"), Item(3604), Item(3605)];
 
-    static Task WithRailAsync(bool simplified, string status, Func<Rail, Task> body) => AvaloniaSession.RunOnUiAsync(async () => {
+    static Task WithRailAsync(Func<Rail, Task> body) => AvaloniaSession.RunOnUiAsync(async () => {
         var service = new FakeDaemonClientService();
         service.SnapshotsSubject.OnNext(Snap(connection: "connected"));
         service.StatusSubject.OnNext(new AttachStatus(AttachState.Connected, null, null));
@@ -82,13 +83,12 @@ public class RailPullRequestStripSmokeTests {
         var openedPrs = new List<int>();
         var openedSessions = new List<string>();
         using var rail = new SessionRailViewModel(directory, openedSessions.Add, _ => { }, TimeProvider.System, pullRequests: prs,
-            openPullRequest: (_, _, subject) => openedPrs.Add(subject!.Number));
+            openPullRequest: (_, _, subject) => openedPrs.Add(subject!.Number), afterPaint: run => run());
         rail.State = RailState.All;
-        directory.Rows.AddOrUpdate(AgentRow.FromLocal(new AgentStatusDto("a1", "agent", "claude", "/src/alpha", status, null, null, null,
+        directory.Rows.AddOrUpdate(AgentRow.FromLocal(new AgentStatusDto("a1", "agent", "claude", "/src/alpha", "Running", null, null, null,
             DateTime.UtcNow, null, null) { Title = "Retry the upload", SessionId = "s1" }, new RepoIdentity("repo:acme/alpha", "alpha")));
         var vm = new MainWindowViewModel(service, CancellationToken.None, TestActivity.New(), TimeProvider.System, rail: rail);
         var view = new SessionRailView { DataContext = vm };
-        view.Classes.Set("simplified", simplified);
         var window = new Window { Content = view, Width = 420, Height = 600 };
         try {
             window.Show();
@@ -102,9 +102,7 @@ public class RailPullRequestStripSmokeTests {
     });
 
     [Test]
-    [Arguments(false)]
-    [Arguments(true)]
-    public Task Wide_and_narrow_rails_show_as_many_prs_as_fit(bool simplified) => WithRailAsync(simplified, "Running", async rail => {
+    public Task Wide_and_narrow_rails_show_as_many_prs_as_fit() => WithRailAsync(async rail => {
         rail.Show(Five);
         await Assert.That(rail.Labels).IsEquivalentTo(new[] { "#3603", "#3605", "#3604" }, CollectionOrdering.Matching);
         await Assert.That(rail.Hidden).IsEqualTo(2);
@@ -112,9 +110,10 @@ public class RailPullRequestStripSmokeTests {
         rail.Resize(250);
         await Assert.That(rail.Chips.Length).IsGreaterThanOrEqualTo(1).And.IsLessThan(3);
         await Assert.That(rail.Chips.Length + rail.Hidden).IsEqualTo(5);
-        var status = rail.Card.GetVisualDescendants().OfType<AgentStatusMark>().Single(m => m.IsEffectivelyVisible);
-        var statusRight = status.TranslatePoint(new Point(status.Bounds.Width, 0), rail.Card)!.Value.X;
-        await Assert.That(rail.Chips[0].TranslatePoint(default, rail.Card)!.Value.X).IsGreaterThanOrEqualTo(statusRight);
+        var age = rail.Card.GetVisualDescendants().OfType<RailStatusLinePanel>().Single().GetVisualDescendants().OfType<TextBlock>().Single();
+        await Assert.That(age.Text).IsNotEmpty();
+        var ageRight = age.TranslatePoint(new Point(age.Bounds.Width, 0), rail.Card)!.Value.X;
+        await Assert.That(rail.Chips[0].TranslatePoint(default, rail.Card)!.Value.X).IsGreaterThanOrEqualTo(ageRight);
 
         rail.Resize(420);
         await Assert.That(rail.Chips.Length).IsEqualTo(3);
@@ -126,7 +125,7 @@ public class RailPullRequestStripSmokeTests {
     });
 
     [Test]
-    public Task Showing_more_prs_does_not_make_the_row_taller() => WithRailAsync(simplified: true, "Running", async rail => {
+    public Task Showing_more_prs_does_not_make_the_row_taller() => WithRailAsync(async rail => {
         rail.Show(Item(1));
         var height = rail.Card.Bounds.Height;
         rail.Show(Five);
@@ -134,17 +133,7 @@ public class RailPullRequestStripSmokeTests {
     });
 
     [Test]
-    public Task A_finished_simplified_row_shows_one_pr_and_the_rest_as_a_count() => WithRailAsync(simplified: true, "Completed", async rail => {
-        rail.Show(Five);
-        await Assert.That(rail.Labels).IsEquivalentTo(new[] { "#3603" });
-        await Assert.That(rail.Hidden).IsEqualTo(4);
-        var title = rail.Card.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Name == "SimplifiedRowTitle");
-        var titleRight = title.TranslatePoint(new Point(title.Bounds.Width, 0), rail.Card)!.Value.X;
-        await Assert.That(rail.Chips[0].TranslatePoint(default, rail.Card)!.Value.X).IsGreaterThanOrEqualTo(titleRight);
-    });
-
-    [Test]
-    public Task A_chip_opens_its_own_pr_and_not_the_session() => WithRailAsync(simplified: true, "Running", async rail => {
+    public Task A_chip_opens_its_own_pr_and_not_the_session() => WithRailAsync(async rail => {
         rail.Show(Five);
         rail.Click(rail.Chips[1]);
         await Assert.That(rail.OpenedPrs).IsEquivalentTo(new[] { 3605 });
@@ -153,7 +142,7 @@ public class RailPullRequestStripSmokeTests {
     });
 
     [Test]
-    public Task More_opens_every_pr_in_order() => WithRailAsync(simplified: true, "Running", async rail => {
+    public Task More_opens_every_pr_in_order() => WithRailAsync(async rail => {
         rail.Show(Five);
         var more = rail.More!;
         rail.Click(more);
@@ -169,7 +158,7 @@ public class RailPullRequestStripSmokeTests {
     });
 
     [Test]
-    public Task Arrow_keys_walk_the_row_its_prs_and_the_count() => WithRailAsync(simplified: true, "Running", async rail => {
+    public Task Arrow_keys_walk_the_row_its_prs_and_the_count() => WithRailAsync(async rail => {
         rail.Show(Five);
         rail.Row.Focus(NavigationMethod.Directional);
         Button[] stops = [rail.Row, .. rail.Chips, rail.More!];
@@ -191,7 +180,7 @@ public class RailPullRequestStripSmokeTests {
 
     /// Focus belongs to the PR, not to the place its chip had: a state change can reorder the row.
     [Test]
-    public Task A_summary_refresh_keeps_focus_on_the_pr_or_returns_it_to_the_row() => WithRailAsync(simplified: true, "Running", async rail => {
+    public Task A_summary_refresh_keeps_focus_on_the_pr_or_returns_it_to_the_row() => WithRailAsync(async rail => {
         rail.Show(Item(1, "Open"), Item(2, "Open"));
         rail.Chips[0].Focus(NavigationMethod.Directional);
         rail.Show(Item(1, "Open"), Item(2));

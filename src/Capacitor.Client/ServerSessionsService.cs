@@ -19,7 +19,7 @@ namespace Capacitor.Client;
 /// a connect as another account clears everything first. A refused page holds every read until the
 /// server's retry time, and the pages a reconcile did read before it are kept.
 public sealed class ServerSessionsService : IServerSessionsService, IDisposable {
-    public const int PageSize = 20;
+    public const int PageSize = 40;
     public const int LivePageSize = 100;
     public const int OffsetCap = 500;
     /// Each Load more re-reads every ended session it shows, in requests as large as the server allows
@@ -72,7 +72,10 @@ public sealed class ServerSessionsService : IServerSessionsService, IDisposable 
     readonly LaneAccount _laneAccount = new();
     int _laneEpoch;
     bool _connected;
+    readonly int _pageSize;
     int _pages = 1;
+    string? _project;
+    string? _listedProject;
     bool _busy;
     bool _rerun;
     int _refusalsInARow;
@@ -110,6 +113,9 @@ public sealed class ServerSessionsService : IServerSessionsService, IDisposable 
     string? _pendingPinId;
     int _pendingPinAccess;
     bool _pendingPinDeleted;
+    IReadOnlyDictionary<string, PinPresentation> _include = FrozenDictionary<string, PinPresentation>.Empty;
+    readonly Dictionary<string, RepoSessionDto> _included = new(StringComparer.Ordinal);
+    readonly HashSet<string> _including = new(StringComparer.Ordinal);
     readonly SessionTitleOverlay _overlay;
     /// Requests awaiting the next admitted read, and those the read in progress answers: a request
     /// is settled by its own read, whatever refreshes queue behind it.
@@ -125,7 +131,8 @@ public sealed class ServerSessionsService : IServerSessionsService, IDisposable 
             TimeSpan? pushDebounce = null, TimeSpan? reconcileEvery = null, Action<int>? onUnauthorized = null,
             Func<string, CancellationToken, Task<SummaryFetch>>? fetchSummary = null,
             IScheduler? pushScheduler = null,
-            Func<string, CancellationToken, Task<HandoffContextFetch>>? fetchHandoffContext = null) {
+            Func<string, CancellationToken, Task<HandoffContextFetch>>? fetchHandoffContext = null, int pageSize = PageSize) {
+        _pageSize = pageSize;
         _fetch = fetch;
         _fetchOwners = fetchOwners;
         _fetchSummary = fetchSummary;
@@ -154,6 +161,7 @@ public sealed class ServerSessionsService : IServerSessionsService, IDisposable 
                 _ownersResolved = false;
                 _identity.OnNext(new(_account, _generation, true));
                 IssuePinRefresh();
+                IssueIncludes();
             }
             _ = RefreshOwnersAsync();
             _ = ReconcileAsync();
@@ -173,6 +181,7 @@ public sealed class ServerSessionsService : IServerSessionsService, IDisposable 
                     if (_kept == push.SessionId) _keptRow = null;
                     if (_pendingPinId == push.SessionId) _pendingPinDeleted = true;
                     if (_pinId == push.SessionId) MarkPinGone();
+                    _included.Remove(push.SessionId);
                     EmitSnapshot();
                 }
             }).DisposeWith(_subscriptions);
@@ -199,7 +208,7 @@ public sealed class ServerSessionsService : IServerSessionsService, IDisposable 
         }).DisposeWith(_subscriptions);
 
         var every = reconcileEvery ?? DefaultReconcileEvery;
-        _cadence = time.CreateTimer(_ => { ReconcileIfConnected(); RetryOwnersIfUnresolved(); RefreshPin(null); }, null, every, every);
+        _cadence = time.CreateTimer(_ => { ReconcileIfConnected(); RetryOwnersIfUnresolved(); RefreshPin(null); lock (_lock) IssueIncludes(); }, null, every, every);
     }
 
     public IObservableCache<RepoSessionDto, string> Live => _live.AsObservableCache();
@@ -238,6 +247,19 @@ public sealed class ServerSessionsService : IServerSessionsService, IDisposable 
         }
     }
 
+    public string? Project {
+        get { lock (_lock) return _project; }
+        set {
+            lock (_lock) {
+                if (_disposed || _project == value) return;
+                _project = value;
+                _pages = 1;
+                // The previous project's rows stand until this one's read replaces them, so the list swaps in one step.
+            }
+            ReconcileIfConnected();
+        }
+    }
+
     public void Keep(string? sessionId) {
         lock (_lock) {
             if (_disposed || _kept == sessionId) return;
@@ -265,7 +287,9 @@ public sealed class ServerSessionsService : IServerSessionsService, IDisposable 
         }
         var unlisted = TrackPin();
         var pinned = _pinId is not null && !_pinListed && !_pinGone ? _pinRow : null;
-        _snapshots.OnNext(new([.. _live.Items], [.. _mineLive.Items], ended, pinned, _pinId));
+        List<RepoSessionDto> included = [.. _included.Values.Where(row => ListedPin(row.SessionId) is null)
+            .Select(row => row.Status == "active" ? row with { Status = "ended", EndedAt = row.EndedAt ?? row.LastActivityAt } : row)];
+        _snapshots.OnNext(new([.. _live.Items], [.. _mineLive.Items], ended, pinned, _pinId, _listedProject, included));
         if (unlisted) IssuePinRefresh();
     }
 
@@ -359,6 +383,43 @@ public sealed class ServerSessionsService : IServerSessionsService, IDisposable 
         }
     }
 
+    public void Include(IReadOnlyDictionary<string, PinPresentation> sessions) {
+        lock (_lock) {
+            if (_disposed) return;
+            _include = sessions;
+            var dropped = _included.Keys.Where(id => !sessions.ContainsKey(id)).ToList();
+            foreach (var id in dropped) _included.Remove(id);
+            if (dropped.Count > 0) EmitSnapshot();
+            IssueIncludes();
+        }
+    }
+
+    /// Under the lock. A session that read back nothing is asked for again on the next cadence.
+    void IssueIncludes() {
+        if (!_connected || _disposed || _fetchSummary is null) return;
+        var account = _account;
+        foreach (var (id, presentation) in _include) {
+            if (_included.ContainsKey(id) || _tombstones.ContainsKey(id) || !_including.Add(id)) continue;
+            _ = Task.Run(() => IncludeAsync(id, presentation, account));
+        }
+    }
+
+    async Task IncludeAsync(string sessionId, PinPresentation presentation, int account) {
+        SummaryFetch fetch;
+        try {
+            fetch = await _fetchSummary!(sessionId, _disposing.Token).ConfigureAwait(false);
+        } catch (Exception) {
+            fetch = new(ServerReadOutcome.Failed, null);
+        }
+        lock (_lock) {
+            _including.Remove(sessionId);
+            if (_disposed || account != _account || !_include.ContainsKey(sessionId) || _tombstones.ContainsKey(sessionId)) return;
+            if (fetch is not { Outcome: ServerReadOutcome.Ok, Session: { } summary }) return;
+            _included[sessionId] = PinnedSessionRow.From(summary, presentation);
+            EmitSnapshot();
+        }
+    }
+
     RepoSessionDto? ListedPin(string sessionId) =>
         Listed(sessionId) ?? (_mineLive.Lookup(sessionId) is { HasValue: true, Value: var mine } ? mine : null);
 
@@ -442,9 +503,18 @@ public sealed class ServerSessionsService : IServerSessionsService, IDisposable 
         }
     }
 
+    public async Task<ServerSessionsFetch> ReadPageAsync(ServerSessionsQuery query, CancellationToken ct) {
+        int laneEpoch;
+        lock (_lock) laneEpoch = _laneEpoch;
+        var fetch = await _fetch(query, ct).ConfigureAwait(false);
+        if (fetch.Unauthorized) _onUnauthorized?.Invoke(laneEpoch);
+        return fetch;
+    }
+
+    /// Asks for one more page of ended sessions; refused silently at the offset cap.
     public Task ShowMoreAsync() {
         lock (_lock) {
-            if (_pages * PageSize >= OffsetCap) return Task.CompletedTask;
+            if (_pages * _pageSize >= OffsetCap) return Task.CompletedTask;
             _pages++;
         }
         return ReconcileAsync();
@@ -511,6 +581,7 @@ public sealed class ServerSessionsService : IServerSessionsService, IDisposable 
             int generation, laneEpoch, pages, account;
             long readSeq, titleSeq;
             RailScope scope;
+            string? project;
             bool full;
             lock (_lock) {
                 generation = _generation;
@@ -518,6 +589,7 @@ public sealed class ServerSessionsService : IServerSessionsService, IDisposable 
                 laneEpoch = _laneEpoch;
                 pages = _pages;
                 scope = _scope.Value;
+                project = _project;
                 full = _fullRequested;
                 _fullRequested = false;
                 readSeq = _deleteSeq;
@@ -531,7 +603,7 @@ public sealed class ServerSessionsService : IServerSessionsService, IDisposable 
             var unauthorized = false;
             TimeSpan? refused = null;
             try {
-                (snapshot, unauthorized, refused) = await ReadAsync(scope, pages, full).ConfigureAwait(false);
+                (snapshot, unauthorized, refused) = await ReadAsync(scope, project, pages, full).ConfigureAwait(false);
             } catch (Exception) {
                 // A data-plane read that throws is a missed refresh, never an app fault.
             }
@@ -539,9 +611,9 @@ public sealed class ServerSessionsService : IServerSessionsService, IDisposable 
             bool rerun;
             List<TaskCompletionSource> served;
             lock (_lock) {
-                // A read taken under another scope or page count answers a question no longer asked,
-                // and one admitted while the lane is down answers for a lane that is not there.
-                if (generation == _generation && _connected && !_disposed && scope == _scope.Value && pages == _pages) {
+                // A read taken under another scope, project or page count answers a question no longer
+                // asked, and one admitted while the lane is down answers for a lane that is not there.
+                if (generation == _generation && _connected && !_disposed && scope == _scope.Value && project == _project && pages == _pages) {
                     if (snapshot is not null && EndsUnlisted(snapshot)) {
                         // Its waiters are served by the full read that publishes, not by this one.
                         _fullRequested = true;
@@ -609,7 +681,7 @@ public sealed class ServerSessionsService : IServerSessionsService, IDisposable 
         if (snapshot.Ended is { } ended) {
             var rows = InSet(2).ToList();
             var total = snapshot.EndedTotal;
-            if (snapshot.EndedPartial) {
+            if (snapshot.EndedPartial && _listedProject == _project) {
                 // The pages past the failed one were not read: what they held stands, unless the
                 // session is live again.
                 var read = rows.Select(r => r.SessionId).Concat(snapshot.Live.Select(r => r.SessionId))
@@ -618,7 +690,8 @@ public sealed class ServerSessionsService : IServerSessionsService, IDisposable 
                 if (ended.Length == 0) total = _paging.Value.Total;
             }
             _ended.EditDiff(rows, EqualityComparer<RepoSessionDto>.Default);
-            var atCap = pages * PageSize >= OffsetCap;
+            _listedProject = _project;
+            var atCap = pages * _pageSize >= OffsetCap;
             _paging.OnNext(new(rows.Count, total, pages, rows.Count < total && !atCap, atCap));
         }
         foreach (var id in _tombstones.Where(t => t.Value <= readSeq).Select(t => t.Key).ToList()) _tombstones.Remove(id);
@@ -626,7 +699,7 @@ public sealed class ServerSessionsService : IServerSessionsService, IDisposable 
         EmitSnapshot();
     }
 
-    async Task<(Snapshot? Snapshot, bool Unauthorized, TimeSpan? RetryAfter)> ReadAsync(RailScope scope, int pages, bool full) {
+    async Task<(Snapshot? Snapshot, bool Unauthorized, TimeSpan? RetryAfter)> ReadAsync(RailScope scope, string? project, int pages, bool full) {
         var owner = scope == RailScope.Mine ? "me" : null;
         var (scoped, failure) = await ReadLiveAsync(owner).ConfigureAwait(false);
         if (scoped is null) return (null, failure.Unauthorized, failure.RetryAfter);
@@ -641,14 +714,14 @@ public sealed class ServerSessionsService : IServerSessionsService, IDisposable 
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var total = 0;
         // The pages shown are the prefix to read; the chunks that read it are the server's business.
-        var wanted = Math.Min(pages, OffsetCap / PageSize + 1) * PageSize;
+        var wanted = Math.Min(pages, OffsetCap / _pageSize + 1) * _pageSize;
         var inFlight = new Queue<(int Limit, Task<ServerSessionsFetch> Read)>();
         using var abandon = new CancellationTokenSource();
         var next = 0;
         void Launch() {
             for (; inFlight.Count < EndedPagesInFlight && next < wanted; next += EndedChunkSize) {
                 var limit = Math.Min(EndedChunkSize, wanted - next);
-                inFlight.Enqueue((limit, _fetch(new ServerSessionsQuery("ended", owner, limit, next), abandon.Token)));
+                inFlight.Enqueue((limit, _fetch(new ServerSessionsQuery("ended", owner, limit, next, project), abandon.Token)));
             }
         }
         // Chunks past a short or failed one are dropped unread, exactly as a one-by-one read would never ask.
@@ -731,13 +804,14 @@ public sealed class ServerSessionsService : IServerSessionsService, IDisposable 
         lock (_lock) {
             if (_disposed) return;
             var listed = Listed(sessionId) ?? (_mineLive.Lookup(sessionId) is { HasValue: true, Value: var mine } ? mine : null)
-                ?? (_kept == sessionId ? _keptRow : null) ?? (_pinId == sessionId ? _pinRow : null);
+                ?? (_kept == sessionId ? _keptRow : null) ?? (_pinId == sessionId ? _pinRow : null) ?? _included.GetValueOrDefault(sessionId);
             if (listed is null) return;
             _overlay.Record(sessionId, title, listed.Title);
             foreach (var cache in new[] { _live, _mineLive, _ended })
                 if (cache.Lookup(sessionId) is { HasValue: true, Value: var row }) cache.AddOrUpdate(row with { Title = title });
             if (_keptRow?.SessionId == sessionId) _keptRow = _keptRow with { Title = title };
             if (_pinRow?.SessionId == sessionId) _pinRow = _pinRow with { Title = title };
+            if (_included.TryGetValue(sessionId, out var included)) _included[sessionId] = included with { Title = title };
             EmitSnapshot();
         }
     }
@@ -768,6 +842,7 @@ public sealed class ServerSessionsService : IServerSessionsService, IDisposable 
         _pinRequest++;
         _pendingPinId = null;
         DropPin();
+        _included.Clear();
         _tombstones.Clear();
         EmitSnapshot();
     }
@@ -782,7 +857,7 @@ public sealed class ServerSessionsService : IServerSessionsService, IDisposable 
             var (client, status, _, _) = await http.ForWaitAsync(ct).ConfigureAwait(false);
             using (client) {
                 if (status is not (AuthStatus.Ok or AuthStatus.NoAuthRequired)) return new(null, 0, Unauthorized: true);
-                var url = $"{serverUrl.TrimEnd('/')}/{ApiRoutes.SessionListing(query.State, query.Owner, query.Limit, query.Offset)}";
+                var url = $"{serverUrl.TrimEnd('/')}/{ApiRoutes.SessionListing(query.State, query.Owner, query.Limit, query.Offset, query.ProjectId)}";
                 using var response = await client.GetAsync(url, ct).ConfigureAwait(false);
                 if (response.StatusCode == HttpStatusCode.Unauthorized) return new(null, 0, Unauthorized: true);
                 // The server-wide cap answers a one-second wait, the shortest a refusal can ask for.

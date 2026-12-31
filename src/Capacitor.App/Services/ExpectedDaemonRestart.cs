@@ -100,6 +100,22 @@ public sealed class ExpectedDaemonRestart : IDisposable {
         }
     }
 
+    internal Func<bool> QuitHoldsRecovery { get; set; } = () => false;
+
+    internal bool WaitingOnlyForUpdate {
+        get {
+            lock (_lock) return IsExpected(toWaitOut: true) && !_marker && _updateHolds == 0 && !IsStarting() && !QuitHoldsRecovery();
+        }
+    }
+
+    // Order the synchronous launch with marker, hold and attach publications. Never await the child under the lock.
+    internal Task<T>? TryStartAfterUpdate<T>(Func<Task<T>> launch) {
+        lock (_lock) {
+            if (_disposed || _raw?.State != AttachState.Unreachable || !WaitingOnlyForUpdate) return null;
+            return launch();
+        }
+    }
+
     /// <summary>Makes the daemon's outage an expected one, past the grace, until the handle is disposed: an update
     /// stopped it for the updater to replace, and starting it again would run the install being replaced.</summary>
     public IDisposable HoldForUpdate() {
