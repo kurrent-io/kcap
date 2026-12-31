@@ -1,13 +1,12 @@
 namespace Capacitor.App.Services;
 
-using System.Text;
 using SvcSystems.UI.Terminal;
 
 /// Production ITerminalSurface wrapping SvcSystems.UI.Terminal's TerminalControlModel.
 ///
-/// InputProduced fans in two sources, and a PTY round trip needs both: the model's UserInput
-/// (keyboard and mouse) and the engine's DataReceived (terminal-originated replies such as a
-/// cursor position report), which neither the SvcSystems wrapper nor the model re-expose.
+/// The model's UserInput carries both the viewer's input and the engine's replies (such as a cursor
+/// position report), and a PTY round trip needs both. Only the first is typing, and a replay sends
+/// neither. Subscribing to the engine's DataReceived as well would send every reply twice.
 public sealed class XtermTerminalSurface : ITerminalSurface {
     /// The VM-owned model handle the view binds.
     public TerminalControlModel Model { get; }
@@ -26,6 +25,7 @@ public sealed class XtermTerminalSurface : ITerminalSurface {
     readonly (int Cols, int Rows) _placeholder;
     readonly string? _dumpPath;
     readonly string? _eventsPath;
+    bool _feeding;
     bool _replaying;
 
     /// A local agent's pane. ConPTY leaves a resize's rewrapping to the terminal, so on Windows the
@@ -49,16 +49,13 @@ public sealed class XtermTerminalSurface : ITerminalSurface {
             Cols = cols,
             Rows = rows,
             ReflowOnResize = reflowOnResize,
+            // Advertising it switches an agent to key encodings no vendor's composer has been
+            // checked with in this pane.
+            KittyKeyboardEnabled = false,
         });
-
-        // The control encodes keys with the legacy generators only, so the engine must not
-        // advertise the kitty keyboard protocol: an agent that reads the advertisement expects
-        // encodings the pane never sends.
-        Model.Terminal.Engine.Options.KittyKeyboardEnabled = false;
 
         Model.UserInput += OnUserInput;
         Model.SizeChanged += OnSizeChanged;
-        Model.Terminal.Engine.DataReceived += OnDataReceived;
         NoteDiagnostic($"surface {cols}x{rows} reflow={reflowOnResize} placeholder={awaitsPaneSize}");
     }
 
@@ -72,8 +69,8 @@ public sealed class XtermTerminalSurface : ITerminalSurface {
     public void Feed(IReadOnlyList<string> pieces, bool replay = false) {
         Model.SearchService?.Invalidate();
         var atBottom = Model.Terminal.Buffer.IsAtBottom;
-        var previous = _replaying;
-        _replaying = replay;
+        var previous = (_feeding, _replaying);
+        (_feeding, _replaying) = (true, replay);
         try {
             foreach (var piece in pieces) {
                 if (_dumpPath is not null) File.AppendAllText(_dumpPath, piece);
@@ -81,7 +78,7 @@ public sealed class XtermTerminalSurface : ITerminalSurface {
                     Model.Terminal.Feed(TerminalGlyphSubstitution.Apply(piece, start, Math.Min(ParseChars, piece.Length - start)));
             }
         } finally {
-            _replaying = previous;
+            (_feeding, _replaying) = previous;
         }
         Model.UpdateDisplay();
         if (atBottom) Model.EnsureCaretIsVisible();
@@ -98,14 +95,14 @@ public sealed class XtermTerminalSurface : ITerminalSurface {
     }
 
     void OnUserInput(object? sender, TerminalUserInputEventArgs e) {
-        Typed?.Invoke();
-        InputProduced?.Invoke(e.Data.ToArray());
+        if (_replaying) return;
+        var data = e.Data.ToArray();
+        if (!_feeding && !IsResizeReport(data)) Typed?.Invoke();
+        InputProduced?.Invoke(data);
     }
 
-    // The engine hands a reply back as a decoded string; the PTY side needs bytes.
-    void OnDataReceived(object? sender, XTerm.Events.TerminalEvents.DataEventArgs e) {
-        if (!_replaying) InputProduced?.Invoke(Encoding.UTF8.GetBytes(e.Data));
-    }
+    /// The in-band resize report (CSI 48 ; … t), the one reply the engine sends outside a feed.
+    static bool IsResizeReport(ReadOnlySpan<byte> data) => data.StartsWith("\e[48;"u8) && data[^1] == (byte)'t';
 
     void OnSizeChanged(object? sender, TerminalSizeChangedEventArgs e) {
         _measured = true;
