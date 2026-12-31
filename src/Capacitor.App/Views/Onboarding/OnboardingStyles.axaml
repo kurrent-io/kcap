@@ -483,6 +483,8 @@
     </Style>
     <Style Selector="Button.onboardingEditionCard.onboardingSignInRow /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="Background" Value="Transparent" />
+    </Style>
+    <Style Selector="Button.onboardingEditionCard.onboardingSignInRow:not(:focus-visible) /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="BorderBrush" Value="{StaticResource KcapBorderBrush}" />
         <Setter Property="BoxShadow" Value="0 0 0 0 #00000000" />
     </Style>

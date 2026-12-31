@@ -519,8 +519,8 @@ public partial class MainWindow : ReactiveWindow<MainWindowViewModel> {
 
     // The band and Window.Title name where this window is: the app, then the open session's checkout.
     // KCAP_APP_TITLE replaces the app name so a second copy stays distinct. The label is drawn in
-    // Modern when that band is empty: the launcher, or a session. Search, the command palette, and
-    // onboarding occupy it, and Classic's header is the band. Window.Title stays set in every view.
+    // Modern when that band is empty: the launcher, or a session. Search, a full-width page, the command
+    // palette, and onboarding occupy it, and Classic's header is the band. Window.Title stays set in every view.
     void ShowInstanceTitle() {
         var prefix = AppWindowTitle.Prefix;
         SetWindowTitle(prefix);
@@ -535,14 +535,16 @@ public partial class MainWindow : ReactiveWindow<MainWindowViewModel> {
             .Select(_ => IsModern)
             .StartWith(IsModern);
         var coversBand = Observable.Switch(this.WhenAnyValue(x => x.ViewModel)
-                .Select(vm => vm is null
-                    ? Observable.Return(false)
-                    : vm.WhenAnyValue(x => x.IsSearchOpen)))
-            .CombineLatest(_commandPaletteOpen.StartWith(false), (search, palette) => search || palette);
+                .Select(vm => vm is null ? Observable.Return(false) : FillsBand(vm)))
+            .CombineLatest(_commandPaletteOpen.StartWith(false), (view, palette) => view || palette);
         InstanceTitle.Bind(IsVisibleProperty, this.GetObservable(IsExtendedIntoWindowDecorationsProperty)
             .CombineLatest(OnboardingPane.GetObservable(IsVisibleProperty), modern, coversBand,
                 DrawsInstanceTitle));
     }
+
+    /// Search or a full-width page. A docked page leaves the band to the session beside it.
+    internal static IObservable<bool> FillsBand(MainWindowViewModel vm) =>
+        vm.WhenAnyValue(x => x.IsSearchOpen, x => x.ShownPage, (search, page) => search || page is not null);
 
     /// Modern's empty band: the launcher, or a session. A view that fills the band draws no label.
     internal static bool DrawsInstanceTitle(bool extended, bool onboarding, bool modern, bool covered) =>

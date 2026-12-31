@@ -14,7 +14,7 @@
                         AutomationProperties.Name="Continue" Command="{Binding ContinueAfterSignUpCommand}">
                     <StackPanel Orientation="Horizontal" Spacing="7">
                         <TextBlock Text="Continue" VerticalAlignment="Center" />
-                        <icons:AppIcon Kind="ExternalLink" Size="14" VerticalAlignment="Center" />
+                        <icons:AppIcon Kind="ExternalLink" Size="16" VerticalAlignment="Center" />
                     </StackPanel>
                 </Button>
 
@@ -68,7 +68,7 @@
                         IsEnabled="{Binding Idle}" IsVisible="{Binding ShowPrimaryAction}">
                     <StackPanel Orientation="Horizontal" Spacing="7">
                         <TextBlock Text="{Binding WorkAccountLabel}" VerticalAlignment="Center" />
-                        <icons:AppIcon Kind="ExternalLink" Size="14" VerticalAlignment="Center" />
+                        <icons:AppIcon Kind="ExternalLink" Size="16" VerticalAlignment="Center" />
                     </StackPanel>
                 </Button>
 

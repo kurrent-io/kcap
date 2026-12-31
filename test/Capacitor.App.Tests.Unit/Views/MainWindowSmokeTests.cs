@@ -1253,6 +1253,10 @@ public class MainWindowSmokeTests {
             var railView = window.FindDescendantOfType<SessionRailView>()!;
             var host = window.FindControl<ContentControl>("PageHost")!;
             var link = railView.FindControl<Button>("RailViewAllButton")!;
+            // A headless window never extends into its title bar, so the drawn title cannot show here.
+            var fillsBand = false;
+            using var _ = MainWindow.FillsBand(vm).Subscribe(fills => fillsBand = fills);
+            await Assert.That(fillsBand).IsFalse();
             await Assert.That(host.IsVisible).IsFalse();
             await Assert.That(link.IsVisible).IsFalse();
             await Assert.That(railView.FindControl<Button>("RailWorkItemsPageButton")!.IsVisible).IsFalse();
@@ -1260,6 +1264,7 @@ public class MainWindowSmokeTests {
             railView.FindControl<Button>("RailSessionsPageButton")!.Command!.Execute(PageKey.Sessions);
             Dispatcher.UIThread.RunJobs();
             await Assert.That(host.IsVisible).IsTrue();
+            await Assert.That(fillsBand).IsTrue();
             await Assert.That(window.FindControl<Grid>("LauncherPane")!.IsVisible).IsFalse();
             await Assert.That(host.FindDescendantOfType<SessionsPageView>()!.FindDescendantOfType<ListPage>()!.Heading).IsEqualTo("Sessions");
 
@@ -1267,6 +1272,7 @@ public class MainWindowSmokeTests {
             sessions.PagingSubject.OnNext(new ServerSessionsPaging(20, 84, 1, true, false));
             Dispatcher.UIThread.RunJobs();
             await Assert.That(host.IsVisible).IsFalse();
+            await Assert.That(fillsBand).IsFalse();
             await Assert.That(link.IsVisible).IsTrue();
             link.Command!.Execute(link.CommandParameter);
             Dispatcher.UIThread.RunJobs();
