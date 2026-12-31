@@ -95,7 +95,6 @@ public class McpPassServerTests {
     /// <summary>A tool's description is the only text sure to reach the agent with the tool, so each rule stands on the tool
     /// it governs.</summary>
     [Test]
-    [Arguments("pass", "You may offer it")]
     [Arguments("pass", "show the exact text")]
     [Arguments("pass", "quoted exactly")]
     [Arguments("pass", "call approve_pass only after their explicit yes")]
