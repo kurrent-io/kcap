@@ -50,7 +50,7 @@ public sealed class ClaudeCreatedPullRequestAdapter : ICreatedPullRequestAdapter
                         evidence.CreateEnded(id, at);
                         break;
                     case ("assistant", "text") when block.Str("text") is { } text:
-                        evidence.Named(text, at);
+                        evidence.Named(text);
                         break;
                 }
             }

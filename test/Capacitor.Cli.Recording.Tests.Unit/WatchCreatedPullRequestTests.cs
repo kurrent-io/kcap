@@ -14,7 +14,7 @@ public class WatchCreatedPullRequestTests {
       + "\"}}}}";
 
     static void Observe(WatchState state, string line) =>
-        TranscriptRecorder.ObserveCreatedPullRequest(state, "claude", CreatedPullRequestAdapters.For("claude")!, line);
+        TranscriptRecorder.ObserveCreatedPullRequest(state, "claude", CreatedPullRequestAdapters.For("claude")!, line, new FakeTimeProvider(ReadAt));
 
     static CreatedPullRequest Created(int number) => new("kurrent-io", "kcap-cli", number, $"https://github.com/kurrent-io/kcap-cli/pull/{number}");
 
@@ -184,6 +184,9 @@ public class WatchCreatedPullRequestTests {
     static readonly DateTimeOffset CreateEnded   = CreateStarted.AddSeconds(13);
     static readonly DateTimeOffset RepliedAt     = CreateEnded.AddSeconds(7);
 
+    // A restarted recorder reads its whole transcript again, long after it was written.
+    static readonly DateTimeOffset ReadAt = RepliedAt.AddHours(1);
+
     static string BashCall(string command) =>
         $$$"""{"type":"assistant","timestamp":"{{{CreateStarted:O}}}","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_1","name":"Bash","input":{"command":"{{{command}}}"}}]}}""";
 
@@ -217,7 +220,9 @@ public class WatchCreatedPullRequestTests {
         await Assert.That(posted).IsEquivalentTo(["#1070 True", "#1071 True"]);
     }
 
+    // A PR another session opened moments before is one gh refuses to create again, and the reply still names it.
     [Test]
+    [Arguments(-30)]
     [Arguments(-600)]
     [Arguments(600)]
     public async Task A_pr_the_reply_names_that_was_created_outside_the_command_is_dropped(int secondsFromStart) {
@@ -250,15 +255,16 @@ public class WatchCreatedPullRequestTests {
         await Assert.That(lookups).IsEqualTo(1);
     }
 
-    // An example URL in a reply never resolves; a real one may only have hit a slow gh.
+    // An example URL in a reply never resolves; a real one may only have hit a slow gh. The wait counts from when the
+    // recorder read the reply, so a restart gives it afresh.
     [Test]
     [Arguments(1, true)]
     [Arguments(30, false)]
-    public async Task A_named_pr_gh_cannot_describe_is_retried_only_for_a_while(int minutesAfterReply, bool kept) {
+    public async Task A_named_pr_gh_cannot_describe_is_retried_only_for_a_while(int minutesAfterRead, bool kept) {
         var state = ObservedReply(HiddenCreates, 1070);
 
         await RecorderHousekeeping.LinkCreatedPullRequestsAsync(state, (_, _) => Task.FromResult<PrInfo?>(null), (_, _, _) => Task.FromResult(true),
-            Budget, new FakeTimeProvider(RepliedAt.AddMinutes(minutesAfterReply)), CancellationToken.None, lastChance: false, () => { });
+            Budget, new FakeTimeProvider(ReadAt.AddMinutes(minutesAfterRead)), CancellationToken.None, lastChance: false, () => { });
 
         await Assert.That(state.PendingCreatedPullRequests.Count).IsEqualTo(kept ? 1 : 0);
     }
@@ -282,8 +288,8 @@ public class WatchCreatedPullRequestTests {
         var state = new WatchState();
         var log   = new List<string>();
 
-        TranscriptRecorder.CreatedPullRequestsReplay(state, "split", SplitAdapter.Instance).OnLine("call\tc1\tgh pr create --fill");
-        TranscriptRecorder.ObserveCreatedPullRequest(state, "split", SplitAdapter.Instance, "result\tc1\thttps://github.com/kurrent-io/kcap-cli/pull/1917", log.Add);
+        TranscriptRecorder.CreatedPullRequestsReplay(state, "split", SplitAdapter.Instance, TimeProvider.System).OnLine("call\tc1\tgh pr create --fill");
+        TranscriptRecorder.ObserveCreatedPullRequest(state, "split", SplitAdapter.Instance, "result\tc1\thttps://github.com/kurrent-io/kcap-cli/pull/1917", TimeProvider.System, log.Add);
 
         await Assert.That(state.PendingCreatedPullRequests).IsEquivalentTo([Created(1917)]);
         await Assert.That(log.Single()).Contains("call c1");
@@ -300,10 +306,10 @@ public class WatchCreatedPullRequestTests {
         var state = new WatchState();
         var pi    = CreatedPullRequestAdapters.For("pi")!;
 
-        TranscriptRecorder.CreatedPullRequestsReplay(state, "pi", pi).OnLine(
+        TranscriptRecorder.CreatedPullRequestsReplay(state, "pi", pi, TimeProvider.System).OnLine(
             """{"type":"message","id":"a1","message":{"role":"assistant","content":[{"type":"toolCall","id":"call_pr","name":"bash","arguments":{"command":"gh pr create --fill"}}]}}""");
         TranscriptRecorder.ObserveCreatedPullRequest(state, "pi", pi,
-            """{"type":"message","id":"r1","message":{"role":"toolResult","toolCallId":"call_pr","toolName":"bash","content":[{"type":"text","text":"https://github.com/kurrent-io/kcap-cli/pull/1917\n"}],"isError":false}}""");
+            """{"type":"message","id":"r1","message":{"role":"toolResult","toolCallId":"call_pr","toolName":"bash","content":[{"type":"text","text":"https://github.com/kurrent-io/kcap-cli/pull/1917\n"}],"isError":false}}""", TimeProvider.System);
 
         await Assert.That(state.PendingCreatedPullRequests).IsEquivalentTo([Created(1917)]);
     }

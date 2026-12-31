@@ -77,16 +77,17 @@ public sealed partial class CreatedPullRequestEvidence(int capacity = 16) {
         if (_running.Remove(callId, out var from)) _ran.Add((from, at));
     }
 
-    /// <summary>Whether <paramref name="created"/> falls while one of those commands ran.</summary>
-    public bool RanCreateAt(DateTimeOffset created, TimeSpan slack) => _ran.Exists(r => created >= r.From - slack && created <= r.To + slack);
+    /// <summary>Whether <paramref name="created"/> falls while one of those commands ran. <paramref name="slack"/> applies
+    /// only after its end: a PR made just before the start is another session's, which gh refuses to create again.</summary>
+    public bool RanCreateAt(DateTimeOffset created, TimeSpan slack) => _ran.Exists(r => created >= r.From && created <= r.To + slack);
 
     /// <summary>The PR URLs in an agent's reply. Each is found once: a PR that already existed when first named cannot
     /// be the work of a later command.</summary>
-    public void Named(string reply, DateTimeOffset at) {
+    public void Named(string reply) {
         if (!RanCreate) return;
 
         foreach (Match match in NamedPullRequestUrl().Matches(reply)) {
-            if (_named.Add(match.Value) && ToPullRequest(match) is { } pr) _found.Add(new(pr with { UnconfirmedAt = at, NamedInReply = true }, null));
+            if (_named.Add(match.Value) && ToPullRequest(match) is { } pr) _found.Add(new(pr with { NamedInReply = true }, null));
         }
     }
 
