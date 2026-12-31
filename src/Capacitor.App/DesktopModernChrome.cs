@@ -7,8 +7,8 @@ namespace Capacitor.App;
 
 /// Applies the Modern look-and-feel classes (<c>modern</c>, <c>modernGlass</c>, <c>modernMotion</c>)
 /// and global accessibility gates (<c>noGlass</c>, <c>reduceMotion</c>) to every open window and popup
-/// root, degrading glass to opaque surfaces under higher contrast or OS reduced-transparency and
-/// dropping transitions when reduced motion is active.
+/// root, degrading glass to opaque surfaces under higher contrast, OS reduced-transparency or software
+/// rendering, and dropping transitions when reduced motion is active.
 internal sealed class DesktopModernChrome : IDisposable {
     public const string ModernClass = "modern";
     public const string GlassClass = "modernGlass";
@@ -25,6 +25,8 @@ internal sealed class DesktopModernChrome : IDisposable {
     readonly Func<bool>? _systemReducesTransparency;
     DesktopLookAndFeel _lookAndFeel;
     bool _highContrast;
+    bool _reducesTransparency;
+    bool _softwareRendered;
     bool _disposed;
 
     public DesktopModernChrome(Application application, Func<bool>? systemReducesTransparency = null) {
@@ -71,18 +73,25 @@ internal sealed class DesktopModernChrome : IDisposable {
         if (!_disposed) SyncAll();
     }
 
+    /// Without a GPU, glass has no blur and its wide shadows are drawn on the CPU, so the app settles on the
+    /// opaque surfaces for the rest of its run.
+    internal static void NoteSoftwareRendering() {
+        if (_active is not { _softwareRendered: false } chrome) return;
+        chrome._softwareRendered = true;
+        chrome.SyncAll();
+    }
+
     void SyncAll() {
-        var modern = _lookAndFeel == DesktopLookAndFeel.Modern;
-        var noGlass = _highContrast || ReducesTransparency();
-        var glass = modern && !noGlass;
-        var reduceMotion = ReducedMotion.IsOn;
-        var motion = modern && !reduceMotion;
-        foreach (var root in Roots) ApplyClasses(root, modern, glass, noGlass, motion, reduceMotion);
+        _reducesTransparency = ReducesTransparency();
+        // A copy: restyling a window can open or close a popup, which edits Roots.
+        foreach (var root in Roots.ToArray()) {
+            if (Roots.Contains(root)) Sync(root);
+        }
     }
 
     void Sync(WindowBase root) {
         var modern = _lookAndFeel == DesktopLookAndFeel.Modern;
-        var noGlass = _highContrast || ReducesTransparency();
+        var noGlass = _highContrast || _reducesTransparency || _softwareRendered;
         var glass = modern && !noGlass;
         var reduceMotion = ReducedMotion.IsOn;
         var motion = modern && !reduceMotion;
@@ -135,7 +144,7 @@ internal sealed class DesktopModernChrome : IDisposable {
         if (ReferenceEquals(_active, this)) {
             _active = null;
             _application.Resources.Remove(LookAndFeelResource);
-            foreach (var root in Roots) Clear(root);
+            foreach (var root in Roots.ToArray()) Clear(root);
         }
     }
 }
