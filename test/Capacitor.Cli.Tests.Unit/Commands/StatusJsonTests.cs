@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Capacitor.Cli.Commands;
+using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Harness.Codex;
 
 namespace Capacitor.Cli.Tests.Unit.Commands;
@@ -11,6 +12,7 @@ public class StatusJsonTests {
 
     static StatusJson Payload(
             StatusCommand.ServerReach? server = null, StatusCommand.AuthSnapshot? auth = null,
+            StorageProblem? storage = null,
             IReadOnlyList<StatusCommand.DaemonEntry>? daemons = null) =>
         StatusCommand.BuildPayload(
             "default",
@@ -18,6 +20,7 @@ public class StatusJsonTests {
             auth ?? new StatusCommand.AuthSnapshot(StatusAuthState.Valid, "george", Expiry),
             "1.1.2", new UpdateAdvisory("1.1.2", "1.2.0", Newer: true, ServerCapped: true), bundled: false,
             [new StatusHarnessJson("claude", true, false, "kcap plugin install")],
+            storage,
             daemons ?? [new StatusCommand.DaemonEntry("laptop", 42, true)]);
 
     [Test]
@@ -37,6 +40,17 @@ public class StatusJsonTests {
         await Assert.That(r.GetProperty("harnesses")[0].GetProperty("last_hook_event").ValueKind).IsEqualTo(JsonValueKind.Null);
     }
 
+    [Test]
+    public async Task Carries_why_data_cannot_be_written_and_null_when_it_can() {
+        using var refused  = JsonDocument.Parse(StatusJsonRender.Render(Payload(storage: new(StorageProblemKinds.Denied, "/data"))));
+        using var writable = JsonDocument.Parse(StatusJsonRender.Render(Payload()));
+
+        var storage = refused.RootElement.GetProperty("storage");
+        await Assert.That(storage.GetProperty("kind").GetString()).IsEqualTo("denied");
+        await Assert.That(storage.GetProperty("folder").GetString()).IsEqualTo("/data");
+        await Assert.That(writable.RootElement.GetProperty("storage").ValueKind).IsEqualTo(JsonValueKind.Null);
+    }
+
     /// <summary>The text report names a missing vendor CLI before the install command, so the JSON carries it too.</summary>
     [Test]
     public async Task Renders_the_missing_cli_an_install_command_needs_and_null_without_one() {
@@ -47,7 +61,7 @@ public class StatusJsonTests {
             [
                 new StatusHarnessJson("kiro", true, false, "kcap plugin install --kiro", MissingCli: "kiro-cli"),
                 new StatusHarnessJson("claude", true, false, "kcap plugin install"),
-            ], []);
+            ], null, []);
 
         using var doc = JsonDocument.Parse(StatusJsonRender.Render(payload));
         var harnesses = doc.RootElement.GetProperty("harnesses");
@@ -63,7 +77,7 @@ public class StatusJsonTests {
             "default", new StatusCommand.ServerReach(Server, true, null),
             new StatusCommand.AuthSnapshot(StatusAuthState.Valid, "george", Expiry),
             "1.1.2", new UpdateAdvisory("1.1.2", null, Newer: false, ServerCapped: false), bundled: false,
-            [new StatusHarnessJson("codex", true, true, null, at)], []);
+            [new StatusHarnessJson("codex", true, true, null, at)], null, []);
 
         using var doc = JsonDocument.Parse(StatusJsonRender.Render(payload));
 
@@ -80,7 +94,7 @@ public class StatusJsonTests {
             [
                 new StatusHarnessJson("codex", true, false, null, null, StatusCommand.HooksTrustToken(CodexHooksTrust.Untrusted)),
                 new StatusHarnessJson("claude", true, true, null),
-            ], []);
+            ], null, []);
 
         using var doc = JsonDocument.Parse(StatusJsonRender.Render(payload));
         var harnesses = doc.RootElement.GetProperty("harnesses");

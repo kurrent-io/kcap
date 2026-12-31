@@ -40,7 +40,7 @@ public class AgentOrchestratorLocalAttachTests {
     // back for disposal — these pre-existing LocalControlServer tests don't exercise StatusSubscribe
     // at all, so the wiring only needs to satisfy the ctor.
     static DaemonStatusIpc TestStatusIpc(DaemonConfig config, AgentOrchestrator orch, ServerConnection connection) =>
-        new(config, orch, connection, new DaemonStatusNotifier(), TimeProvider.System);
+        new(config, orch, connection, new DaemonStatusNotifier(), TestStorage.Watch(new DaemonStatusNotifier()), TimeProvider.System);
 
     // A throwaway broker: these LocalControlServer tests never exercise permission prompts.
     static PermissionIpc TestPermissionIpc() =>

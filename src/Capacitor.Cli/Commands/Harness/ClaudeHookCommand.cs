@@ -597,8 +597,8 @@ public sealed class ClaudeHookCommand(
             // The freeze is a local file write that needs no client, so it belongs on this arm too:
             // without it the first PreToolUse builds the snapshot against files edited since the
             // session began, and the session is governed by a policy it never started under.
-            string? degradedPolicyNotice = command == "session-start" && sessionId is not null
-                ? FreezePolicySnapshot(sessionId, cwd is null ? null : GitRepository.FindRoot(cwd))
+            string? startNotice = command == "session-start"
+                ? StartNotice(sessionId is null ? null : FreezePolicySnapshot(sessionId, cwd is null ? null : GitRepository.FindRoot(cwd)))
                 : null;
 
             // Report what the append ACTUALLY did, and only for events that are spoolable at all —
@@ -635,7 +635,7 @@ public sealed class ClaudeHookCommand(
             }
 
             // Nothing else on this arm writes stdout, so the notice is the arm's only object.
-            WriteSessionStart(stdout ?? Console.Out, null, degradedPolicyNotice);
+            WriteSessionStart(stdout ?? Console.Out, null, startNotice);
 
             return 0;
         }
@@ -952,7 +952,7 @@ public sealed class ClaudeHookCommand(
                     ["systemMessage"] = AuthRejectionNotice.RecordingNotice(
                         AuthRejectionNotice.FromAuthStatus(authStatus))
                 };
-                writer.WriteLine(notice.ToJsonString());
+                WriteSessionStart(writer, notice.ToJsonString(), StartNotice(null));
             }
             return 0;
         }
@@ -1113,7 +1113,7 @@ public sealed class ClaudeHookCommand(
             }
 
             // A degradation must reach the user, so it rides whatever this arm writes to stdout below.
-            var policyNotice = sessionId is null ? null : FreezePolicySnapshot(sessionId, repoRoot);
+            var startNotice = StartNotice(sessionId is null ? null : FreezePolicySnapshot(sessionId, repoRoot));
             HookTiming.Mark("policy-snapshot");
 
             // Inject default_visibility from the active V2 profile. The legacy top-level
@@ -1160,7 +1160,7 @@ public sealed class ClaudeHookCommand(
                     spool.Append(sessionId, "session-start", body);
                     await Console.Error.WriteLineAsync($"[kcap] session-start spooled (ordering guard); will retry on the next kcap hook ({sessionId})");
                 }
-                WriteSessionStart(writer, null, policyNotice);
+                WriteSessionStart(writer, null, startNotice);
                 return 0;
             }
 
@@ -1256,7 +1256,7 @@ public sealed class ClaudeHookCommand(
                 var rejection = code == 401
                     ? new JsonObject { ["systemMessage"] = AuthRejectionNotice.RecordingNotice(StoredCredentialState.LooksValid) }.ToJsonString()
                     : null;
-                WriteSessionStart(writer, rejection, policyNotice);
+                WriteSessionStart(writer, rejection, startNotice);
 
                 return 0;
             }
@@ -1346,7 +1346,7 @@ public sealed class ClaudeHookCommand(
 
             resp.Dispose();
 
-            WriteSessionStart(writer, envelope, policyNotice);
+            WriteSessionStart(writer, envelope, startNotice);
             HookTiming.Mark("context");
 
             return 0;
@@ -1605,18 +1605,29 @@ public sealed class ClaudeHookCommand(
         }
     }
 
+    /// <summary>What the user must be told at session start: a degraded policy, and data that can't be saved.</summary>
+    string? StartNotice(string? policyNotice) {
+        var storage = StorageCheck.Run(StorageCheck.Folders(config)) is { } problem ? $"[kcap] {problem.Describe()}" : null;
+
+        return (policyNotice, storage) switch {
+            (null, _) => storage,
+            (_, null) => policyNotice,
+            _         => $"{policyNotice}\n{storage}",
+        };
+    }
+
     /// <summary>A diagnostic that fails to write is dropped: it must never cost the session its context.</summary>
     static void TryWriteDiagnostic(string message) {
         try { Console.Error.WriteLine($"[kcap] {message}"); } catch { /* stderr unavailable */ }
     }
 
     /// <summary>
-    /// Writes the session-start arm's single stdout object, folding a policy-degradation notice
+    /// Writes the session-start arm's single stdout object, folding the notices for the user
     /// into whatever the flow produced. One object, never two: Claude parses the hook's stdout as
     /// one value, so a notice written beside an envelope would cost the reader both.
     /// </summary>
-    static void WriteSessionStart(TextWriter writer, string? json, string? policyNotice) {
-        if (policyNotice is null) {
+    static void WriteSessionStart(TextWriter writer, string? json, string? userNotice) {
+        if (userNotice is null) {
             if (json is not null) writer.WriteLine(json);
 
             return;
@@ -1633,8 +1644,8 @@ public sealed class ClaudeHookCommand(
         }
 
         merged["systemMessage"] = merged["systemMessage"] is JsonValue existing && existing.TryGetValue<string>(out var text)
-            ? $"{text}\n{policyNotice}"
-            : policyNotice;
+            ? $"{text}\n{userNotice}"
+            : userNotice;
 
         writer.WriteLine(merged.ToJsonString());
     }

@@ -1143,11 +1143,14 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
             .CombineLatest(_machineSelectionChanges,
                 (found, sel) => !sel.Remote && found is { Labels.Count: > 0 } ? NewHarnessesNotice(found.Labels) : null)
             .DistinctUntilChanged();
+        // Agents still launch while this machine can't save kcap's data, so it stays out of the notices Start is gated on.
+        var storageNotice = daemon.Snapshots.Select(s => s.Daemon.Storage?.Describe()).StartWith((string?)null)
+            .DistinctUntilChanged().ObserveOn(RxSchedulers.MainThreadScheduler);
         var bannerContent = connectionNotices.CombineLatest(
-            _daemonStartMessageFeed, _machineSelectionChanges, harnessNotice, newHarnessNotice,
-            (notice, startMessage, sel, harness, newHarness) => {
+            _daemonStartMessageFeed, _machineSelectionChanges, harnessNotice, storageNotice, newHarnessNotice,
+            (notice, startMessage, sel, harness, storage, newHarness) => {
                 var content = BannerContentFor(notice, sel.Remote ? null : startMessage);
-                return content.Message is null ? (Message: newHarness ?? harness, Detail: null) : content;
+                return content.Message is null ? (Message: (sel.Remote ? null : storage) ?? newHarness ?? harness, Detail: null) : content;
             });
         _bannerMessage = bannerContent.Select(content => content.Message)
             .ToProperty(this, x => x.BannerMessage, ConnectingNotice)

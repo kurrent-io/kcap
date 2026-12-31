@@ -1,3 +1,5 @@
+using Capacitor.Cli.Core;
+
 namespace Capacitor.Cli.Commands;
 
 /// <summary>Machine-readable payload for <c>kcap status --json</c>.</summary>
@@ -5,6 +7,9 @@ namespace Capacitor.Cli.Commands;
 /// server is configured and this CLI can authenticate to it — with credentials the token store
 /// still considers good, or because the server asks for none. It does not assert the server accepts
 /// them — <c>kcap whoami</c> is what asks the server.</param>
+/// <param name="Storage">Why kcap can't write its data here, or null when it can.</param>
 public sealed record StatusJson(
     bool Configured, string Profile, StatusServerJson Server, StatusAuthJson Auth,
-    StatusVersionJson Version, IReadOnlyList<StatusHarnessJson> Harnesses, StatusDaemonJson Daemon);
+    StatusVersionJson Version, IReadOnlyList<StatusHarnessJson> Harnesses,
+    StorageProblem? Storage,
+    StatusDaemonJson Daemon);

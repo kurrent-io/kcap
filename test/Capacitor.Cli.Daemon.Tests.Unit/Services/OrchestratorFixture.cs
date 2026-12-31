@@ -1,3 +1,4 @@
+using Capacitor.Cli.Core;
 using System.Runtime.CompilerServices;
 using Capacitor.Cli.Daemon.Services;
 using Microsoft.Extensions.Hosting;
@@ -65,10 +66,13 @@ sealed class OrchestratorFixture : IAsyncDisposable {
             statusNotifier: notifyOrchestrator ? Notifier : null,
             recorder: recorder?.Invoke(Config));
 
-        StatusIpc = new DaemonStatusIpc(Config, Orchestrator, Connection, Notifier, TimeProvider.System);
+        Storage   = TestStorage.Watch(Notifier, () => StorageProblem);
+        StatusIpc = new DaemonStatusIpc(Config, Orchestrator, Connection, Notifier, Storage, TimeProvider.System);
     }
 
     public TempDaemonStore          Daemons      { get; }
+    public StorageWatch             Storage      { get; }
+    public StorageProblem?          StorageProblem { get; set; }
     public DaemonConfig             Config       { get; }
     public LaunchConsentStore       ConsentStore { get; }
     public LaunchConsentBroker      Broker       { get; }

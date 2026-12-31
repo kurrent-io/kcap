@@ -39,7 +39,9 @@ public sealed class FakeDaemonClientService : IDaemonClientService {
             string connection = "connected", int active = 0, int max = 5, int? pid = null, string? instanceId = null,
             string[]? supportedVendors = null, Dictionary<string, VendorModelOption[]>? vendorModels = null,
             Dictionary<string, VendorModelOption[]>? vendorModelsByAccount = null,
-            string? credential = null, string? profile = null) {
+            string? credential = null,
+            StorageProblem? storage = null,
+            string? profile = null) {
         var agents = Enumerable.Range(0, active).Select(i => new AgentStatusDto(
             Id: $"a{i}", Kind: "agent", Vendor: "claude", RepoPath: null, Status: "Running",
             FlowRunId: null, FlowRole: null, Requester: null, CreatedAt: DateTime.UtcNow, Model: null,
@@ -47,7 +49,7 @@ public sealed class FakeDaemonClientService : IDaemonClientService {
         )).ToList();
         return new DaemonStatusDto(
             new DaemonInfoDto(daemon, version, serverUrl, connection, max, active, pid, instanceId, supportedVendors, vendorModels,
-                credential, profile, vendorModelsByAccount),
+                credential, profile, vendorModelsByAccount, Storage: storage),
             agents);
     }
 }
