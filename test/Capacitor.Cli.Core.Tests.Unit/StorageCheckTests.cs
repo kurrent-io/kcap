@@ -29,6 +29,17 @@ public class StorageCheckTests {
         await Assert.That(StorageCheck.Run([open, closed])).IsEqualTo(new StorageProblem(StorageProblemKinds.Denied, closed));
     }
 
+    /// <summary>A file standing where the folder should be fails the write without saying why.</summary>
+    [Test]
+    public async Task A_failure_that_does_not_tell_leaves_the_last_answer_standing() {
+        var last = new StorageProblem(StorageProblemKinds.Full, "/data");
+        var file = Tmp.CreateFile("not-a-folder");
+
+        await Assert.That(StorageCheck.Run([file], last)).IsEqualTo(last);
+        await Assert.That(StorageCheck.Run([file])).IsNull();
+        await Assert.That(StorageCheck.Run([Tmp.CreateDir("data")], last)).IsNull();
+    }
+
     /// <summary>The number each system gives for no space left and for a read-only disk. Anything else says nothing the
     /// user could act on.</summary>
     [Test]

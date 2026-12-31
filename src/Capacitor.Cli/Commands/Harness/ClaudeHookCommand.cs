@@ -1076,8 +1076,13 @@ public sealed class ClaudeHookCommand(
             // 1. Capture never lost: spawn the watcher before any slow git/gh/POST.
             //    Idempotent — safe to call even if the POST subsequently fails.
             if (sessionId is not null && transcriptPath is not null) {
-                await watchers.EnsureWatcherRunning(sessionId, transcriptPath,
-                    agentId: null, cwd: sessionCwd, skipTitle: isResumeOrCompact, handOffWithin: budget.Remaining);
+                try {
+                    await watchers.EnsureWatcherRunning(sessionId, transcriptPath,
+                        agentId: null, cwd: sessionCwd, skipTitle: isResumeOrCompact, handOffWithin: budget.Remaining);
+                } catch (Exception ex) {
+                    // The rest still says why to the user, when the disk is what refused it.
+                    TryWriteDiagnostic($"could not start recording {sessionId}: {ex.Message}");
+                }
             }
             HookTiming.Mark("watcher");
 

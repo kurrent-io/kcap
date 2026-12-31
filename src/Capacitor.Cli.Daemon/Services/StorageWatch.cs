@@ -7,7 +7,7 @@ namespace Capacitor.Cli.Daemon.Services;
 /// <summary>Checks every <see cref="Interval"/> that the folders kcap keeps its data in take a write, and tells status
 /// subscribers when that changes.</summary>
 internal sealed partial class StorageWatch(
-        Func<StorageProblem?> check, DaemonStatusNotifier notifier, TimeProvider time, ILogger<StorageWatch> logger) : BackgroundService {
+        Func<StorageProblem?, StorageProblem?> check, DaemonStatusNotifier notifier, TimeProvider time, ILogger<StorageWatch> logger) : BackgroundService {
     public static readonly TimeSpan Interval = TimeSpan.FromMinutes(1);
 
     volatile StorageProblem? _problem;
@@ -27,7 +27,7 @@ internal sealed partial class StorageWatch(
     }
 
     internal void CheckNow() {
-        var found = check();
+        var found = check(_problem);
         if (found == _problem) return;
 
         _problem = found;

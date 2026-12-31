@@ -248,32 +248,35 @@ public class ClaudeHookCommandTests {
     /// <summary>Whatever else the session start has to say, a folder kcap can't write to is said once, in the one object
     /// Claude reads.</summary>
     [Test, NotInParallel, ExcludeOn(TUnit.Core.Enums.OS.Windows)] // Unix permissions
-    [Arguments(AuthStatus.Ok, HttpStatusCode.OK)]
-    [Arguments(AuthStatus.Ok, HttpStatusCode.Unauthorized)]
-    [Arguments(AuthStatus.Expired, HttpStatusCode.OK)]
-    public async Task session_start_says_kcap_cannot_write_its_data(AuthStatus auth, HttpStatusCode answer) {
+    [Arguments(AuthStatus.Ok, HttpStatusCode.OK, false)]
+    [Arguments(AuthStatus.Ok, HttpStatusCode.OK, true)]
+    [Arguments(AuthStatus.Ok, HttpStatusCode.Unauthorized, false)]
+    [Arguments(AuthStatus.Expired, HttpStatusCode.OK, false)]
+    public async Task session_start_says_kcap_cannot_write_its_data(AuthStatus auth, HttpStatusCode answer, bool everywhere) {
         using var absent = new TempDir();
         using var fx     = new Fixture(Config.Root, answer);
         var       stdout = new StringWriter { NewLine = "\n" };
         var       spool  = Directory.CreateDirectory(Config.Root.Path(HookSpool.DirectoryName)).FullName;
+        // With nothing writable the watcher can't start either, which must not cost the user the reason.
+        var       closed = everywhere ? Config.Root.Directory : spool;
 
-        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(spool, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(closed, UnixFileMode.UserRead | UnixFileMode.UserExecute);
 
         try {
             var exit = await new ClaudeHookCommand(Config.Root, Resolutions.At("http://localhost", Config.Root), new HookClock(TimeProvider.System), Home, TestHarnesses.Under(Home), HostedAgent.Terminal, new FixedCapacitorHttpClient(), TestWatchers.For(Config.Root, Resolutions.At("http://localhost", Config.Root), new FixedCapacitorHttpClient()), FakeProcessStarter.Refusing(), router: new GitProviderRouter(), workdir: new WorkingDirectory(AppContext.BaseDirectory), accounts: TestAccounts.None).HandleCore(
                 fx.Client, auth, fx.Spool, new StringReader(
-                    $$"""{"hook_event_name":"SessionStart","session_id":"{{Sid}}","cwd":"{{AbsentCwd(absent)}}"}"""),
+                    $$"""{"hook_event_name":"SessionStart","session_id":"{{Sid}}","transcript_path":"/none","cwd":"{{AbsentCwd(absent)}}"}"""),
                 stdout: stdout);
 
             await Assert.That(exit).IsEqualTo(0);
         } finally {
-            if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(spool, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(closed, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         }
 
         var lines = stdout.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries);
         await Assert.That(lines.Length).IsEqualTo(1);
         await Assert.That(JsonNode.Parse(lines[0])!["systemMessage"]!.GetValue<string>())
-            .EndsWith($"[kcap] kcap can't write to {spool}. Check the folder's permissions.");
+            .EndsWith($"[kcap] kcap can't write to {closed}. Check the folder's permissions.");
     }
 
     /// <summary>The degraded arm never reaches HandleCore, so without its own freeze the first

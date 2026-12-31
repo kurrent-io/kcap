@@ -21,16 +21,26 @@ public static class StorageCheck {
     ];
 
     /// <summary>The first folder that refuses a write, or null. A folder that isn't there yet is skipped.</summary>
-    public static StorageProblem? Run(IEnumerable<string> folders) {
-        foreach (var folder in folders)
-            if (Probe(folder) is { } kind) return new(kind, folder);
+    /// <param name="last">What the check before this one found. It stands when a write fails for a reason that doesn't tell,
+    /// since only a write that worked shows the problem is over.</param>
+    public static StorageProblem? Run(IEnumerable<string> folders, StorageProblem? last = null) {
+        var told = true;
 
-        return null;
+        foreach (var folder in folders) {
+            if (Writes(folder, out var kind)) continue;
+            if (kind is not null) return new(kind, folder);
+
+            told = false;
+        }
+
+        return told ? null : last;
     }
 
-    static string? Probe(string folder) {
+    static bool Writes(string folder, out string? kind) {
+        kind = null;
+
         try {
-            if (!HistoryLocation.IsThere(folder)) return null;
+            if (!HistoryLocation.IsThere(folder)) return true;
 
             using var file = new FileStream(
                 Path.Combine(folder, $"{ProbePrefix}{Guid.NewGuid():N}"),
@@ -39,9 +49,11 @@ public static class StorageCheck {
                 });
             file.Write(new byte[ProbeBytes]);
 
-            return null;
+            return true;
         } catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
-            return KindOf(e);
+            kind = KindOf(e);
+
+            return false;
         }
     }
 

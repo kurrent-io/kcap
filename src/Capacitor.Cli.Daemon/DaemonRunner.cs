@@ -468,7 +468,7 @@ public static partial class DaemonRunner {
         // failing test; DaemonStatusWiringTests pins this mechanism.
         builder.Services.AddSingleton<DaemonStatusNotifier>();
         builder.Services.AddSingleton(sp => new StorageWatch(
-            () => StorageCheck.Run([.. StorageCheck.Folders(config.ConfigRoot), config.Store.Directory]),
+            last => StorageCheck.Run([.. StorageCheck.Folders(config.ConfigRoot), config.Store.Directory], last),
             sp.GetRequiredService<DaemonStatusNotifier>(), time, sp.GetRequiredService<ILogger<StorageWatch>>()));
         builder.Services.AddHostedService(sp => sp.GetRequiredService<StorageWatch>());
         builder.Services.AddSingleton<DaemonStatusIpc>();
