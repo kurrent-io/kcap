@@ -570,6 +570,48 @@ public class DoneStepViewModelTests {
         await Assert.That(visible).IsFalse();
     }
 
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task Late_preparation_after_detach_does_not_reattach_the_import_listener() {
+        var (factReadsAfterDetach, notificationsAfterDetach) = await AvaloniaSession.DispatchAsync(async () => {
+            Action<StreamedLine>? emit = null;
+            var gate = new TaskCompletionSource<StreamingResult>();
+            var cli = new FakeKcapCli {
+                ImportBehavior = (_, onLine, _) => {
+                    emit = onLine;
+                    return gate.Task;
+                },
+            };
+            var import = new HistoryImportRun(10, 1, "from the last 90 days", 1, a => a());
+            import.Start(cli, [new ImportRequest(ImportScopeChoice.Repo, null, [], ["a/b"])]);
+
+            var prepare = new TaskCompletionSource<WorkspaceReadiness>();
+            var reads = 0;
+            var vm = new DoneStepViewModel(() => {
+                reads++;
+                return Facts(import: import);
+            }, prepare: _ => prepare.Task);
+
+            await vm.OnEnterAsync(CancellationToken.None);
+            var readsBeforeDetach = reads;
+            vm.Detach();
+
+            var notifications = 0;
+            vm.PropertyChanged += (_, _) => notifications++;
+            prepare.SetResult(WorkspaceReadiness.Ready);
+            Dispatcher.UIThread.RunJobs();
+            emit!(new StreamedLine(ProcessStreamKind.Stdout, "  Loading s1 (claude)"));
+            gate.SetResult(new StreamingResult(0, false, []));
+            await import.Completion;
+            Dispatcher.UIThread.RunJobs();
+
+            return (reads - readsBeforeDetach, notifications);
+        });
+
+        await Assert.That(factReadsAfterDetach).IsEqualTo(0);
+        await Assert.That(notificationsAfterDetach).IsEqualTo(0);
+    }
+
     sealed class RecordingUrlOpener : IUrlOpener {
         public readonly List<string> Opened = [];
         public void Open(string url) => Opened.Add(url);

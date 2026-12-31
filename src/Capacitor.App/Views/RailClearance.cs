@@ -20,7 +20,7 @@ public static class RailClearance {
 
     public static readonly double ButtonSize = BesideWindowButtons ? 24 : 30;
     public const double Spacing = 4;
-    public const double ToggleGap = 10;
+    public const double ToggleGap = 14;
     const double Gap = 10;
 
     /// Where Modern's islands start; the controls centre in the gap above them rather than overhang the rail.

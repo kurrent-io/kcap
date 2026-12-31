@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Globalization;
 using System.Reactive;
@@ -40,7 +41,9 @@ public sealed class OnboardingViewModel : ReactiveObject {
 
     int _index;
     readonly bool[] _visited;
-    readonly Func<IWizardStep, bool> _counted;
+    readonly ObservableCollection<StepProgressItem> _stepProgress = [];
+    int _lastPosition;
+    int _lastTotal;
 
     public IWizardStep Current {
         // ReSharper disable once RedundantAccessorBody — with `get;` the backing field is non-nullable and `ref field` below fails CS8601
@@ -52,24 +55,63 @@ public sealed class OnboardingViewModel : ReactiveObject {
             this.RaiseAndSetIfChanged(ref field, value);
             if (value is INotifyPropertyChanged entering) entering.PropertyChanged += OnCurrentChanged;
             value.AdvanceRequested += OnAdvanceRequested;
-            this.RaisePropertyChanged(nameof(Eyebrow));
+            SyncProgress();
             this.RaisePropertyChanged(nameof(NextLabel));
             this.RaisePropertyChanged(nameof(SkipLabel));
             RestateActions();
         }
     }
 
-    /// Counts the pages this run shows: one already shown always counts, one ahead while the run expects to show it.
-    public string Eyebrow {
-        get {
-            var (position, total) = (0, 0);
-            for (var i = 0; i < Steps.Count; i++) {
-                if (!_visited[i] && !_counted(Steps[i])) continue;
-                total++;
-                if (i <= _index) position++;
+    /// Hidden on a branching entry page (like Edition) where the path and step count are not chosen yet.
+    public bool StepProgressVisible { get; private set; }
+
+    /// Counts the pages in the chosen path: one already shown keeps its place forward; returning to a branching
+    /// entry step clears the abandoned branch.
+    public string Eyebrow { get; private set; } = string.Empty;
+
+    public IReadOnlyList<StepProgressItem> StepProgress => _stepProgress;
+
+    void SyncProgress() {
+        var visible = Current.CountsInProgress;
+        var (position, total) = visible ? StepPosition() : (0, 0);
+        var eyebrow = visible ? $"STEP {position} OF {total} · {Current.Eyebrow.ToUpper(CultureInfo.CurrentCulture)}" : string.Empty;
+
+        var shapeChanged = visible != StepProgressVisible || position != _lastPosition || total != _lastTotal;
+        if (shapeChanged) {
+            while (_stepProgress.Count > total) _stepProgress.RemoveAt(_stepProgress.Count - 1);
+            for (var i = 0; i < total; i++) {
+                var completed = i + 1 < position;
+                var current = i + 1 == position;
+                if (i < _stepProgress.Count) {
+                    _stepProgress[i].Completed = completed;
+                    _stepProgress[i].Current = current;
+                } else {
+                    _stepProgress.Add(new StepProgressItem(completed, current));
+                }
             }
-            return $"STEP {position} OF {total} · {Current.Eyebrow.ToUpper(CultureInfo.CurrentCulture)}";
+
+            var visibilityChanged = visible != StepProgressVisible;
+            StepProgressVisible = visible;
+            _lastPosition = position;
+            _lastTotal = total;
+            if (visibilityChanged) this.RaisePropertyChanged(nameof(StepProgressVisible));
         }
+
+        if (!string.Equals(eyebrow, Eyebrow, StringComparison.Ordinal)) {
+            Eyebrow = eyebrow;
+            this.RaisePropertyChanged(nameof(Eyebrow));
+        }
+    }
+
+    (int Position, int Total) StepPosition() {
+        var (position, total) = (0, 0);
+        for (var i = 0; i < Steps.Count; i++) {
+            if (!Steps[i].CountsInProgress) continue;
+            if (!_visited[i] && Steps[i].PassThrough) continue;
+            total++;
+            if (i <= _index) position++;
+        }
+        return (position, total);
     }
 
     public string NextLabel => Current.NextLabel ?? (_index == Steps.Count - 1 ? "Get started" : "Next");
@@ -135,12 +177,11 @@ public sealed class OnboardingViewModel : ReactiveObject {
     internal Task PendingAdvanceForTesting { get; private set; } = Task.CompletedTask;
 
     public OnboardingViewModel(
-            IEnumerable<IWizardStep> steps, CancellationToken shutdownToken = default,
+            IEnumerable<IWizardStep> steps,
             WizardLifecycleSurface? surface = null, WizardStepId? startAt = null,
             IObservable<bool>? canFinishLater = null, HarnessPreflight? preflight = null, IObservable<Unit>? restate = null,
-            Func<IWizardStep, bool>? counted = null) {
+            CancellationToken shutdownToken = default) {
         _shutdownToken = shutdownToken;
-        _counted = counted ?? (step => !step.PassThrough);
         Surface = surface;
         Preflight = preflight;
         var applicable = steps.Where(s => s.Applicable).ToList();
@@ -232,7 +273,7 @@ public sealed class OnboardingViewModel : ReactiveObject {
 
     void OnCurrentChanged(object? sender, PropertyChangedEventArgs e) {
         // A choice on this page, such as the edition, can change which later pages pass through.
-        this.RaisePropertyChanged(nameof(Eyebrow));
+        SyncProgress();
         this.RaisePropertyChanged(nameof(FinishLaterVisible));
         this.RaisePropertyChanged(nameof(OpenInBrowserVisible));
         switch (e.PropertyName) {
@@ -254,7 +295,7 @@ public sealed class OnboardingViewModel : ReactiveObject {
     }
 
     void RestateActions() {
-        this.RaisePropertyChanged(nameof(Eyebrow));
+        SyncProgress();
         this.RaisePropertyChanged(nameof(CanGoNext));
         this.RaisePropertyChanged(nameof(CanGoSkip));
         this.RaisePropertyChanged(nameof(NextVisible));
@@ -305,12 +346,13 @@ public sealed class OnboardingViewModel : ReactiveObject {
         return true;
     }
 
+    // The window can close while a step is still leaving; entering the next one then would start work nobody sees.
     async Task NavigateAsync(WizardNavigation direction) {
         if (_navigating || Closed || !StepVisible) return;
         Navigating = true;
         try {
             if (direction == WizardNavigation.Back && PreviousShownIndex() < 0) return;
-            if (!await SafeCanLeaveAsync(Current, direction)) return;
+            if (!await SafeCanLeaveAsync(Current, direction) || Closed) return;
 
             if (direction == WizardNavigation.Next && _index == Steps.Count - 1) {
                 RequestClose();
@@ -336,7 +378,7 @@ public sealed class OnboardingViewModel : ReactiveObject {
     async Task GoToAsync(int target) {
         try {
             var direction = target < _index ? WizardNavigation.Back : WizardNavigation.Next;
-            if (!await SafeCanLeaveAsync(Current, direction)) return;
+            if (!await SafeCanLeaveAsync(Current, direction) || Closed) return;
 
             await MoveToAsync(target);
         } finally {
@@ -346,6 +388,11 @@ public sealed class OnboardingViewModel : ReactiveObject {
 
     // Caller holds the Navigating gate and the leaving step has already released it.
     async Task MoveToAsync(int index) {
+        // Returning to a branching entry page (like Edition) forgets steps from the abandoned branch;
+        // stepping back inside the same branch preserves completed steps in the count.
+        if (index < _index && !Steps[index].CountsInProgress) {
+            for (var i = index + 1; i < _visited.Length; i++) _visited[i] = false;
+        }
         _index = index;
         _visited[index] = true;
         Current = Steps[_index];

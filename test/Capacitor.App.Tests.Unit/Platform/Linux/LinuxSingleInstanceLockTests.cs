@@ -4,6 +4,8 @@ using Capacitor.App.Platform.Linux;
 
 namespace Capacitor.App.Tests.Unit.Platform.Linux;
 
+/// Windows has its own lock and never runs this one.
+[ExcludeOn(OS.Windows)]
 public class LinuxSingleInstanceLockTests {
     [TempDir("short")] public required TempDir Tmp { get; init; }
 

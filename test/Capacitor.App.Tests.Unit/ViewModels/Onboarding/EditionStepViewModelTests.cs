@@ -208,7 +208,7 @@ public class EditionStepViewModelTests {
 
             var local = window.GetVisualDescendants().OfType<Button>().First(c => c.Name == "LocalEditionButton");
             var reason = window.GetVisualDescendants().OfType<TextBlock>().First(c => c.Name == "LocalUnavailableText");
-            var head = local.GetVisualDescendants().OfType<Grid>().First(g => g.Classes.Contains("onboardingEditionHead"));
+            var head = local.GetVisualDescendants().OfType<Panel>().First(g => g.Classes.Contains("onboardingEditionHead"));
             var result = (reason.GetVisualAncestors().Contains(local), reason.IsEffectivelyVisible, local.IsEffectivelyEnabled,
                 Avalonia.Automation.AutomationProperties.GetHelpText(local),
                 ToolTip.GetShowOnDisabled(local) ? ToolTip.GetTip(local) : null, EffectiveOpacity(reason), EffectiveOpacity(head));
