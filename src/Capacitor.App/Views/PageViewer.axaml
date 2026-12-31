@@ -4,8 +4,10 @@
              xmlns:views="clr-namespace:Capacitor.App.Views"
              x:Class="Capacitor.App.Views.PageViewer"
              x:DataType="vm:PageViewerViewModel">
-    <Grid RowDefinitions="Auto,Auto,*">
-        <Border x:Name="PendingBar" IsVisible="{Binding HasPending}" Padding="24,8"
+    <Grid RowDefinitions="Auto,Auto,Auto,*">
+        <TextBlock x:Name="Byline" Text="{Binding Byline}" IsVisible="{Binding IsReady}" Margin="24,8"
+                   FontSize="{StaticResource KcapFontSizeSmall}" Foreground="{StaticResource KcapMutedBrush}" TextWrapping="Wrap" />
+        <Border x:Name="PendingBar" Grid.Row="1" IsVisible="{Binding HasPending}" Padding="24,8"
                 Background="{StaticResource KcapWarningDimBrush}">
             <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
                 <TextBlock x:Name="PendingPrompt" Text="{Binding PendingPrompt}" ToolTip.Tip="{Binding PendingExternalUrl}"
@@ -17,7 +19,7 @@
                         Command="{Binding DismissPendingCommand}" />
             </Grid>
         </Border>
-        <ContentControl x:Name="AnswerBar" Grid.Row="1" Content="{Binding PendingAnswer}"
+        <ContentControl x:Name="AnswerBar" Grid.Row="2" Content="{Binding PendingAnswer}"
                         IsVisible="{Binding PendingAnswer, Converter={x:Static ObjectConverters.IsNotNull}}">
             <ContentControl.ContentTemplate>
                 <DataTemplate x:DataType="vm:PageAnswerViewModel">
@@ -51,18 +53,18 @@
                 </DataTemplate>
             </ContentControl.ContentTemplate>
         </ContentControl>
-        <StackPanel Grid.Row="2" IsVisible="{Binding Notice, Converter={x:Static ObjectConverters.IsNotNull}}" Margin="24,20" Spacing="12">
+        <StackPanel Grid.Row="3" IsVisible="{Binding Notice, Converter={x:Static ObjectConverters.IsNotNull}}" Margin="24,20" Spacing="12">
             <TextBlock x:Name="PageNotice" Text="{Binding Notice}"
                        FontSize="{StaticResource KcapFontSizeBody}" Foreground="{StaticResource KcapMutedBrush}" TextWrapping="Wrap" />
             <Button x:Name="Retry" Classes="kcapPrimary" Content="Retry" HorizontalAlignment="Left"
                     IsVisible="{Binding CanRetry}" Command="{Binding ReloadCommand}" />
         </StackPanel>
-        <StackPanel x:Name="PageLoading" Grid.Row="2" IsVisible="False" Spacing="10"
+        <StackPanel x:Name="PageLoading" Grid.Row="3" IsVisible="False" Spacing="10"
                     HorizontalAlignment="Center" VerticalAlignment="Center">
             <views:AppIcon Kind="LoaderCircle" Size="14" views:BusyIndicator.IsBusy="True" HorizontalAlignment="Center"
                            Foreground="{StaticResource KcapMutedBrush}" />
             <TextBlock Text="Loading page…" FontSize="13" Foreground="{StaticResource KcapMutedBrush}" />
         </StackPanel>
-        <Decorator x:Name="WebHost" Grid.Row="2" IsVisible="False" />
+        <Decorator x:Name="WebHost" Grid.Row="3" IsVisible="False" />
     </Grid>
 </UserControl>

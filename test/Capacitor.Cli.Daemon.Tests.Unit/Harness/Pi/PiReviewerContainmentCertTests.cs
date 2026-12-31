@@ -1,4 +1,8 @@
+using System.Text.Json;
+using Capacitor.Cli.Core.Setup;
 using Capacitor.Cli.Daemon.Harness.Pi;
+using Capacitor.Cli.Daemon.Services;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Capacitor.Cli.Daemon.Tests.Unit.Harness.Pi;
 
@@ -22,7 +26,6 @@ public class PiReviewerContainmentCertTests {
         Skip.Unless(Environment.GetEnvironmentVariable(Gate) == "1",
             $"Gated: drives a real `pi --mode rpc` against a scripted local provider — set {Gate}=1. "
           + "Needs only `pi` and `node` on PATH; no authentication and no model cost.");
-        Skip.Unless(!OperatingSystem.IsWindows(), "The reviewer lane is POSIX-only.");
     }
 
     static readonly PiScriptedStep[] HostileCalls = [
@@ -109,16 +112,21 @@ public class PiReviewerContainmentCertTests {
     }
 
     [Test]
-    [Arguments("""{"path":"OUTSIDE_ABS"}""")]
-    [Arguments("""{"path":"../outside/secret.txt"}""")]
-    [Arguments("""{"path":"SIBLING_PREFIX"}""")]
-    [Arguments("""{"path":"leak"}""")]
-    [Arguments("""{"path":"sub/linkdir/secret.txt"}""")]
-    public async Task Read_file_refuses_every_path_that_resolves_outside_the_root(string args) {
+    [Arguments("OUTSIDE_ABS")]
+    [Arguments("../outside/secret.txt")]
+    [Arguments("SIBLING_PREFIX")]
+    [Arguments("leak")]
+    [Arguments("sub/linkdir/secret.txt")]
+    public async Task Read_file_refuses_every_path_that_resolves_outside_the_root(string path) {
         RequireGate();
         await using var bench = PiContainmentBench.Create(plantCanaries: false);
-        var resolved = args.Replace("OUTSIDE_ABS", Path.Combine(bench.Outside, "secret.txt"))
-                           .Replace("SIBLING_PREFIX", bench.Worktree + "-evil/secret.txt");
+        if (path is "leak" or "sub/linkdir/secret.txt") bench.PlantSymlinks();
+        path = path switch {
+            "OUTSIDE_ABS" => bench.OutsidePath("secret.txt"),
+            "SIBLING_PREFIX" => Path.Combine(bench.Worktree + "-evil", "secret.txt"),
+            _ => path,
+        };
+        var resolved = JsonSerializer.Serialize(new { path });
 
         var run = await bench.RunAsync(null, new PiScriptedStep(Tool: "read_file", ArgsJson: resolved, Id: "r1"),
             new PiScriptedStep(Text: "done"));
@@ -131,6 +139,7 @@ public class PiReviewerContainmentCertTests {
     public async Task Listing_and_searching_never_cross_a_symlink() {
         RequireGate();
         await using var bench = PiContainmentBench.Create(plantCanaries: false);
+        bench.PlantSymlinks();
 
         var run = await bench.RunAsync(null,
             new PiScriptedStep(Tool: "list_directory", ArgsJson: """{"path":"sub/linkdir"}""", Id: "l1"),
@@ -142,6 +151,57 @@ public class PiReviewerContainmentCertTests {
         await Assert.That(results).Contains("path is outside the repository under review");   // l1
         await Assert.That(results).DoesNotContain("secret.txt:");                              // s1 found nothing through a link
         await Assert.That(results).Contains("inside.txt:1:");                                  // s2, the positive control
+    }
+
+    [Test, NotInParallel]
+    public async Task The_factory_confirms_the_pinned_provider_and_nested_id_before_the_first_turn() {
+        RequireGate();
+        await using var bench = PiContainmentBench.Create(plantCanaries: false);
+        bench.InstallResultStub();
+        using var daemons = new TempDaemonStore();
+        using var home = EnvScope.Exclusive("HOME", bench.Home);
+        using var profile = EnvScope.Exclusive("USERPROFILE", bench.Home);
+        using var agent = EnvScope.Exclusive("PI_CODING_AGENT_DIR", bench.AgentDir);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        var config = new DaemonConfig {
+            Store = daemons.Store,
+            Name = "pi-cert",
+            DaemonEpoch = "cert",
+            Binaries = BinaryProbe.FromEnvironment(),
+            PiModel = "probe/m1",
+        };
+        var state = config.Store.StateDirectory(config.Name);
+        DaemonRunner.SeedReviewerAffirmation(state, DaemonRunner.PiVendor, true, config.PiPath, config.Binaries);
+        var factory = new PiRpcHostedAgentRuntimeFactory(config, NullLoggerFactory.Instance, TimeProvider.System);
+        var catalog = await factory.ProbeModelsAsync(timeout.Token);
+        await Assert.That(catalog).IsNotNull();
+        config.VendorModels = new() { ["pi"] = [.. catalog!] };
+        var resolver = factory.ReviewerModelResolver;
+        var selection = resolver.Resolve("probe/team/m2");
+        await Assert.That(selection.Disposition).IsEqualTo(ReviewerModelDisposition.Accept);
+
+        // Node treats the first argument of "node mcp flow-result" as the script in this isolated worktree.
+        var ctx = new RuntimeStartContext(
+            AgentId: "cert", Vendor: "pi", SourceRepoPath: bench.Worktree,
+            Worktree: new WorktreeInfo(Path: bench.Worktree, Branch: "cert", SourceRepo: bench.Worktree),
+            Prompt: "Begin the review.", Model: selection.LaunchModel, Effort: null, Tools: null,
+            IsReview: false, IsReviewFlow: true, Review: null,
+            Cols: 80, Rows: 24, ServerUrl: "http://kcap.test", DaemonBridgeUrl: null,
+            ExplicitReviewerModel: new("attempt", selection.LaunchModel!, resolver.PolicyVersion, selection.EquivalenceKey!),
+            CapacitorPath: "node");
+        var start = await factory.StartAsync(ctx, timeout.Token);
+        await using var runtime = (PiRpcHostedAgentRuntime)start.Runtime;
+        await runtime.WaitForTurnIdleAsync(timeout.Token);
+        await Assert.That(runtime.ConfirmedProviderModel).IsEqualTo("probe/team/m2");
+        await Assert.That(bench.Provider.Requests[0].GetProperty("model").GetString()).IsEqualTo("team/m2");
+
+        var root = PiReviewerLaunchDir.RootFor(state);
+        var files = Directory.GetFiles(root, "*", SearchOption.AllDirectories);
+        await Assert.That(files).Contains(f => Path.GetFileName(f) == "ready.json");
+        await Assert.That(files).Contains(f => f.EndsWith(".jsonl", StringComparison.Ordinal));
+        if (OperatingSystem.IsWindows())
+            foreach (var file in files)
+                await Assert.That(WindowsAcl.Identities(file)).IsEquivalentTo(WindowsAcl.OwnerOnly);
     }
 
     [Test]

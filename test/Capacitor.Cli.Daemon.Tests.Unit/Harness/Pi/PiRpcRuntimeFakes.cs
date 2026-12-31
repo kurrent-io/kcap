@@ -148,11 +148,12 @@ internal static class PiRpcRuntimeFakes {
             string? modelId     = StateModelId,
             bool    isStreaming = false,
             string  sessionFile = "/tmp/s.jsonl",
+            string  provider    = "anthropic",
             bool    success     = true) {
         var data = new JsonObject {
             ["model"]        = modelId is null
                 ? null
-                : new JsonObject { ["id"] = modelId, ["provider"] = "anthropic" },
+                : new JsonObject { ["id"] = modelId, ["provider"] = provider },
             ["isStreaming"]  = isStreaming,
             ["sessionFile"]  = sessionFile,
             ["messageCount"] = 3,

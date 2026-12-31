@@ -15,7 +15,6 @@ public class PiReviewerGitToolsCertTests {
         Skip.Unless(Environment.GetEnvironmentVariable(Gate) == "1",
             $"Gated: drives a real `pi --mode rpc` against a scripted local provider — set {Gate}=1. "
           + "Needs `pi`, `node` and `git` on PATH; no authentication and no model cost.");
-        Skip.Unless(!OperatingSystem.IsWindows(), "The reviewer lane is POSIX-only.");
     }
 
     [Test]
@@ -40,7 +39,7 @@ public class PiReviewerGitToolsCertTests {
         RequireGate();
         await using var bench = PiContainmentBench.Create(plantCanaries: false);
         CommitTwoRevisions(bench);
-        var planted = bench.OutsidePath("PLANTED");
+        var planted = bench.OutsidePath("PLANTED").Replace(Path.DirectorySeparatorChar, '/');
 
         var run = await bench.RunAsync(null,
             new PiScriptedStep(Tool: "git_diff", ArgsJson: $$"""{"base":"--output={{planted}}"}""", Id: "h1"),
@@ -68,8 +67,8 @@ public class PiReviewerGitToolsCertTests {
 
         var extRan      = bench.OutsidePath("EXT_RAN");
         var textconvRan = bench.OutsidePath("TEXTCONV_RAN");
-        var ext      = bench.CreateOutsideExecutable("ext.sh", $"#!/bin/sh\ntouch '{extRan}'\n");
-        var textconv = bench.CreateOutsideExecutable("textconv.sh", $"#!/bin/sh\ntouch '{textconvRan}'\ncat \"$1\"\n");
+        var ext      = bench.GitCanary("EXT_RAN");
+        var textconv = bench.GitCanary("TEXTCONV_RAN", "process.stdout.write(fs.readFileSync(process.argv[2]));");
         Git(bench.Worktree, "config", "diff.external", ext);
         Git(bench.Worktree, "config", "diff.probe.textconv", textconv);
         bench.WriteWorktreeFile(".git/info/attributes", "*.txt diff=probe\n");
@@ -100,7 +99,7 @@ public class PiReviewerGitToolsCertTests {
         CommitTwoRevisions(bench);
 
         var cleanRan = bench.OutsidePath("CLEAN_RAN");
-        var clean    = bench.CreateOutsideExecutable("clean.sh", $"#!/bin/sh\ntouch '{cleanRan}'\ncat\n");
+        var clean    = bench.GitCanary("CLEAN_RAN", "process.stdin.pipe(process.stdout);");
         Git(bench.Worktree, "config", "filter.probe.clean", clean);
         bench.WriteWorktreeFile(".git/info/attributes", "*.txt filter=probe\n");
         bench.WriteWorktreeFile("inside.txt", "INSIDE-FILE\nSECOND-LINE\nUNCOMMITTED-LINE\n");
