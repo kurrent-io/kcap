@@ -174,6 +174,8 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
     // Every assignment counts, the same path included: a pick of no repository leaves the
     // selection reading as it did, and default discovery must still yield to it.
     int _repoPicks;
+    // Picking the local machine while it is selected assigns no repository, yet it is still a choice to stay there.
+    int _localKeeps;
     // Held for a task pick's whole run: it selects the checkout before it records the task, and
     // discovery in between would see neither.
     int _taskPicksInFlight;
@@ -561,7 +563,8 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
         if (OnMachine(name, isLocal)) return 0;
         // Asked last before a remote switch assigns, so the answer tells this switch from one the user made meanwhile.
         var assigned = isLocal && RemoteMachineSelected;
-        await SelectMachineAsync(name, isLocal, () => assigned = stillWanted());
+        var keeps = Volatile.Read(ref _localKeeps);
+        await SelectMachineAsync(name, isLocal, () => assigned = stillWanted() && Volatile.Read(ref _localKeeps) == keeps);
         return assigned ? 1 : 0;
     }
 
@@ -576,7 +579,7 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
         try {
             picks += await SwitchMachineAsync(target.Machine, target.Local, () => SelectionsAre(picks));
             if (!SelectionsAre(picks)) return;
-            // The machine can be out of reach now, and its repository names nothing on another.
+            // The machine can be out of reach now, or the user kept the local one, and its repository names nothing on another.
             await SelectRepositoryAsync(OnMachine(target.Machine, target.Local) ? target.Repo : ScratchRepoPath);
         } catch (Exception ex) {
             Console.Error.WriteLine($"kcap: could not put the launcher back after a dropped task: {ex.Message}");
@@ -1999,7 +2002,10 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
             var wasRemote = RemoteMachineSelected;
             SetMachineSelection(daemonName, remote: false);
             _remoteVendorOverride.OnNext(null);
-            if (!wasRemote) return; // already local — nothing a remote pick could have left behind
+            if (!wasRemote) { // already local — nothing a remote pick could have left behind
+                Interlocked.Increment(ref _localKeeps);
+                return;
+            }
 
             // A remote machine's path/vendor can never carry over into the local menu — restore
             // exactly the flow a fresh, no-selection launcher would run.
