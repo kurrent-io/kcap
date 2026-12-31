@@ -35,7 +35,9 @@ class WatchCommand(
         ConfigRoot config, ProfileContext profiles, HarnessRegistry harnesses,
         ICapacitorHttpClient http, ICredentialSource credentials, WatcherManager watchers,
         GitProviderRouter router, TimeProvider time, AccountStore accounts, UserHome home, CapacitorServer server,
-        HistoryWhereabouts whereabouts, TokenStore tokens) {
+        HistoryWhereabouts whereabouts,
+        MachineAuth machine,
+        TokenStore tokens) {
     readonly WatcherPaths _paths = WatcherPaths.FromEnvironment(config);
 
     string Url => profiles.Resolution.ServerUrl!;
@@ -279,7 +281,7 @@ class WatchCommand(
 
         using var recorder = new TranscriptRecorder(source, transport, new NoStamps(), time, new RecorderContext(
             server, housekeeping, time, message => Log(time, message), TouchHeartbeat) {
-            History = LocalHistory.IsOn ? new(config, () => HistoryIdentity.CurrentAsync(server, tokens), whereabouts, path => new SqliteSessionHistory(path, time)) : null,
+            History = LocalHistory.IsOn ? new(config, () => HistoryIdentity.CurrentAsync(server, machine, tokens), whereabouts, path => new SqliteSessionHistory(path, time)) : null,
         });
 
         var state = recorder.State;

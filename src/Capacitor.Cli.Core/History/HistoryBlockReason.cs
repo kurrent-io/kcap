@@ -2,7 +2,7 @@ namespace Capacitor.Cli.Core.History;
 
 /// <summary>Why a source is not being recorded. Its cursor stays where the last commit left it.</summary>
 public enum HistoryBlockReason {
-    /// <summary>The profile is signed out, so nothing says whose history this is.</summary>
+    /// <summary>The profile is signed out, or its machine credential is incomplete, so nothing says whose history this is.</summary>
     SignedOut,
 
     /// <summary>The source was recorded for another account, profile or server.</summary>

@@ -170,7 +170,7 @@ sealed class HistoryRecorder(
 
         if (_checkpoint is { } at && !final && Unchanged(at.Cursor)) return false;
 
-        if (await local.IdentityAsync().ConfigureAwait(false) is not { } identity) throw new HistoryException(HistoryBlockReason.SignedOut, "Nobody is signed in to this profile");
+        if (await local.IdentityAsync().ConfigureAwait(false) is not { } identity) throw new HistoryException(HistoryBlockReason.SignedOut, "Nobody is signed in to this profile, or its machine credential is incomplete");
 
         if (_owner is null) {
             if (!local.Binds(_source, identity)) throw new HistoryException(HistoryBlockReason.OtherIdentity, "The session is recorded for another identity");
