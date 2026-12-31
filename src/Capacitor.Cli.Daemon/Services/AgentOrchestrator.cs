@@ -3491,6 +3491,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
                 Account: account,
                 ProjectId: cmd.ProjectId,
                 LaunchDispatchId: cmd.LaunchDispatchId,
+                ExplicitReviewerModel: cmd.ExplicitReviewerModel,
                 StartedByOwner: cmd.StartedByOwner is true
             );
 
