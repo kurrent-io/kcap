@@ -180,7 +180,7 @@ public class WatchCreatedPullRequestTests {
         await Assert.That(state.LinkedPullRequests).IsEmpty();
     }
 
-    static readonly DateTimeOffset CreateStarted = new(2026, 11, 26, 12, 8, 27, TimeSpan.Zero);
+    static readonly DateTimeOffset CreateStarted = new(2026, 11, 26, 12, 8, 27, 750, TimeSpan.Zero);
     static readonly DateTimeOffset CreateEnded   = CreateStarted.AddSeconds(13);
     static readonly DateTimeOffset RepliedAt     = CreateEnded.AddSeconds(7);
 
@@ -218,6 +218,17 @@ public class WatchCreatedPullRequestTests {
         });
 
         await Assert.That(posted).IsEquivalentTo(["#1070 True", "#1071 True"]);
+    }
+
+    // GitHub's times are whole seconds, so a PR made in the second the command started reads as made before it.
+    [Test]
+    public async Task A_named_pr_created_in_the_second_the_command_started_links() {
+        var state  = ObservedReply(HiddenCreates, 1070);
+        var posted = 0;
+
+        await Link(state, DescribesCreatedAt(CreateStarted.AddMilliseconds(-CreateStarted.Millisecond)), (_, _) => { posted++; return Task.FromResult(true); });
+
+        await Assert.That(posted).IsEqualTo(1);
     }
 
     // A PR another session opened moments before is one gh refuses to create again, and the reply still names it.

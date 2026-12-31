@@ -78,8 +78,9 @@ public sealed partial class CreatedPullRequestEvidence(int capacity = 16) {
     }
 
     /// <summary>Whether <paramref name="created"/> falls while one of those commands ran. <paramref name="slack"/> applies
-    /// only after its end: a PR made just before the start is another session's, which gh refuses to create again.</summary>
-    public bool RanCreateAt(DateTimeOffset created, TimeSpan slack) => _ran.Exists(r => created >= r.From && created <= r.To + slack);
+    /// only after its end: a PR made just before the start is another session's, which gh refuses to create again.
+    /// GitHub gives whole seconds, so the second the command started in counts.</summary>
+    public bool RanCreateAt(DateTimeOffset created, TimeSpan slack) => _ran.Exists(r => created.AddSeconds(1) > r.From && created <= r.To + slack);
 
     /// <summary>The PR URLs in an agent's reply. Each is found once: a PR that already existed when first named cannot
     /// be the work of a later command.</summary>
