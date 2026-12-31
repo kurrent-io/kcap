@@ -16,7 +16,6 @@ public partial class App {
     /// change saved in Settings or made in another process while the app was in the background.
     void WatchDesktopExperiment(ExperimentalFeature feature, string? profile, string resource) {
         Resources[resource] = feature.OnByDefault;
-        if (string.IsNullOrEmpty(profile)) return;
         var flag = new ExperimentalSwitch(new ExperimentalSettingsStore(_config), profile, feature);
         var changes = _experimentalSaved.Merge(
             WindowBase.IsActiveProperty.Changed.Where(change => change.NewValue.GetValueOrDefault()).Select(_ => Unit.Default));

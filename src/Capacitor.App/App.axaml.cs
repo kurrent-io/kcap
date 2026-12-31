@@ -1622,7 +1622,6 @@ public partial class App : Application {
         var webView = new WebViewAvailability();
         // Desktop-only switches used to be saved per profile; the profile the app opened on sets them for all.
         if (profiles?.Resolution.ProfileName is { Length: > 0 } openedProfile) _ = AdoptAppWideExperimentsAsync(openedProfile);
-        var simplifiedSidebar = new ExperimentalSwitch(new ExperimentalSettingsStore(_config), profiles?.Resolution.ProfileName, ExperimentalFeatures.SimplifiedSidebar);
         var drafts = new ComposerDrafts();
         var chatMarksOn = new ExperimentalSwitch(new ExperimentalSettingsStore(_config), profiles?.Resolution.ProfileName, ExperimentalFeatures.ChatMarks);
         _chatMarksFiles = new ChatMarksFiles(_config.Path("chat-marks"));
@@ -1766,11 +1765,8 @@ public partial class App : Application {
                 newHarnesses: NewHarnessesFeed.Poll(HarnessRegistry.FromEnvironment(_userHome), new HarnessOfferStore(_config, _time), _time),
                 nextWork: string.IsNullOrEmpty(profiles?.Resolution.ServerUrl) ? null : new NextWorkApi(sessionHttp, profiles),
                 openUrl: url => LinkPolicy.Open(opener, url), pickers: pickers, sessionCli: lifecycleCli,
-                simplifiedSidebarEnabled: () => simplifiedSidebar.IsOn,
                 inbox: string.IsNullOrEmpty(profiles?.Resolution.ServerUrl) ? null : new InboxApi(sessionHttp, profiles),
                 signInCompleted: serverClients.SignInCompleted,
-                desktopSwitchMayChange: _experimentalSaved.Merge(
-                    WindowBase.IsActiveProperty.Changed.Where(change => change.NewValue.GetValueOrDefault()).Select(_ => Unit.Default)),
                 usage: _usage, shutdownToken: _shutdown.Token)))),
             releaseWorkspace: window => {
                 if (ReferenceEquals(_coordinator?.Window, window)) mainWindowShown.OnNext(false);
@@ -2831,11 +2827,9 @@ public partial class App : Application {
             IObservable<Func<bool>?>? harnessesSettingsAction = null, IObservable<NewHarnesses?>? newHarnesses = null, INextWorkApi? nextWork = null, Action<string>? openUrl = null,
             ComposerPickers? pickers = null,
             IKcapCli? sessionCli = null,
-            Func<bool>? simplifiedSidebarEnabled = null,
             IInboxApi? inbox = null,
             IObservable<Unit>? signInCompleted = null,
             IObservable<SessionModelCatalog>? sessionModels = null,
-            IObservable<Unit>? desktopSwitchMayChange = null,
             Func<CancellationToken, Task<IReadOnlyList<RailProject>?>>? readProjects = null,
             Func<string, CancellationToken, Task<RailWorkItems?>>? readWorkItems = null,
             IWorkItemPageApi? workItemPages = null, IPageContentSource? pageContent = null, IWebViewAvailability? webView = null,
@@ -3034,21 +3028,10 @@ public partial class App : Application {
             LocalStack = localStack,
             Web = web,
             Inbox = inboxBell,
-            SimplifiedRail = simplifiedSidebarEnabled?.Invoke() == true,
         };
         var window = adopt?.Window ?? new MainWindow();
         railOwner = window;
         window.DataContext = vm;
-        if (simplifiedSidebarEnabled is not null && desktopSwitchMayChange is not null) {
-            // Every read is applied, in order: filtering against the applied value drops a read made while an
-            // earlier one is still queued for the UI thread, and the rail then disagrees with the saved setting.
-            var railSwitchWatch = desktopSwitchMayChange
-                .ObserveOn(TaskPoolScheduler.Default)
-                .Select(_ => simplifiedSidebarEnabled())
-                .ObserveOn(RxSchedulers.MainThreadScheduler)
-                .Subscribe(on => vm.SimplifiedRail = on);
-            window.Closed += (_, _) => railSwitchWatch.Dispose();
-        }
         window.Closed += (_, _) => {
             vm.Search?.Dispose();
             vm.Page?.Dispose();

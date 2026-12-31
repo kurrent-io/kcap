@@ -196,6 +196,8 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
             Refilter();
             _stateChanges.OnNext(value);
             this.RaisePropertyChanged(nameof(FiltersDiffer));
+            this.RaisePropertyChanged(nameof(HasHidingFilters));
+            this.RaisePropertyChanged(nameof(EmptyText));
             Persist();
         }
     }
@@ -429,6 +431,8 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
         this.RaisePropertyChanged(nameof(HarnessTip));
         Refilter();
         this.RaisePropertyChanged(nameof(FiltersDiffer));
+        this.RaisePropertyChanged(nameof(HasHidingFilters));
+        this.RaisePropertyChanged(nameof(EmptyText));
         Persist();
     }
 
@@ -453,6 +457,12 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
         }
     }
 
+    /// True when a status or harness filter can hide sessions the scope holds. Team scope only adds some.
+    public bool HasHidingFilters => _state != RailState.All || IsHarnessNarrowed;
+
+    /// What an empty rail says: whether there is nothing, or the filters hide it.
+    public string EmptyText => HasHidingFilters ? "No sessions match the filters" : "No sessions";
+
     public ReactiveCommand<RailScope, Unit> SetScopeCommand { get; }
     public ReactiveCommand<RailState, Unit> SetStateCommand { get; }
     public ReactiveCommand<RailGrouping, Unit> SetGroupingCommand { get; }
@@ -476,7 +486,7 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
         }
     }
     public ReactiveCommand<Unit, Unit> ToggleAllHarnessesCommand { get; }
-    public ReactiveCommand<Unit, Unit> ShowAllHarnessesCommand { get; }
+    public ReactiveCommand<Unit, Unit> ClearHidingFiltersCommand { get; }
     public ReactiveCommand<Unit, Unit> ResetFiltersCommand { get; }
 
     public RailPreferences Preferences =>
@@ -621,7 +631,7 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
         CreateWorkItemCommand = ReactiveCommand.Create(() => { _ = CreateWorkItemAsync(); },
             this.WhenAnyValue(x => x.NewWorkItemTitle, title => !string.IsNullOrWhiteSpace(title))).DisposeWith(_disposables);
         ToggleAllHarnessesCommand = ReactiveCommand.Create(ToggleAllHarnesses).DisposeWith(_disposables);
-        ShowAllHarnessesCommand = ReactiveCommand.Create(() => SetAllHarnessesShown(true)).DisposeWith(_disposables);
+        ClearHidingFiltersCommand = ReactiveCommand.Create(ClearHidingFilters).DisposeWith(_disposables);
         ResetFiltersCommand = ReactiveCommand.Create(ResetFilters).DisposeWith(_disposables);
         OpenPreviousSessionCommand = ReactiveCommand.Create(() => { OpenAdjacent(-1); }).DisposeWith(_disposables);
         OpenNextSessionCommand = ReactiveCommand.Create(() => { OpenAdjacent(1); }).DisposeWith(_disposables);
@@ -849,6 +859,18 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
     void ToggleAllWorkItemsExpanded() {
         var expand = !AnyWorkItemExpanded;
         foreach (var group in WorkItemGroups.ToList()) group.SetExpanded(expand);
+    }
+
+    void ClearHidingFilters() {
+        if (_disposables.IsDisposed) return;
+        _applying = true;
+        try {
+            State = RailState.All;
+            SetHiddenHarnesses([]);
+        } finally {
+            _applying = false;
+        }
+        Persist();
     }
 
     void ResetFilters() {

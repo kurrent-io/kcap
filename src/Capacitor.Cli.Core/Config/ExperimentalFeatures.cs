@@ -16,14 +16,6 @@ public static class ExperimentalFeatures {
         DesktopAppOnly: true,
         OnByDefault: false);
 
-    public static ExperimentalFeature SimplifiedSidebar { get; } = new(
-        "simplified-sidebar",
-        "Simplified session sidebar",
-        "Consolidate the session sidebar's top bar and filters into a compact toolbar and view menu, with quieter group headers and session rows.",
-        AppliesLive: true,
-        DesktopAppOnly: true,
-        OnByDefault: false);
-
     public static ExperimentalFeature UnifiedPullRequestReader { get; } = new(
         "unified-pull-request-reader",
         "Unified pull request reader",
@@ -32,7 +24,7 @@ public static class ExperimentalFeatures {
         DesktopAppOnly: true,
         OnByDefault: true);
 
-    public static IReadOnlyList<ExperimentalFeature> All { get; } = [CodexAppServer, ChatMarks, SimplifiedSidebar, UnifiedPullRequestReader];
+    public static IReadOnlyList<ExperimentalFeature> All { get; } = [CodexAppServer, ChatMarks, UnifiedPullRequestReader];
 
     /// <summary>Ids are matched exactly, case included.</summary>
     public static ExperimentalFeature? Find(string id) =>

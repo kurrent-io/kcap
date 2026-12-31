@@ -211,9 +211,12 @@ public class ServerSessionsServiceTests {
         // Yields, so a read that re-requests without holding spins off the test's thread.
         listing.Gate = async _ => await Task.Yield();
         listing.Refuse("ended", "me", 0, TimeSpan.FromSeconds(30));
+        var mark = time.Armed;
         Connect(lane);
         await Eventually(() => listing.Count("ended", "me", 0) == 1, "refused page");
         await Eventually(() => service.Live.Count == 2, "live rows kept from the refused reconcile");
+        // A hold armed after the clock moves would end past the retry time.
+        await Eventually(() => time.ArmedSince(mark, TimeSpan.FromSeconds(30)), "the hold after the refusal");
 
         var calls = listing.Calls.Count;
         lane.SessionPushesSubject.OnNext(new SessionPush(SessionPushKind.ActiveChanged, "live-me"));

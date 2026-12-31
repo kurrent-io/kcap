@@ -987,18 +987,14 @@
                                        views:BusyIndicator.IsBusy="{Binding LoadingSessions}" />
                         <TextBlock Text="Loading sessions…" FontSize="12" Foreground="{StaticResource KcapMutedBrush}" VerticalAlignment="Center" />
                     </StackPanel>
-                    <TextBlock Text="No sessions" Foreground="{StaticResource KcapFaintBrush}" Margin="8,16"
-                               IsVisible="{Binding ShowsNoSessions}" />
-                    <Button x:Name="RailShowAllHarnessesButton" Classes="kcapLink" Content="Show all harnesses"
-                            Command="{Binding Rail.ShowAllHarnessesCommand, FallbackValue={x:Null}}"
-                            HorizontalAlignment="Left" Margin="8,0,8,8" FontSize="12">
-                        <Button.IsVisible>
-                            <MultiBinding Converter="{x:Static BoolConverters.And}">
-                                <Binding Path="Rail.IsEmpty" FallbackValue="False" />
-                                <Binding Path="Rail.IsHarnessNarrowed" FallbackValue="False" />
-                            </MultiBinding>
-                        </Button.IsVisible>
-                    </Button>
+                    <StackPanel Margin="8,16,8,8" Spacing="8" IsVisible="{Binding ShowsNoSessions}">
+                        <TextBlock x:Name="RailEmptyText" Text="{Binding Rail.EmptyText, FallbackValue='No sessions'}" TextWrapping="Wrap"
+                                   Foreground="{StaticResource KcapMutedBrush}" />
+                        <Button x:Name="RailClearFiltersButton" Classes="kcapLink" Content="Clear filters"
+                                Command="{Binding Rail.ClearHidingFiltersCommand, FallbackValue={x:Null}}" Click="OnClearFiltersClick"
+                                IsVisible="{Binding Rail.HasHidingFilters, FallbackValue=False}"
+                                HorizontalAlignment="Left" FontSize="{StaticResource KcapFontSizeSmall}" />
+                    </StackPanel>
                     <ItemsControl x:Name="RailSessionGroups" ItemsSource="{Binding Rail.SessionGroups, FallbackValue={x:Null}}"
                                   ItemTemplate="{StaticResource RailGroupTemplate}" />
                     </StackPanel>
