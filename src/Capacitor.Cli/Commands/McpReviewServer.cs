@@ -28,15 +28,26 @@ sealed class McpReviewServer(ConfigRoot config, ProfileContext profiles, TokenSt
     /// </summary>
     public Task<int> RunAutoAsync() => RunCoreAsync(null);
 
-    async Task<int> RunCoreAsync(PrIdentity? startupDefault) {
-        // Explicit startup args win; otherwise git auto-detect, once, as the fallback for a call without `pr`.
-        var sessionDefault = startupDefault ?? await DetectPrFromGitAsync();
+    McpHostServices Services => new(config, profiles, tokens, http, startup, time);
 
-        return await McpServerHost.RunAsync(
-            new("kcap-review", "review", ServerInstructions, BuildToolsList()) { RejectsNonStringMethod = false },
-            new(config, profiles, tokens, http, startup, time),
-            (id, request, client, baseUrl) => HandleToolCallAsync(id, request, client, baseUrl, sessionDefault));
+    Task<int> RunCoreAsync(PrIdentity? bound) => McpServerHost.RunAsync("kcap-review", "review", [Toolset(bound)], Services);
+
+    /// <param name="bound">The PR a call without <c>pr</c> is about; null looks the branch's own up.</param>
+    internal McpToolset Toolset(PrIdentity? bound) => Toolset(bound, DetectPrFromGitAsync);
+
+    /// <param name="detectPr">Asked once, by the first call that needs the branch's PR: most sessions never make one.</param>
+    internal McpToolset Toolset(PrIdentity? bound, Func<Task<PrIdentity?>> detectPr) {
+        var sessionDefault = new OnDemand<SessionPr>(async () => new(bound ?? await detectPr()));
+
+        return McpToolset.Http("review", BuildToolsList(), Services,
+            (id, request, client, baseUrl) => HandleToolCallAsync(id, request, client, baseUrl, sessionDefault)) with {
+            Instructions = ServerInstructions,
+        };
     }
+
+    /// <summary>The PR a call without <c>pr</c> is about. <see cref="OnDemand{T}"/> asks again after a null, so finding no
+    /// PR is held as a value too.</summary>
+    sealed record SessionPr(PrIdentity? Pr);
 
     async Task<PrIdentity?> DetectPrFromGitAsync() {
         try {
@@ -67,7 +78,7 @@ sealed class McpReviewServer(ConfigRoot config, ProfileContext profiles, TokenSt
             JsonObject  request,
             HttpClient  client,
             string      baseUrl,
-            PrIdentity? sessionDefault
+            OnDemand<SessionPr> sessionDefault
         ) {
         var paramsNode = request["params"]?.AsObject();
         var toolName   = paramsNode?["name"]?.GetValue<string>();
@@ -81,7 +92,7 @@ sealed class McpReviewServer(ConfigRoot config, ProfileContext profiles, TokenSt
                 return await DispatchAsync(id, toolName, arguments, client, baseUrl, pr: null);
         }
 
-        var resolution = PrResolution.Resolve(arguments, sessionDefault);
+        var resolution = PrResolution.Resolve(arguments, PrResolution.NamesPr(arguments) ? null : (await sessionDefault.GetAsync()).Pr);
 
         if (resolution.Identity is null) {
             return McpResponses.ToolResult(id, resolution.Error!, isError: true);
@@ -229,7 +240,7 @@ sealed class McpReviewServer(ConfigRoot config, ProfileContext profiles, TokenSt
 
 /// <summary>
 /// PR identity resolved from one of: a tool call's <c>pr</c> argument, the
-/// server's startup args, or git auto-detection at startup.
+/// server's startup args, or git auto-detection by the first call that needs it.
 /// </summary>
 record PrIdentity(string Owner, string Repo, int PrNumber);
 
@@ -265,6 +276,8 @@ static class PrResolution {
         );
     }
 
+    public static bool NamesPr(JsonObject? toolArgs) => TryGetStringArg(toolArgs, "pr", out _);
+
     static bool TryGetStringArg(JsonObject? args, string name, out string value) {
         value = "";
 
@@ -296,12 +309,10 @@ record McpTool(string Name, string Description, McpInputSchema InputSchema, McpT
 // undeclared argument on every host anyway.
 record McpInputSchema(string Type, Dictionary<string, McpSchemaProperty> Properties, string[] Required);
 
-// Items was added when the work-items server declared the first `array`-typed properties in any of
-// these MCP servers, and an array with no `items` is incomplete JSON Schema — a strict client can
-// reject it, and a model has to guess the element type. Optional and trailing, so every existing
-// `new("string", "…")` call is unchanged, and omitted from the wire entirely when null
-// (DefaultIgnoreCondition = WhenWritingNull below).
-record McpSchemaProperty(string Type, string Description, McpSchemaProperty? Items = null);
+// An array needs its Items and an object its Properties: without them a strict client can reject the schema and a
+// model has to guess the shape. Omitted from the wire when null (DefaultIgnoreCondition = WhenWritingNull below). The
+// stdio loop checks only top-level arguments, so a tool taking an object refuses its undeclared keys itself.
+record McpSchemaProperty(string Type, string Description, McpSchemaProperty? Items = null, Dictionary<string, McpSchemaProperty>? Properties = null);
 
 record McpToolCallResult(McpContentItem[] Content, bool? IsError = null);
 

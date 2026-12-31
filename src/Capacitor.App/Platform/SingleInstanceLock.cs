@@ -34,6 +34,26 @@ public abstract class SingleInstanceLock : IDisposable {
     protected static byte[]? LinkBytes(string link) =>
         Encoding.UTF8.GetByteCount(link) <= MaxLinkBytes ? Encoding.UTF8.GetBytes(link) : null;
 
+    /// Whatever the launch wrote before closing its end, within <paramref name="limit"/> in all. Each read is started
+    /// before the deadline cancels it, so one whose bytes are already here completes however late the thread pool ran
+    /// the previous continuation.
+    protected static async Task<string?> ReadLinkAsync(Func<Memory<byte>, CancellationToken, ValueTask<int>> read, TimeSpan limit) {
+        var buffer = new byte[MaxLinkBytes + 1];
+        var length = 0;
+        var started = TimeProvider.System.GetTimestamp();
+        while (length < buffer.Length) {
+            using var cancel = new CancellationTokenSource();
+            var pending = read(buffer.AsMemory(length), cancel.Token);
+            var remaining = limit - TimeProvider.System.GetElapsedTime(started);
+            using var deadline = new CancellationTokenSource(remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero, TimeProvider.System);
+            using var armed = deadline.Token.Register(cancel.Cancel);
+            var count = await pending;
+            if (count == 0) break;
+            length += count;
+        }
+        return length is 0 or > MaxLinkBytes ? null : Encoding.UTF8.GetString(buffer, 0, length);
+    }
+
     /// For a link a running copy did not confirm it took: the web page still opens, as it would without the app.
     public static void OpenOnTheWeb(string link) {
         if (AppLink.Parse(link) is { } parsed) new ShellUrlOpener().Open(parsed.WebFallback());

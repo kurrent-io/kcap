@@ -33,14 +33,18 @@ sealed class McpAnalyticsServer(ConfigRoot config, ProfileContext profiles, Toke
     static string TimeoutHintFor(string toolName) =>
         toolName == "get_analytics_schema" ? SchemaTimedOutMessage : TimedOutMessage;
 
-    public Task<int> RunAsync() {
+    McpHostServices Services => new(config, profiles, tokens, http, startup, time);
+
+    public Task<int> RunAsync() => McpServerHost.RunAsync("kcap-analytics", "analytics", [Toolset()], Services);
+
+    internal McpToolset Toolset() {
         var repository = new CwdRepository(config, workdir.Path, router, time);
 
-        return McpServerHost.RunAsync(
-            new("kcap-analytics", "analytics", ServerInstructions, BuildToolsList()) { RejectsNonStringMethod = false },
-            new(config, profiles, tokens, http, startup, time),
+        return McpToolset.Http("analytics", BuildToolsList(), Services,
             async (id, request, client, baseUrl) => await HandleToolCallAsync(
-                id, request, client, baseUrl, ReadsTheCwdRepository(request) ? await repository.GetHashAsync(client, baseUrl) : null));
+                id, request, client, baseUrl, ReadsTheCwdRepository(request) ? await repository.GetHashAsync(client, baseUrl) : null)) with {
+            Instructions = ServerInstructions,
+        };
     }
 
     internal const string ServerInstructions =

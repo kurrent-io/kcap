@@ -12,27 +12,33 @@ sealed class HistoryProjection {
     readonly ILineSignalReader     _signals;
     readonly TranscriptContext     _context;
 
-    /// <summary>Continues where <paramref name="checkpoint"/> was saved.</summary>
-    /// <exception cref="HistoryException">This build cannot read the saved state.</exception>
-    public HistoryProjection(HistorySource source, SourceCheckpoint checkpoint) {
+    /// <summary>Starts before the source's first line.</summary>
+    public HistoryProjection(HistorySource source) {
         _source     = source;
         _projection = TranscriptProjection.For(source.Vendor) ?? throw Unsupported(source.Vendor);
         _signals    = TranscriptSignals.For(source.Vendor) ?? throw Unsupported(source.Vendor);
         _context    = _projection.CreateContext(source.SessionId, source.AgentId);
 
         StateVersion = _context.StateVersion ?? throw Unsupported(source.Vendor);
+    }
+
+    /// <summary>Continues where <paramref name="checkpoint"/> was saved, or is null when another version of the state was:
+    /// only reading the source up to there again makes one this build reads.</summary>
+    /// <exception cref="HistoryException">The saved state is damaged.</exception>
+    public static HistoryProjection? Restore(HistorySource source, SourceCheckpoint checkpoint) {
+        var projection = new HistoryProjection(source);
 
         // Nothing has been read, so there is nothing to restore.
-        if (checkpoint is { StateVersion: 0, Cursor.NextLine: 0 }) return;
-
-        if (checkpoint.StateVersion != StateVersion)
-            throw new HistoryException(HistoryBlockReason.CheckpointUnusable, $"The saved state is version {checkpoint.StateVersion}, and this kcap reads {StateVersion}");
+        if (checkpoint is { StateVersion: 0, Cursor.NextLine: 0 }) return projection;
+        if (checkpoint.StateVersion != projection.StateVersion) return null;
 
         try {
-            _context.RestoreState(checkpoint.State);
+            projection._context.RestoreState(checkpoint.State);
         } catch (FormatException e) {
             throw new HistoryException(HistoryBlockReason.CheckpointUnusable, $"The saved state cannot be read: {e.Message}", e);
         }
+
+        return projection;
     }
 
     public static bool Supports(string vendor) =>

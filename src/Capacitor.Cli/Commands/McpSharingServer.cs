@@ -17,11 +17,12 @@ namespace Capacitor.Cli.Commands;
 /// </summary>
 sealed class McpSharingServer(ConfigRoot config, ProfileContext profiles, TokenStore tokens, ICapacitorHttpClient http,
         TelemetryStartup startup, TimeProvider time) {
-    public async Task<int> RunAsync() =>
-        await McpServerHost.RunAsync(
-            new("kcap-sharing", "sharing", ServerInstructions, BuildToolsList()),
-            new(config, profiles, tokens, http, startup, time),
-            HandleToolCallAsync);
+    McpHostServices Services => new(config, profiles, tokens, http, startup, time);
+
+    public Task<int> RunAsync() => McpServerHost.RunAsync("kcap-sharing", "sharing", [Toolset()], Services);
+
+    internal McpToolset Toolset() =>
+        McpToolset.Http("sharing", BuildToolsList(), Services, HandleToolCallAsync) with { Instructions = ServerInstructions };
 
     internal const string ServerInstructions =
         "Use these tools to change who can open something kcap shares, such as a page, one grant at a time. "

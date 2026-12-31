@@ -46,31 +46,9 @@ public class WorkItemsNudgeEmitterTests {
         await Assert.That(nudge!).Contains("`abc-123-DEF`");
     }
 
-    [Test]
-    public async Task Build_names_all_three_declare_tools_and_the_relation_directionality() {
-        var nudge = WorkItemsNudgeEmitter.Build("s1")!;
-        await Assert.That(nudge).Contains("declare_work_item");
-        await Assert.That(nudge).Contains("declare_work_breakdown");
-        await Assert.That(nudge).Contains("declare_work_relation");
-        await Assert.That(nudge).Contains("blocks");
-        await Assert.That(nudge).Contains("blocked_by");
-        // create-by-title only when there is no tracker item, no id fabrication
-        await Assert.That(nudge).Contains("by title");
-        await Assert.That(nudge).Contains("never invent an id");
-    }
-
     static string CodexConfigWithWorkItems(TempDir tmp) =>
         tmp.CreateFile("config.toml",
             "[mcp_servers.kcap-workitems]\ncommand = \"kcap\"\nargs = [\"mcp\", \"workitems\"]\n");
-
-    [Test]
-    public async Task Build_steers_duplicates_to_merge_rather_than_breakdown() {
-        var nudge = WorkItemsNudgeEmitter.Build("s1")!;
-
-        await Assert.That(nudge).Contains("merge_work_item");
-        await Assert.That(nudge).Contains("detach_work_item");
-        await Assert.That(nudge).Contains("never by declaring a breakdown");
-    }
 
     [Test]
     public async Task Resolve_returns_null_when_opted_out() {

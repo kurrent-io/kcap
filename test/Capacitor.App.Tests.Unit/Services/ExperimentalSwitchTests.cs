@@ -38,8 +38,8 @@ public class ExperimentalSwitchTests {
         await Assert.That(new ExperimentalSwitch(store, "work", Feature).IsOn).IsTrue();
         await Assert.That(new ExperimentalSwitch(store, null, Feature).IsOn).IsTrue();
 
-        await store.SetAsync("other", ExperimentalFeatures.SimplifiedSidebar.Id, false, CancellationToken.None);
-        await Assert.That(new ExperimentalSwitch(store, null, ExperimentalFeatures.SimplifiedSidebar).IsOn).IsFalse();
+        await store.SetAsync("other", ExperimentalFeatures.UnifiedPullRequestReader.Id, false, CancellationToken.None);
+        await Assert.That(new ExperimentalSwitch(store, null, ExperimentalFeatures.UnifiedPullRequestReader).IsOn).IsFalse();
     }
 
     [Test]
@@ -53,7 +53,7 @@ public class ExperimentalSwitchTests {
     /// Nobody chose anything in either case, so the app shows what a fresh install shows.
     [Test]
     public async Task A_feature_on_by_default_stays_on_without_a_profile_or_a_readable_store() {
-        var onByDefault = ExperimentalFeatures.SimplifiedSidebar with { OnByDefault = true };
+        var onByDefault = ExperimentalFeatures.UnifiedPullRequestReader;
         var store = new ExperimentalSettingsStore(Config.Root);
         await Assert.That(new ExperimentalSwitch(store, null, onByDefault).IsOn).IsTrue();
 

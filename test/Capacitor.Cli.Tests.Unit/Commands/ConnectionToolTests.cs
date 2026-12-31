@@ -14,8 +14,8 @@ public class ConnectionToolTests {
         new(Config.Root, Resolutions.Of(new Profile { ServerUrl = serverUrl }, profile, serverUrl), AuthFixtures.NewTokenStore(Config.Root),
             new UnusableHttpClient(), NoTelemetry.Startup, new GitProviderRouter(), new WorkingDirectory(AppContext.BaseDirectory), TimeProvider.System);
 
-    static JsonObject Call(string tool) =>
-        new() { ["jsonrpc"] = "2.0", ["id"] = 1, ["method"] = "tools/call", ["params"] = new JsonObject { ["name"] = tool, ["arguments"] = new JsonObject() } };
+    static JsonObject Call(string tool, int id = 1) =>
+        new() { ["jsonrpc"] = "2.0", ["id"] = id, ["method"] = "tools/call", ["params"] = new JsonObject { ["name"] = tool, ["arguments"] = new JsonObject() } };
 
     static JsonObject Payload(string response) {
         var result = JsonNode.Parse(response)!["result"]!;
@@ -54,6 +54,22 @@ public class ConnectionToolTests {
         await Assert.That(payload["server_url"]!.GetValue<string>()).IsEqualTo("https://work.kcap.ai");
         await Assert.That(payload["profile"]!.GetValue<string>()).IsEqualTo("work");
         await Assert.That(JsonNode.Parse(response)!["result"]!["isError"]).IsNull();
+    }
+
+    /// <summary>What get_connection reports is how a user finds a bad URL, so it answers where no other tool can.</summary>
+    [Test]
+    [Arguments(null)]
+    [Arguments("work.kcap.ai")]
+    public async Task An_unusable_url_stops_every_tool_but_get_connection(string? url) {
+        await using var output = new McpLoopOutput();
+
+        await McpServerHost.ServeAsync(
+            new StringReader($"{Call(ConnectionTool.Name).ToJsonString()}\n{Call("search_sessions", id: 2).ToJsonString()}"), output,
+            "kcap-sessions", "sessions", [Server(url, "work").Toolset()], readOnly: false, TimeProvider.System);
+
+        await Assert.That(Payload(output.To(1).ToJsonString())["profile"]!.GetValue<string>()).IsEqualTo("work");
+        await Assert.That(output.To(1)["result"]!["isError"]).IsNull();
+        await Assert.That(output.To(2)["result"]!["content"]![0]!["text"]!.GetValue<string>()).IsEqualTo(HttpClientExtensions.SchemeMissingHint);
     }
 
     /// <summary>The HTTP client factory throws on any use, so reaching it fails the call.</summary>

@@ -155,7 +155,9 @@ internal sealed partial class DaemonRecorder : IAsyncDisposable {
     /// <summary>The daemon as it runs: one provider router and one connection for every recorder.</summary>
     public static DaemonRecorder Compose(
             DaemonConfig config, CapacitorServer server, ServerConnection connection, ICapacitorHttpClient http,
-            HarnessRegistry harnesses, ILoggerFactory loggers, TimeProvider time, TokenStore tokens) {
+            HarnessRegistry harnesses, ILoggerFactory loggers, TimeProvider time,
+            MachineAuth machine,
+            TokenStore tokens) {
         var logger   = loggers.CreateLogger<DaemonRecorder>();
         var router   = new GitProviderRouter(time);
         var accounts = config.Accounts ?? Core.Accounts.AccountStore.Beside(config.Store);
@@ -188,7 +190,7 @@ internal sealed partial class DaemonRecorder : IAsyncDisposable {
                     (session, _) => StartCli(config, logger, session, GenerateWhatsDone, session))
                 .PostAsync(source.SessionId, source.Vendor, end, repository: null, "Process-exit"),
             history: LocalHistory.IsOn
-                ? new(config.ConfigRoot, () => HistoryIdentity.CurrentAsync(server, tokens), new(config.Store),
+                ? new(config.ConfigRoot, () => HistoryIdentity.CurrentAsync(server, machine, tokens), new(config.Store),
                     path => new SqliteSessionHistory(path, time))
                 : null);
 

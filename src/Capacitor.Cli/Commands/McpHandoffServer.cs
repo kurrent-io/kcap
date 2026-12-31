@@ -20,13 +20,17 @@ sealed class McpHandoffServer(ConfigRoot config, ProfileContext profiles, TokenS
     internal const string NoCurrentSessionMessage =
         "Error: no current session. Pass current_session_id with this session's id, or run continue_session inside the harness session that takes over (CLAUDE_CODE_SESSION_ID, GROK_SESSION_ID, KCAP_SESSION_ID or CODEX_THREAD_ID).";
 
-    public Task<int> RunAsync() =>
-        McpServerHost.RunAsync(
-            new("kcap-handoff", "handoff", ServerInstructions, BuildToolsList()),
-            new(config, profiles, tokens, http, startup, time),
+    McpHostServices Services => new(config, profiles, tokens, http, startup, time);
+
+    public Task<int> RunAsync() => McpServerHost.RunAsync("kcap-handoff", "handoff", [Toolset()], Services);
+
+    internal McpToolset Toolset() =>
+        McpToolset.Http("handoff", BuildToolsList(), Services,
             // Per call: a hosted agent is bound to its session only after this server has started.
             (id, request, client, baseUrl) => HandleToolCallAsync(
-                id, request, client, baseUrl, WorkContextIds.CanonicalSessionId(HarnessRequesterContext.Resolve().SessionId)));
+                id, request, client, baseUrl, WorkContextIds.CanonicalSessionId(HarnessRequesterContext.Resolve().SessionId))) with {
+            Instructions = ServerInstructions,
+        };
 
     internal const string ServerInstructions =
         "Use continue_session when the user asks you to continue, resume or pick up another session's work — " +

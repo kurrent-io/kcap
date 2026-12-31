@@ -21,7 +21,12 @@ namespace Capacitor.Cli.Commands;
 partial class McpFlowsServer(
         ConfigRoot config, ProfileContext profiles, TokenStore store, ICapacitorHttpClient http,
         TelemetryStartup startup, GitProviderRouter router, WorkingDirectory workdir, TimeProvider time) {
-    public Task<int> RunAsync(string? driverArg = null) {
+    McpHostServices Services => new(config, profiles, store, http, startup, time);
+
+    public Task<int> RunAsync(string? driverArg = null) =>
+        McpServerHost.RunAsync("kcap-flows", "flows", [Toolset(driverArg)], Services);
+
+    internal McpToolset Toolset(string? driverArg) {
         // The directory is resolved once; the session on each call, because a hosted agent is bound to
         // one only after this server has answered its handshake.
         var cwd           = HarnessRequesterContext.ProjectDir() ?? workdir.Path;
@@ -37,21 +42,19 @@ partial class McpFlowsServer(
         var takesWakeUps = profiles.Resolution.ServerUrl is { } url && SessionStartFlowsCatalogCache.Default(config).ReadWakeUps(url) is true;
         var audience     = SessionStartAudience.From(hosted) with { IsHeadless = ClaudeEntrypoint.IsHeadless(Environment.GetEnvironmentVariable) };
 
-        var server = new McpServerDescriptor("kcap-flows", "flows", InstructionsFor(audience, takesWakeUps), BuildToolsList()) {
-            OrderKey               = RoundOrderKey,
-            RejectsNonStringMethod = false,
-            // A start or round POST can be held open server-side for an admission wait or a whole round, and a
-            // client-wide timeout would abort it, which the server reads as a cancel. Each lane bounds its own requests.
-            ConfigureClient        = client => client.Timeout = Timeout.InfiniteTimeSpan,
-        };
-
-        return McpServerHost.RunAsync(server, new(config, profiles, store, http, startup, time),
+        return McpToolset.Http("flows", BuildToolsList(), Services,
             async (id, request, client, baseUrl) => await HandleToolCallAsync(
                 id, request, client, baseUrl, cwd, repoRoot, await repository.GetAsync(),
                 clock: new FlowRetryClock(time),
                 requestingSessionId: HarnessRequesterContext.Resolve().SessionId, driverVendor: driverVendor,
                 reviewerVendorPreference: LoadReviewerVendorPreferenceAsync,
-                callerAgentId: callerAgentId));
+                callerAgentId: callerAgentId),
+            // A start or round POST can be held open server-side for an admission wait or a whole round, and a
+            // client-wide timeout would abort it, which the server reads as a cancel. Each lane bounds its own requests.
+            client => client.Timeout = Timeout.InfiniteTimeSpan) with {
+            Instructions = InstructionsFor(audience, takesWakeUps),
+            OrderKey     = RoundOrderKey,
+        };
     }
 
     /// <summary>How to wait, for an agent kcap can wake. Claude Code sends a server's instructions again after a

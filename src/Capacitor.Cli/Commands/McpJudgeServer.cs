@@ -53,12 +53,12 @@ sealed class McpJudgeServer(ConfigRoot config, ProfileContext profiles, TokenSto
         writer.AutoFlush = true;
 
         // In arrival order: an evidence run's ledger, budgets and page handles form one sequence.
-        await McpStdioLoop.RunAsync(reader, writer, tools, TimedDispatchToolCallAsync, (id, method, request) => method switch {
+        await McpStdioLoop.RunAsync(reader, writer, tools, TimedDispatchToolCallAsync, (id, method, request) => Task.FromResult(method switch {
             "initialize" => McpResponses.Initialize(id, request, "kcap-judge", null),
             "tools/list" => McpResponses.ToolsList(id, tools),
             _            => McpProtocol.TryHandleStandardMethod(method, id)
                             ?? McpResponses.Error(id, -32601, $"Method not found: {method}")
-        }, "judge", McpStdioLoop.InArrivalOrder);
+        }), "judge", McpStdioLoop.InArrivalOrder);
 
         return 0;
 

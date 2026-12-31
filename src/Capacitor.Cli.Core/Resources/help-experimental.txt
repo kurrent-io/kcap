@@ -19,13 +19,6 @@ Features:
   chat-marks              Split a desktop chat into topics and bookmark its messages and text, listed
                           beside the chat. Applies to chats opened after the change. Desktop app only,
                           like launcher-next-work
-  simplified-sidebar      Consolidate the session sidebar's top bar and filters into a compact toolbar
-                          and view menu, with quieter group headers and session rows. On by default;
-                          disable it for the full toolbar and filter drawer. Desktop app only, like
-                          launcher-next-work
-  chat-turn-navigator     Replace the desktop transcript's scrollbar with a map of where turns start and
-                          an outline, to jump between the turns of a long chat. Desktop app only, like
-                          launcher-next-work
   unified-pull-request-reader
                           Read a pull request's description, reviews, discussions and checks on one page
                           in the desktop app instead of tabs. On by default; disable it for the tabbed
