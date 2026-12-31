@@ -249,7 +249,7 @@ public class LocalRenameIpcTests {
         var (orch, _) = Build();
         await using var __ = orch;
         var config = new DaemonConfig { Name = "test", ServerUrl = "http://127.0.0.1:1" };
-        var ipc    = new DaemonStatusIpc(config, orch, new CaptureServerConnection(), new DaemonStatusNotifier(), TimeProvider.System);
+        var ipc    = new DaemonStatusIpc(config, orch, new CaptureServerConnection(), new DaemonStatusNotifier(), TestStorage.Watch(new DaemonStatusNotifier()), TimeProvider.System);
 
         using var signedIn = JsonDocument.Parse(ipc.Snapshot());
         await Assert.That(signedIn.RootElement.GetProperty("daemon").GetProperty("user_subject").GetString()).IsEqualTo(Subject);

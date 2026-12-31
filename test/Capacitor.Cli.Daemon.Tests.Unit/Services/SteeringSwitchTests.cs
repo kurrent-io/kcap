@@ -35,7 +35,7 @@ public class SteeringSwitchTests {
             config, orchestrator, restart,
             new LaunchConsentIpc(new LaunchConsentBroker(), consent, config, NullLogger<LaunchConsentIpc>.Instance),
             new PermissionIpc(new PermissionPromptBroker(), NullLogger<PermissionIpc>.Instance),
-            new DaemonStatusIpc(config, orchestrator, Connection, notifier, TimeProvider.System),
+            new DaemonStatusIpc(config, orchestrator, Connection, notifier, TestStorage.Watch(notifier), TimeProvider.System),
             new DaemonSettingsIpc(config, orchestrator, notifier, NullLogger<DaemonSettingsIpc>.Instance),
             TestFences.Ipc(config, orchestrator), TestShutdown.Ipc(orchestrator, restart), TestAccountsIpc.Inert(), steering,
             NullLogger<LocalControlServer>.Instance);

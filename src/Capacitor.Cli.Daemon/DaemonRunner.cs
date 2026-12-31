@@ -467,6 +467,10 @@ public static partial class DaemonRunner {
         // either type without passing this notifier would silently sever status pushes with no
         // failing test; DaemonStatusWiringTests pins this mechanism.
         builder.Services.AddSingleton<DaemonStatusNotifier>();
+        builder.Services.AddSingleton(sp => new StorageWatch(
+            last => StorageCheck.Run([.. StorageCheck.Folders(config.ConfigRoot), config.Store.Directory], last),
+            sp.GetRequiredService<DaemonStatusNotifier>(), time, sp.GetRequiredService<ILogger<StorageWatch>>()));
+        builder.Services.AddHostedService(sp => sp.GetRequiredService<StorageWatch>());
         builder.Services.AddSingleton<DaemonStatusIpc>();
 
         // Local HTTP bridge that fronts the server's permission flow. Registered as a

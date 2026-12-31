@@ -153,7 +153,7 @@ public class VendorModelCatalogsAccountTests {
         await Assert.That(ReferenceEquals(connect.VendorModelsByAccount, config.VendorModelsByAccount)).IsTrue();
 
         var status = JsonSerializer.Deserialize(
-            new DaemonStatusIpc(config, orch, server, orch.StatusNotifierForTest, TimeProvider.System).Snapshot(),
+            new DaemonStatusIpc(config, orch, server, orch.StatusNotifierForTest, TestStorage.Watch(orch.StatusNotifierForTest), TimeProvider.System).Snapshot(),
             StatusIpcJsonContext.Default.DaemonStatusDto)!;
         await Assert.That(status.Daemon.VendorModelsByAccount!["acct-work"].Single().Value).IsEqualTo(".codex-work");
     }

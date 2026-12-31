@@ -237,6 +237,39 @@ public partial class HomeViewModelTests {
         });
     }
 
+    /// Data this machine can't save is the user's to fix, but agents still launch, and another machine's disk is another matter.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_full_disk_is_said_without_holding_start_back() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            var daemon = new FakeDaemonClientService();
+            Connect(daemon);
+            var remote = new FakeRemoteAgents();
+            remote.DaemonsSubject.OnNext([Box("u1") with { RepoPaths = ["/w/repo"] }]);
+            using var vm = new HomeViewModel(daemon, new AppStateStore(Tmp.PathTo("app-state.json")), new RecordingLaunchClient(),
+                Known(), TimeProvider.System, daemons: remote.Daemons, viewerId: _ => Task.FromResult<string?>("u1"),
+                laneStatus: Observable.Return(new ServerLaneStatus(ServerLaneState.Connected)));
+            vm.Goal = "go";
+            await vm.SelectRepositoryAsync("/repo/a");
+
+            daemon.SnapshotsSubject.OnNext(FakeDaemonClientService.Snap(storage: new(StorageProblemKinds.Full, "/data")));
+            await Assert.That(vm.BannerTitle).IsEqualTo("Your disk is full, so kcap can't save its data");
+            await Assert.That(vm.BannerBody).IsEqualTo("Free up some space.");
+            await Assert.That(vm.Notices.ShowConnection).IsTrue();
+            await Assert.That(vm.BannerActionsVisible).IsFalse();
+            await Assert.That(await vm.StartCommand.CanExecute.FirstAsync()).IsTrue();
+
+            await vm.SelectMachineAsync("box", isLocal: false);
+            await Assert.That(vm.BannerMessage).IsNull();
+            await vm.SelectMachineAsync(daemon.DaemonName, isLocal: true);
+            await Assert.That(vm.BannerMessage).IsNotNull();
+
+            daemon.SnapshotsSubject.OnNext(FakeDaemonClientService.Snap());
+            await Assert.That(vm.BannerMessage).IsNull();
+            await Assert.That(vm.Notices.ShowConnection).IsFalse();
+        });
+    }
+
     /// The Cursor/Grok Build entry launches Grok once Grok is advertised, but a draft composed while it launched
     /// Cursor still launches Cursor: it passes while Cursor is advertised and is refused once only Grok is.
     [Test]

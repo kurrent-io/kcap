@@ -47,6 +47,8 @@ public sealed class StatusCommand(
         var auth = await ResolveAuthAsync(tokenStore, machine, profiles.Name, server, profiles.Resolution.Endpoint);
         await Line($"  Auth:    {FormatAuthLine(auth, time.GetUtcNow())}");
 
+        if (StorageCheck.Run(StorageCheck.Folders(config)) is { } storage) await Line($"  Storage: ✗ {storage.Describe()}");
+
         await Console.Out.WriteAsync("  Hooks:   ");
 
         var codexRefused = CodexRefusedHooks(harnesses);
@@ -134,6 +136,7 @@ public sealed class StatusCommand(
                     trust,
                     install is null ? null : MissingCli(h, harnesses.ResolveExecutable(h.Id) is not null, harnesses.Apps));
             })],
+            StorageCheck.Run(StorageCheck.Folders(config)),
             await WithStartingAsync(store, ReadDaemonEntries(store), time));
 
         await Console.Out.WriteLineAsync(StatusJsonRender.Render(payload));
@@ -145,7 +148,9 @@ public sealed class StatusCommand(
     /// server URL and the auth state alone — reachability is reported, never consulted.</summary>
     internal static StatusJson BuildPayload(
             string profile, ServerReach server, AuthSnapshot auth, string current, UpdateAdvisory advisory, bool bundled,
-            IReadOnlyList<StatusHarnessJson> harnesses, IReadOnlyList<DaemonEntry> daemons) {
+            IReadOnlyList<StatusHarnessJson> harnesses,
+            StorageProblem? storage,
+            IReadOnlyList<DaemonEntry> daemons) {
         var live = daemons.Where(e => e.Alive).ToList();
 
         return new StatusJson(
@@ -159,6 +164,7 @@ public sealed class StatusCommand(
                 advisory.ServerCapped,
                 bundled),
             harnesses,
+            storage,
             new StatusDaemonJson(
                 live.Count > 0,
                 [.. live.Select(e => new StatusDaemonEntryJson(e.Name, e.Pid!.Value, e.Version is { } v ? CapacitorVersion.Display(v) : null, e.Starting))],

@@ -13,7 +13,9 @@ namespace Capacitor.Cli.Daemon.Services;
 /// trust as every other local frame.
 internal sealed class DaemonStatusIpc(
     DaemonConfig config, AgentOrchestrator orchestrator, ServerConnection connection,
-    DaemonStatusNotifier notifier, TimeProvider time) {
+    DaemonStatusNotifier notifier,
+    StorageWatch storage,
+    TimeProvider time) {
 
     /// Coalesces a pulse burst into one trailing snapshot. A tuning constant, not a wire
     /// contract; tests shrink it.
@@ -75,6 +77,7 @@ internal sealed class DaemonStatusIpc(
                 Profile: config.ProfileNameOrNull,
                 VendorModelsByAccount: config.VendorModelsByAccount,
                 UserSubject: orchestrator.UserSubject,
+                Storage: storage.Problem,
                 HeadlessVendors: connection.AdvertisedHeadlessVendors()),
             agents,
             orchestrator.SnapshotPendingForStatus(),
