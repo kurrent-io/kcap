@@ -194,6 +194,7 @@ public static class CommandServices {
         services.AddTransient<McpArtefactsServer>();
         services.AddTransient<McpSharingServer>();
         services.AddTransient<McpKnowledgeServer>();
+        services.AddTransient<McpHostServices>();
         services.AddTransient(sp => new McpPassServer(
             sp.GetRequiredService<IPassesApi>(), sp.GetRequiredService<CapacitorServer>().Url, sp.GetRequiredService<TimeProvider>(),
             () => McpSessionId.TryResolveWithin(null, HarnessRequesterContext.Resolve().SessionId)));

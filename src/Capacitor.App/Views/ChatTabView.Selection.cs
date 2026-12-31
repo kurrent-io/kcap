@@ -39,7 +39,8 @@ public partial class ChatTabView {
         ChatItems.AddHandler(PointerMovedEvent, OnTranscriptMove, RoutingStrategies.Tunnel, handledEventsToo: true);
         ChatItems.AddHandler(PointerReleasedEvent, OnTranscriptRelease, RoutingStrategies.Tunnel, handledEventsToo: true);
         ChatItems.AddHandler(KeyDownEvent, OnTranscriptKey, RoutingStrategies.Tunnel);
-        JumpToLatest.AddHandler(KeyDownEvent, OnTranscriptKey, RoutingStrategies.Tunnel);
+        BindJumpKeys(JumpToLatest, bind: true);
+        if (_turnNavigator is { } navigator) BindJumpKeys(navigator.Latest, bind: true);
         ChatItems.AddHandler(PointerCaptureLostEvent, OnTranscriptCaptureLost);
         LayoutUpdated += OnSelectionLayout;
         ChatItems.Focusable = true;
@@ -66,15 +67,24 @@ public partial class ChatTabView {
         ChatItems.RemoveHandler(PointerMovedEvent, OnTranscriptMove);
         ChatItems.RemoveHandler(PointerReleasedEvent, OnTranscriptRelease);
         ChatItems.RemoveHandler(KeyDownEvent, OnTranscriptKey);
-        JumpToLatest.RemoveHandler(KeyDownEvent, OnTranscriptKey);
+        BindJumpKeys(JumpToLatest, bind: false);
+        if (_turnNavigator is { } navigator) BindJumpKeys(navigator.Latest, bind: false);
         ChatItems.RemoveHandler(PointerCaptureLostEvent, OnTranscriptCaptureLost);
         ChatItems.Focusable = false;
         AutomationProperties.SetHelpText(ChatItems, null);
         SelectionOverlay.Paint = null;
         SelectionOverlay.IsVisible = false;
-        if (JumpToLatest.IsFocused || ChatItems.IsFocused) ComposerInput.Focus();
+        if (JumpToLatest.IsFocused || NavigatorLatest?.IsFocused == true || ChatItems.IsFocused) ComposerInput.Focus();
         JumpToLatest.IsVisible = false;
+        _turnNavigator?.Latest.SetCurrentValue(IsVisibleProperty, false);
     }
+
+    void BindJumpKeys(Button jump, bool bind) {
+        jump.RemoveHandler(KeyDownEvent, OnTranscriptKey);
+        if (bind) jump.AddHandler(KeyDownEvent, OnTranscriptKey, RoutingStrategies.Tunnel);
+    }
+
+    bool JumpHasFocus => JumpToLatest.IsFocused || NavigatorLatest?.IsFocused == true;
 
     void OnSelectionItemsChanged(object? sender, NotifyCollectionChangedEventArgs e) {
         if (_range is { Focus: not null } range && e.Action is not NotifyCollectionChangedAction.Add)
@@ -267,7 +277,7 @@ public partial class ChatTabView {
         if (_rangePointer == e.Pointer) {
             if (_scroll is not null) ExtendTranscriptDrag(e.GetPosition(_scroll));
             EndTranscriptDrag();
-            if (HasTranscriptSelection && JumpToLatest.IsFocused) ChatItems.Focus(NavigationMethod.Pointer);
+            if (HasTranscriptSelection && JumpHasFocus) ChatItems.Focus(NavigationMethod.Pointer);
             e.Handled = true;
             return;
         }
@@ -294,7 +304,7 @@ public partial class ChatTabView {
     void OnTranscriptKey(object? sender, KeyEventArgs e) {
         if (_range is not { } range || e.Source is not Visual source || OriginatesFromTextBox(e)) return;
         // The jump button can receive focus when a keyboard range makes it appear.
-        var onJump = ReferenceEquals(sender, JumpToLatest);
+        var onJump = ReferenceEquals(sender, JumpToLatest) || ReferenceEquals(sender, NavigatorLatest);
         if (onJump ? !range.HasRange : IsInteractive(source) && e.KeyModifiers != KeyModifiers.Shift) return;
         var hotkeys = Application.Current?.PlatformSettings?.HotkeyConfiguration;
         if (hotkeys?.Copy.Any(g => g.Matches(e)) == true
