@@ -483,11 +483,15 @@ public sealed class RecorderHousekeeping(
     static bool CreatedJustBefore(DateTimeOffset? created, DateTimeOffset claimed) =>
         created is { } at && at >= claimed - CreateBeforeClaim && at <= claimed + ClockSlack;
 
+    // A reply can name a PR that does not exist or that gh cannot read, which no later pass would settle.
+    static readonly TimeSpan NamedPullRequestRetry = TimeSpan.FromMinutes(10);
+
     /// <summary>
     /// Posts each created PR the server has not accepted yet, with its title and head from gh. A PR gh cannot
     /// describe waits for a later pass, since the server records a link without a branch as one on main; on the
     /// <paramref name="lastChance"/> pass it is linked by number and URL alone, unless its create is unconfirmed:
     /// that one links only when gh dates it just before the claim, and is dropped when gh dates it otherwise.
+    /// One only a reply names must be dated within a <c>gh pr create</c> command the session ran.
     /// The lookup gets at most half of what is left, so the post always has time, and a PR that fails moves
     /// behind the rest.
     /// </summary>
@@ -528,12 +532,20 @@ public sealed class RecorderHousekeeping(
                 catch (OperationCanceledException) when (linked.IsCancellationRequested) { MoveToBack(created); return; }
                 catch { info = null; }
 
+                if (info is null && created is { NamedInReply: true, UnconfirmedAt: { } named } && time.GetUtcNow() - named > NamedPullRequestRetry) {
+                    state.PendingCreatedPullRequests.Remove(created);
+                    continue;
+                }
+
                 if (info is null && (!lastChance || created.UnconfirmedAt is not null)) {
                     MoveToBack(created);
                     continue;
                 }
 
-                if (created.UnconfirmedAt is { } claimed && !CreatedJustBefore(info!.CreatedAt, claimed)) {
+                if (created.UnconfirmedAt is { } claimed
+                 && !(created.NamedInReply
+                        ? info!.CreatedAt is { } at && state.CreatedPullRequestEvidence.RanCreateAt(at, ClockSlack)
+                        : CreatedJustBefore(info!.CreatedAt, claimed))) {
                     state.PendingCreatedPullRequests.Remove(created);
                     continue;
                 }

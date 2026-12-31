@@ -635,7 +635,7 @@ public sealed class TranscriptRecorder(
             var replay = new List<TranscriptReplayConsumer>();
             if (route is { } routeReplay) replay.Add(routeReplay.Consumer(stop));
             if (State.SecondaryRoots is { } secondaryRoots) replay.Add(SecondaryRootsReplay(secondaryRoots, vendor));
-            if (CreatedPullRequestAdapters.For(vendor) is { } prAdapter) replay.Add(CreatedPullRequestsReplay(State, vendor, prAdapter, log));
+            if (CreatedPullRequestAdapters.For(vendor) is { } prAdapter) replay.Add(CreatedPullRequestsReplay(State, vendor, prAdapter, time, log));
             if (ToolCallTracking.TracksClaudeToolCalls(vendor, isSessionWatcher: agentId is null)) replay.Add(ToolCallTracking.ClaudePendingToolCallsReplay(State.PendingClaudeToolCalls));
             if (ToolCallTracking.TracksCodexToolCalls(vendor)) replay.Add(ToolCallTracking.CodexWatcherStateReplay(State, isChildWatcher: agentId is not null));
             if (ToolCallTracking.TracksCopilotToolCalls(vendor, TranscriptPath, State.CopilotHostMissing)) replay.Add(new(WindowOnly: false, line => { ToolCallTracking.UpdateCopilotPendingToolCalls(State.PendingCopilotToolCalls, line); return false; }));
@@ -813,22 +813,23 @@ public sealed class TranscriptRecorder(
             return roots.IsFull;
         });
 
-    internal static void ObserveCreatedPullRequest(WatchState state, string vendor, ICreatedPullRequestAdapter adapter, string line, Action<string>? log = null) {
+    internal static void ObserveCreatedPullRequest(WatchState state, string vendor, ICreatedPullRequestAdapter adapter, string line, TimeProvider time, Action<string>? log = null) {
         adapter.Observe(line, state.CreatedPullRequestEvidence);
 
         foreach (var (pr, callId) in state.CreatedPullRequestEvidence.Drain()) {
             if (state.LinkedPullRequests.Contains((pr.Owner, pr.RepoName, pr.Number)) || state.PendingCreatedPullRequests.Contains(pr)) continue;
+            if (pr.NamedInReply && state.PendingCreatedPullRequests.Exists(p => (p.Owner, p.RepoName, p.Number) == (pr.Owner, pr.RepoName, pr.Number))) continue;
 
-            state.PendingCreatedPullRequests.Add(pr);
-            log?.Invoke($"Created PR found: {pr.Url} ({vendor}{(callId is null ? "" : $" call {callId}")}{(pr.UnconfirmedAt is null ? "" : ", unconfirmed")})");
+            state.PendingCreatedPullRequests.Add(pr.NamedInReply ? pr with { UnconfirmedAt = time.GetUtcNow() } : pr);
+            log?.Invoke($"Created PR found: {pr.Url} ({vendor}{(callId is null ? "" : $" call {callId}")}{(pr is { UnconfirmedAt: null, NamedInReply: false } ? "" : ", unconfirmed")})");
         }
     }
 
     /// <summary>A PR created before a restart: nothing records what was linked, and the server takes a PR it
     /// already has as a no-op. It also rebuilds the calls still waiting for a result.</summary>
-    internal static TranscriptReplayConsumer CreatedPullRequestsReplay(WatchState state, string vendor, ICreatedPullRequestAdapter adapter, Action<string>? log = null) =>
+    internal static TranscriptReplayConsumer CreatedPullRequestsReplay(WatchState state, string vendor, ICreatedPullRequestAdapter adapter, TimeProvider time, Action<string>? log = null) =>
         new(WindowOnly: false, line => {
-            ObserveCreatedPullRequest(state, vendor, adapter, line, log);
+            ObserveCreatedPullRequest(state, vendor, adapter, line, time, log);
             return false;
         });
 
@@ -1267,7 +1268,7 @@ public sealed class TranscriptRecorder(
             }
 
             if (CreatedPullRequestAdapters.For(vendor) is { } prAdapter) {
-                foreach (var line in Progressing(drainRead.Lines)) ObserveCreatedPullRequest(state, vendor, prAdapter, line, log);
+                foreach (var line in Progressing(drainRead.Lines)) ObserveCreatedPullRequest(state, vendor, prAdapter, line, time, log);
             }
 
             // A Codex collab child folds its own turn state, so it can post its stop once done and idle. Raw lines
