@@ -40,9 +40,9 @@ sealed class McpWorkItemsServer(ConfigRoot config, ProfileContext profiles, Toke
 
     const string WorkLoopInstructions =
         "Work loop: find it with list_session_work (this session's) or list_work (an item and its parts, with " +
-        "statuses); get_context starts it, putting this session on it and answering the job, what to read first and " +
-        "what it waits on; do it; publish its PRs and issues and what is left unfinished, fixing what a rejection " +
-        "names. leave_work undoes a wrong get_context. Only when the user asks: create_work_item (then get_context), " +
+        "statuses); start_work puts this session on it and answers the job, what to read first and " +
+        "what it waits on; do it; publish_work hands in its PRs and issues and what is left unfinished; fix what a " +
+        "rejection names. leave_work undoes a wrong start_work. Only when the user asks: create_work_item (then start_work), " +
         "write_part to split work. Never invent an id. ";
 
     const string WorkInstructions =
@@ -120,9 +120,9 @@ sealed class McpWorkItemsServer(ConfigRoot config, ProfileContext profiles, Toke
                     ItemUrl(baseUrl, arguments, "work_item_id", "parts/write"), ToJsonContent(BuildWritePartBody(arguments))),
                 "list_session_work" => await client.GetAsync($"{BuildSessionUrl(baseUrl, arguments)}/work"),
                 "list_work"         => await client.GetAsync(ItemUrl(baseUrl, arguments, "work_item_id", "work")),
-                "get_context"       => await client.PostAsync(
+                "start_work"        => await client.PostAsync(
                     ItemUrl(baseUrl, arguments, "work_item_id", "context"), ToJsonContent(BuildSessionBody(arguments))),
-                "publish"           => await client.PostAsync(
+                "publish_work"      => await client.PostAsync(
                     ItemUrl(baseUrl, arguments, "work_item_id", "publish"), ToJsonContent(BuildPublishBody(arguments))),
                 "leave_work"        => await client.PostAsync(
                     ItemUrl(baseUrl, arguments, "work_item_id", "detach"), ToJsonContent(BuildSessionBody(arguments))),
@@ -568,7 +568,7 @@ sealed class McpWorkItemsServer(ConfigRoot config, ProfileContext profiles, Toke
         toolName is "list_work_item_evals" or "get_work_item_eval" or "request_work_item_eval" or "cancel_work_item_eval";
 
     static bool IsWorkTool(string toolName) =>
-        toolName is "create_work_item" or "write_part" or "list_session_work" or "list_work" or "get_context" or "publish" or "leave_work";
+        toolName is "create_work_item" or "write_part" or "list_session_work" or "list_work" or "start_work" or "publish_work" or "leave_work";
 
     internal const string ServerNeedsUpdatingMessage =
         "Error: this kcap server needs updating before it can answer this tool. Tell the user; don't retry.";
@@ -923,7 +923,7 @@ sealed class McpWorkItemsServer(ConfigRoot config, ProfileContext profiles, Toke
         new("create_work_item",
             "Create a work item from a title and a goal, in the project this session was started in, else the one holding "
           + "its repository. Call it "
-          + "only when the user asks for a work item. It doesn't put this session on it: call get_context next to work on it. "
+          + "only when the user asks for a work item. It doesn't put this session on it: call start_work next to work on it. "
           + "Answers its work_item_id. When the repository is in several projects it answers them instead: ask the user "
           + "which one, then call again with its project_id.",
             new("object", new() {
@@ -958,7 +958,7 @@ sealed class McpWorkItemsServer(ConfigRoot config, ProfileContext profiles, Toke
                 ["work_item_id"] = new("string", "The work item, or one of its parts.")
             }, ["work_item_id"]), McpToolAnnotations.Read),
 
-        new("get_context",
+        new("start_work",
             "Start work: put the session on a work item or part, and answer its status, its job (title and goal), what to "
           + "read first (Pages and issues, each with an id, name and url), the parts it waits on and your open loose ends "
           + "under it. A blocked item still starts, and its status says so. Refused when a person put the session on "
@@ -968,10 +968,10 @@ sealed class McpWorkItemsServer(ConfigRoot config, ProfileContext profiles, Toke
                 ["session_id"]   = new("string", "The session to put on it. Defaults to the session this server runs in.")
             }, ["work_item_id"]), McpToolAnnotations.Upsert),
 
-        new("publish",
+        new("publish_work",
             "Hand in what the session delivered on a work item or part: the PRs and issues it produced, and what is still "
           + "left. Answers accepted with the item's status, or rejected with feedback, a line per thing to fix, having "
-          + "saved nothing: for example a PR already on another work item, or a session get_context hasn't started.",
+          + "saved nothing: for example a PR already on another work item, or a session that hasn't called start_work.",
             new("object", new() {
                 ["work_item_id"] = new("string", "The work item or part the result is for."),
                 ["result"]       = new("object", "What the session delivered.", Properties: new() {
@@ -982,7 +982,7 @@ sealed class McpWorkItemsServer(ConfigRoot config, ProfileContext profiles, Toke
             }, ["work_item_id", "result"]), McpToolAnnotations.Additive),
 
         new("leave_work",
-            "Take the session off a work item or part that get_context put it on by mistake. Automated matching won't put "
+            "Take the session off a work item or part that start_work put it on by mistake. Automated matching won't put "
           + "it back. A session a person put there stays.",
             new("object", new() {
                 ["work_item_id"] = new("string", "The work item or part to take the session off."),

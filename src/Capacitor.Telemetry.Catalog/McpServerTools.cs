@@ -32,10 +32,10 @@ public static class McpServerTools {
         ],
         ["kcap-workitems"] = [
             "cancel_work_item_eval", "claim_loose_end", "close_loose_end", "create_work_item", "declare_loose_end",
-            "dismiss_next_work", "get_context", "get_next_work", "get_work_item_eval", "leave_work",
+            "dismiss_next_work", "get_next_work", "get_work_item_eval", "leave_work",
             "list_dismissed_next_work", "list_loose_ends", "list_session_work", "list_work", "list_work_item_evals",
-            "publish", "release_loose_end", "reopen_loose_end", "request_work_item_eval", "restore_next_work",
-            "write_part",
+            "publish_work", "release_loose_end", "reopen_loose_end", "request_work_item_eval", "restore_next_work",
+            "start_work", "write_part",
         ],
         ["kcap-plans"] = [
             "declare_plan_document", "get_plan", "set_plan_tasks", "update_plan_task",

@@ -340,7 +340,7 @@ public partial class McpWorkItemsServerTests {
         var headless = McpWorkItemsServer.InstructionsFor(headless: true);
 
         await Assert.That(headless).DoesNotContain(NextWorkEmitter.CompletionInstruction);
-        await Assert.That(headless).Contains("get_context");
+        await Assert.That(headless).Contains("start_work");
         await Assert.That(McpWorkItemsServer.ServerInstructions).EndsWith(headless);
         await Assert.That(McpWorkItemsServer.InstructionsFor(headless: false)).IsEqualTo(McpWorkItemsServer.ServerInstructions);
     }
@@ -675,9 +675,9 @@ public partial class McpWorkItemsServerTests {
     [Arguments("write_part", """{"work_item_id":"wi-1","part_id":"p2","goal":"Ship it"}""", "POST", "http://x/api/work-items/wi-1/parts/write", """{"part_id":"p2","goal":"Ship it"}""")]
     [Arguments("list_session_work", """{"session_id":"s1"}""", "GET", "http://x/api/work-items/session/s1/work", null)]
     [Arguments("list_work", """{"work_item_id":"wi-1"}""", "GET", "http://x/api/work-items/wi-1/work", null)]
-    [Arguments("get_context", """{"work_item_id":"p1","session_id":"s1"}""", "POST", "http://x/api/work-items/p1/context", """{"session_id":"s1"}""")]
-    [Arguments("publish", """{"work_item_id":"p1","session_id":"s1","result":{"links":["acme/web#40"],"unfinished":"Tests"}}""", "POST", "http://x/api/work-items/p1/publish", """{"session_id":"s1","result":{"links":["acme/web#40"],"unfinished":"Tests"}}""")]
-    [Arguments("publish", """{"work_item_id":"p1","session_id":"s1","result":{}}""", "POST", "http://x/api/work-items/p1/publish", """{"session_id":"s1","result":{}}""")]
+    [Arguments("start_work", """{"work_item_id":"p1","session_id":"s1"}""", "POST", "http://x/api/work-items/p1/context", """{"session_id":"s1"}""")]
+    [Arguments("publish_work", """{"work_item_id":"p1","session_id":"s1","result":{"links":["acme/web#40"],"unfinished":"Tests"}}""", "POST", "http://x/api/work-items/p1/publish", """{"session_id":"s1","result":{"links":["acme/web#40"],"unfinished":"Tests"}}""")]
+    [Arguments("publish_work", """{"work_item_id":"p1","session_id":"s1","result":{}}""", "POST", "http://x/api/work-items/p1/publish", """{"session_id":"s1","result":{}}""")]
     [Arguments("leave_work", """{"work_item_id":"p1","session_id":"s1"}""", "POST", "http://x/api/work-items/p1/detach", """{"session_id":"s1"}""")]
     public async Task Dispatch_of_a_work_tool_sends_its_route_and_body(string tool, string args, string method, string url, string? body) {
         var h = await DispatchAsync(tool, args, () => ValueTask.FromResult<string?>("cwdhash"));
@@ -698,9 +698,9 @@ public partial class McpWorkItemsServerTests {
     /// nothing rather than dropping it.</summary>
     [Test]
     [Arguments("create_work_item", """{"title":"Gift cards","goal":"Pay with a gift card"}""")]
-    [Arguments("publish", """{"work_item_id":"p1","session_id":"s1","result":{"link":["acme/web#40"]}}""")]
-    [Arguments("publish", """{"work_item_id":"p1","session_id":"s1"}""")]
-    [Arguments("publish", """{"work_item_id":"p1","session_id":"s1","result":null}""")]
+    [Arguments("publish_work", """{"work_item_id":"p1","session_id":"s1","result":{"link":["acme/web#40"]}}""")]
+    [Arguments("publish_work", """{"work_item_id":"p1","session_id":"s1"}""")]
+    [Arguments("publish_work", """{"work_item_id":"p1","session_id":"s1","result":null}""")]
     public async Task A_work_tool_call_it_cannot_send_never_reaches_the_network(string tool, string args) {
         var h = await DispatchAsync(tool, args);
 
@@ -719,10 +719,10 @@ public partial class McpWorkItemsServerTests {
     /// <summary>A server older than the work tools has no route for them, and its create still asks for a
     /// project; a coded refusal from a current server is the server's own answer.</summary>
     [Test]
-    [Arguments("get_context", System.Net.HttpStatusCode.NotFound, "", true)]
-    [Arguments("publish", System.Net.HttpStatusCode.MethodNotAllowed, "", true)]
+    [Arguments("start_work", System.Net.HttpStatusCode.NotFound, "", true)]
+    [Arguments("publish_work", System.Net.HttpStatusCode.MethodNotAllowed, "", true)]
     [Arguments("create_work_item", System.Net.HttpStatusCode.BadRequest, """{"error":"project_id_required","message":"project_id is required."}""", true)]
-    [Arguments("get_context", System.Net.HttpStatusCode.NotFound, """{"error":"not_found","message":"Work item not found."}""", false)]
+    [Arguments("start_work", System.Net.HttpStatusCode.NotFound, """{"error":"not_found","message":"Work item not found."}""", false)]
     [Arguments("create_work_item", System.Net.HttpStatusCode.Conflict, """{"error":"no_single_project","message":"No single project."}""", false)]
     public async Task A_server_without_the_work_tools_is_named_as_needing_an_update(string tool, System.Net.HttpStatusCode status, string body, bool behind) {
         var response = await CallAsync(tool, """{"work_item_id":"p1","session_id":"s1","title":"t","goal":"g","result":{}}""", status, body);
