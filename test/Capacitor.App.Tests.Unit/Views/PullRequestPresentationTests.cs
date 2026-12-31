@@ -681,7 +681,7 @@ public class PullRequestPresentationTests {
     }
 
     static List<ToggleButton> SectionHeaders(Visual root) =>
-        root.GetVisualDescendants().OfType<ToggleButton>().Where(b => b.Classes.Contains("markdown-details-summary")).ToList();
+        root.GetVisualDescendants().OfType<ToggleButton>().Where(b => b.Classes.Contains("kcap-details-summary")).ToList();
 
     static void Click(Window window, Control control) {
         var point = control.TranslatePoint(new Point(10, control.Bounds.Height / 2), window)!.Value;

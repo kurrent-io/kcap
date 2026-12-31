@@ -15,7 +15,7 @@ namespace Capacitor.App.Tests.Unit.Views;
 public class DetailsViewTests {
     const string OneSection = "<details>\n<summary><strong>Agent Prompt</strong></summary>\n\nhidden body\n\n</details>\n\nafter [v](https://visible.example)";
 
-    static IEnumerable<ToggleButton> Headers(Visual root) => All<ToggleButton>(root).Where(b => b.Classes.Contains("markdown-details-summary"));
+    static IEnumerable<ToggleButton> Headers(Visual root) => All<ToggleButton>(root).Where(b => b.Classes.Contains("kcap-details-summary"));
 
     static ToggleButton Header(Visual root, int ordinal) => Headers(root).Single(b => b.Tag is int tag && tag == ordinal);
 
@@ -51,7 +51,7 @@ public class DetailsViewTests {
                 await Assert.That(Avalonia.Automation.AutomationProperties.GetName(header)).IsEqualTo("Agent Prompt");
                 await Assert.That(Spans<Avalonia.Controls.Documents.Bold>(Label(header).Inlines!).Count()).IsEqualTo(1);
                 await Assert.That(All<TextBlock>(root).Select(Reads).Any(t => t.Contains("hidden body"))).IsFalse();
-                await Assert.That(All<Border>(root).Count(b => b.Classes.Contains("markdown-details"))).IsEqualTo(1);
+                await Assert.That(All<Border>(root).Count(b => b.Classes.Contains("kcap-details"))).IsEqualTo(1);
             } finally { window.Close(); }
         });
     }
@@ -104,15 +104,15 @@ public class DetailsViewTests {
             const string nested = "<details open>\n<summary>Outer</summary>\n\n> <details open>\n> <summary>Inner</summary>\n>\n> inner body\n>\n> </details>\n\n</details>";
             var (window, root, _) = Show(nested, MarkdownFlavor.GitHub);
             try {
-                var borders = All<Border>(root).Where(b => b.Classes.Contains("markdown-details")).ToList();
+                var borders = All<Border>(root).Where(b => b.Classes.Contains("kcap-details")).ToList();
                 await Assert.That(borders.Count).IsEqualTo(2);
-                _ = borders.Single(b => !b.Classes.Contains("markdown-details-nested"));
-                var inner = borders.Single(b => b.Classes.Contains("markdown-details-nested"));
+                _ = borders.Single(b => !b.Classes.Contains("kcap-details-nested"));
+                var inner = borders.Single(b => b.Classes.Contains("kcap-details-nested"));
                 await Assert.That(inner.BorderThickness.Left).IsEqualTo(0);
                 await Assert.That(inner.Background).IsNull().Or.IsEqualTo(Brushes.Transparent);
-                var content = All<StackPanel>(inner).Single(p => p.Classes.Contains("markdown-details-content"));
+                var content = All<StackPanel>(inner).Single(p => p.Classes.Contains("kcap-details-content"));
                 await Assert.That(content.Margin.Left).IsGreaterThan(0);
-                foreach (var header in Headers(root)) await Assert.That(All<AppIcon>(header).Count(p => p.Classes.Contains("markdown-details-chevron"))).IsEqualTo(1);
+                foreach (var header in Headers(root)) await Assert.That(All<AppIcon>(header).Count(p => p.Classes.Contains("kcap-details-chevron"))).IsEqualTo(1);
             } finally { window.Close(); }
         });
     }

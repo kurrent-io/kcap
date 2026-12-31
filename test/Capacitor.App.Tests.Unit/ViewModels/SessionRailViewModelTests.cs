@@ -1683,7 +1683,7 @@ public class SessionRailViewModelTests {
     [NotInParallel("AvaloniaSession")]
     public async Task A_drop_shows_at_once_and_a_refused_one_moves_back() {
         await AvaloniaSession.WithImmediateRxScheduler(async () => {
-            var answer = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var answer = new TaskCompletionSource<bool>();
             var (directory, sessions, rail) = BuildWithWorkItems((_, _) => answer.Task);
             using (directory) using (sessions) using (rail) {
                 List(directory, sessions, Tracked("a", "WI-1", Noon.AddHours(-1)), Tracked("loose", null, Noon.AddHours(-3)));
@@ -1694,8 +1694,7 @@ public class SessionRailViewModelTests {
 
                 await Assert.That(shown).Contains("loose");
                 await Assert.That(expanded).IsTrue();
-                await WorkspaceFixtures.WaitUntilAsync(() => !Ids(rail.Groups.Single(g => g.WorkItemId == "WI-1")).Contains("loose"),
-                    what: "the refused drop moved back");
+                await Assert.That(Ids(rail.Groups.Single(g => g.WorkItemId == "WI-1"))).DoesNotContain("loose");
             }
         });
     }

@@ -35,14 +35,14 @@ public class MermaidFallbackTests {
             await Assert.That(All<MermaidFallback>(view)).Count().IsEqualTo(1);
             await Assert.That(All<TextBlock>(view).Select(Reads)).Contains("Mermaid diagram");
             await Assert.That(All<TextBlock>(view).Select(Reads)).Contains("Diagram preview is not available here. You can show or copy the source.");
-            await Assert.That(Action(view, "markdown-mermaid-open").IsVisible).IsFalse();
+            await Assert.That(Action(view, "kcap-mermaid-open").IsVisible).IsFalse();
             await Assert.That(Images(view)).IsEmpty();
-            var copy = Action(view, "markdown-mermaid-copy");
+            var copy = Action(view, "kcap-mermaid-copy");
             await Assert.That(ControlAutomationPeer.CreatePeerForElement(copy).GetName()).IsEqualTo("Copy source");
             ClickCentre(window, copy);
             await Assert.That(await TopLevel.GetTopLevel(view)!.Clipboard!.TryGetTextAsync()).IsEqualTo(source);
-            ClickCentre(window, Action(view, "markdown-mermaid-toggle"));
-            await Assert.That(All<Border>(view).Count(b => b.Classes.Contains("markdown-mermaid-source"))).IsEqualTo(1);
+            ClickCentre(window, Action(view, "kcap-mermaid-toggle"));
+            await Assert.That(All<Border>(view).Count(b => b.Classes.Contains("kcap-mermaid-source"))).IsEqualTo(1);
             await Assert.That(Images(view)).IsEmpty();
             await Assert.That(opened).IsEmpty();
         } finally { window.Close(); }
@@ -59,7 +59,7 @@ public class MermaidFallbackTests {
             view.RunCode = run;
             Flush(window);
             await Assert.That(All<MermaidFallback>(view)).IsEmpty();
-            var button = Action(view, "markdown-code-run");
+            var button = Action(view, "kcap-code-run");
             button.Focus();
             Press(window, PhysicalKey.Enter);
             await Assert.That(ran).IsEquivalentTo(new[] { "! echo unchanged" });
@@ -73,7 +73,7 @@ public class MermaidFallbackTests {
         var (window, view, _) = Show(Fence("literal source", language), MarkdownFlavor.GitHub);
         try {
             await Assert.That(All<MermaidFallback>(view)).IsEmpty();
-            var copy = Action(view, "markdown-code-copy");
+            var copy = Action(view, "kcap-code-copy");
             copy.Focus();
             Press(window, PhysicalKey.Enter);
             await Assert.That(await TopLevel.GetTopLevel(view)!.Clipboard!.TryGetTextAsync()).IsEqualTo("literal source");
@@ -86,18 +86,18 @@ public class MermaidFallbackTests {
         var ran = new List<string>();
         using var run = ReactiveCommand.Create<string>(ran.Add);
         try {
-            ClickCentre(window, Action(view, "markdown-mermaid-toggle"));
+            ClickCentre(window, Action(view, "kcap-mermaid-toggle"));
             view.RunCode = run;
             Flush(window);
-            await Assert.That(All<Button>(All<MermaidFallback>(view).Single()).Any(b => b.Classes.Contains("markdown-code-run"))).IsFalse();
-            var button = Action(view, "markdown-code-run");
+            await Assert.That(All<Button>(All<MermaidFallback>(view).Single()).Any(b => b.Classes.Contains("kcap-code-run"))).IsFalse();
+            var button = Action(view, "kcap-code-run");
             button.Focus();
             Press(window, PhysicalKey.Enter);
             await Assert.That(ran).IsEquivalentTo(new[] { "! actual command" });
             view.RunCode = null;
             view.RunCode = run;
             Flush(window);
-            await Assert.That(All<Button>(view).Count(b => b.Classes.Contains("markdown-code-run"))).IsEqualTo(1);
+            await Assert.That(All<Button>(view).Count(b => b.Classes.Contains("kcap-code-run"))).IsEqualTo(1);
         } finally { window.Close(); }
     });
 
@@ -110,7 +110,7 @@ public class MermaidFallbackTests {
         var first = new object();
         var second = new object();
         try {
-            var open = Action(view, "markdown-mermaid-open");
+            var open = Action(view, "kcap-mermaid-open");
             await Assert.That(open.IsVisible).IsFalse();
             view.OpenSourceCommandParameter = first;
             view.OpenSourceCommand = command;
@@ -156,7 +156,7 @@ public class MermaidFallbackTests {
             view.Text = Fence("graph LR\n C-->D");
             Flush(window);
             await Assert.That(open.Command).IsNull();
-            Action(view, "markdown-mermaid-open").Focus();
+            Action(view, "kcap-mermaid-open").Focus();
             Press(window, PhysicalKey.Enter);
             await Assert.That(calls).Count().IsEqualTo(6);
         } finally { window.Close(); }
@@ -170,7 +170,7 @@ public class MermaidFallbackTests {
             view.Flavor = MarkdownFlavor.Chat;
             Flush(window);
             await Assert.That(All<MermaidFallback>(view)).IsEmpty();
-            await Assert.That(All<Button>(view).Count(b => b.Classes.Contains("markdown-code-copy"))).IsEqualTo(2);
+            await Assert.That(All<Button>(view).Count(b => b.Classes.Contains("kcap-code-copy"))).IsEqualTo(2);
             view.Flavor = MarkdownFlavor.GitHub;
             Flush(window);
             await Assert.That(All<MermaidFallback>(view)).Count().IsEqualTo(2);
@@ -187,11 +187,11 @@ public class MermaidFallbackTests {
             view.FindQuery = "DIAGRAM_SENTINEL";
             Flush(window);
             await Assert.That(view.FindMatchCount).IsEqualTo(0);
-            var toggle = Action(view, "markdown-mermaid-toggle");
+            var toggle = Action(view, "kcap-mermaid-toggle");
             toggle.Focus();
             Press(window, PhysicalKey.Enter);
-            await Assert.That(Action(view, "markdown-mermaid-toggle").IsFocused).IsTrue();
-            await Assert.That(Action(view, "markdown-mermaid-toggle").Content).IsEqualTo("Hide source");
+            await Assert.That(Action(view, "kcap-mermaid-toggle").IsFocused).IsTrue();
+            await Assert.That(Action(view, "kcap-mermaid-toggle").Content).IsEqualTo("Hide source");
             await Assert.That(view.FindMatchCount).IsEqualTo(1);
             view.SelectAll();
             var selected = Viewer(view).GetSelectedText();
@@ -202,7 +202,7 @@ public class MermaidFallbackTests {
             // Select the unique sentinel through real code-block hit testing. Keep it before the
             // first LineBreak: MarkView's Windows offsets after one differ from Avalonia's layout.
             Viewer(view).ClearSelection();
-            var code = (TextBlock)All<Border>(view).Single(b => b.Classes.Contains("markdown-mermaid-source")).Child!;
+            var code = (TextBlock)All<Border>(view).Single(b => b.Classes.Contains("kcap-mermaid-source")).Child!;
             var start = code.TextLayout.HitTestTextPosition(source.IndexOf("DIAGRAM_SENTINEL", StringComparison.Ordinal));
             var end = code.TextLayout.HitTestTextPosition(source.IndexOf("DIAGRAM_SENTINEL", StringComparison.Ordinal) + "DIAGRAM_SENTINEL".Length);
             var from = code.TranslatePoint(new Point(start.X + code.Padding.Left, start.Y + code.Padding.Top + start.Height / 2), window)!.Value;
@@ -213,14 +213,14 @@ public class MermaidFallbackTests {
             Flush(window);
             await Assert.That(Viewer(view).GetSelectedText()).IsEqualTo("DIAGRAM_SENTINEL");
 
-            Action(view, "markdown-mermaid-toggle").Focus();
+            Action(view, "kcap-mermaid-toggle").Focus();
             Press(window, PhysicalKey.Space);
-            await Assert.That(Action(view, "markdown-mermaid-toggle").Content).IsEqualTo("Show source");
-            await Assert.That(Action(view, "markdown-mermaid-toggle").IsFocused).IsTrue();
+            await Assert.That(Action(view, "kcap-mermaid-toggle").Content).IsEqualTo("Show source");
+            await Assert.That(Action(view, "kcap-mermaid-toggle").IsFocused).IsTrue();
             await Assert.That(view.FindMatchCount).IsEqualTo(0);
             view.SelectAll();
             await Assert.That(Viewer(view).GetSelectedText()).IsEqualTo("Before the diagram.\nAfter the diagram.");
-            Action(view, "markdown-mermaid-copy").Focus();
+            Action(view, "kcap-mermaid-copy").Focus();
             Press(window, PhysicalKey.Enter);
             await Assert.That(await TopLevel.GetTopLevel(view)!.Clipboard!.TryGetTextAsync()).IsEqualTo(source);
         } finally { window.Close(); }
@@ -231,19 +231,19 @@ public class MermaidFallbackTests {
         var markdown = Fence("graph TD\n A-->B") + "\n\n" + Fence("graph LR\n C-->D");
         var (window, view, _) = Show(markdown, MarkdownFlavor.GitHub);
         try {
-            ClickCentre(window, All<Button>(view).First(b => b.Classes.Contains("markdown-mermaid-toggle")));
-            await Assert.That(All<Border>(view).Count(b => b.Classes.Contains("markdown-mermaid-source"))).IsEqualTo(1);
+            ClickCentre(window, All<Button>(view).First(b => b.Classes.Contains("kcap-mermaid-toggle")));
+            await Assert.That(All<Border>(view).Count(b => b.Classes.Contains("kcap-mermaid-source"))).IsEqualTo(1);
             view.ReferenceBase = "https://github.com/example/repo";
             Flush(window);
-            await Assert.That(All<Border>(view).Count(b => b.Classes.Contains("markdown-mermaid-source"))).IsEqualTo(1);
+            await Assert.That(All<Border>(view).Count(b => b.Classes.Contains("kcap-mermaid-source"))).IsEqualTo(1);
             view.Text = Fence("different document") + "\n\n" + Fence("different diagram");
             Flush(window);
-            await Assert.That(All<Border>(view).Where(b => b.Classes.Contains("markdown-mermaid-source"))).IsEmpty();
-            ClickCentre(window, All<Button>(view).First(b => b.Classes.Contains("markdown-mermaid-toggle")));
+            await Assert.That(All<Border>(view).Where(b => b.Classes.Contains("kcap-mermaid-source"))).IsEmpty();
+            ClickCentre(window, All<Button>(view).First(b => b.Classes.Contains("kcap-mermaid-toggle")));
             view.Flavor = MarkdownFlavor.Chat;
             view.Flavor = MarkdownFlavor.GitHub;
             Flush(window);
-            await Assert.That(All<Border>(view).Where(b => b.Classes.Contains("markdown-mermaid-source"))).IsEmpty();
+            await Assert.That(All<Border>(view).Where(b => b.Classes.Contains("kcap-mermaid-source"))).IsEmpty();
         } finally { window.Close(); }
     });
 
@@ -264,16 +264,16 @@ public class MermaidFallbackTests {
         Flush(window);
         try {
             await Assert.That(All<MermaidFallback>(view).Single().Bounds.Height).IsLessThan(outer.Viewport.Height);
-            await Assert.That(All<Border>(view).Where(b => b.Classes.Contains("markdown-mermaid-source"))).IsEmpty();
-            var toggle = Action(view, "markdown-mermaid-toggle");
+            await Assert.That(All<Border>(view).Where(b => b.Classes.Contains("kcap-mermaid-source"))).IsEmpty();
+            var toggle = Action(view, "kcap-mermaid-toggle");
             toggle.Focus();
             var viewport = All<ScrollContentPresenter>(outer).First();
             var anchor = toggle.TranslatePoint(default, viewport)!.Value.Y;
             Press(window, PhysicalKey.Enter);
-            toggle = Action(view, "markdown-mermaid-toggle");
+            toggle = Action(view, "kcap-mermaid-toggle");
             await Assert.That(toggle.IsFocused).IsTrue();
             await Assert.That(Math.Abs(toggle.TranslatePoint(default, viewport)!.Value.Y - anchor)).IsLessThan(1);
-            var code = All<Border>(view).Single(b => b.Classes.Contains("markdown-mermaid-source"));
+            var code = All<Border>(view).Single(b => b.Classes.Contains("kcap-mermaid-source"));
             await Assert.That(code.Bounds.Height).IsGreaterThan(outer.Viewport.Height);
             view.SelectAll();
             await Assert.That(Viewer(view).GetSelectedText()).IsEqualTo(text.ReplaceLineEndings(Environment.NewLine));
@@ -283,7 +283,7 @@ public class MermaidFallbackTests {
             await Assert.That(outer.Offset.Y).IsEqualTo(0);
             Press(window, PhysicalKey.PageDown);
             await Assert.That(outer.Offset.Y).IsGreaterThan(0);
-            var copy = Action(view, "markdown-mermaid-copy");
+            var copy = Action(view, "kcap-mermaid-copy");
             await Assert.That(copy.TranslatePoint(new Point(0, copy.Bounds.Height), viewport)!.Value.Y).IsLessThan(0);
             Press(window, PhysicalKey.Tab, RawInputModifiers.Shift);
             await Assert.That(copy.IsFocused).IsTrue();
@@ -292,7 +292,7 @@ public class MermaidFallbackTests {
             Press(window, PhysicalKey.Enter);
             await Assert.That(await TopLevel.GetTopLevel(view)!.Clipboard!.TryGetTextAsync()).IsEqualTo(text);
             Press(window, PhysicalKey.Tab, RawInputModifiers.Shift);
-            var open = Action(view, "markdown-mermaid-open");
+            var open = Action(view, "kcap-mermaid-open");
             await Assert.That(open.IsFocused).IsTrue();
             await Assert.That(new Rect(viewport.Bounds.Size).Contains(new Rect(open.TranslatePoint(default, viewport)!.Value, open.Bounds.Size))).IsTrue();
             Press(window, PhysicalKey.Enter);

@@ -1,14 +1,14 @@
 using System.Text;
+using Capacitor.App.GitHubHtml;
 using Capacitor.App.ProgressiveDisclosure;
 using Markdig;
 using Markdig.Syntax;
 using Markdig.Syntax.Inlines;
-using MarkView.Avalonia;
 
 namespace Capacitor.App.Tests.Unit.ProgressiveDisclosure;
 
 public class ProgressiveDisclosureMarksTests {
-    static readonly MarkdownPipeline WithoutPass = new MarkdownPipelineBuilder().UseSupportedExtensions().Build();
+    static readonly MarkdownPipeline WithoutPass = new MarkdownPipelineBuilder().UseAppExtensions().Build();
 
     static readonly ProgressiveDisclosureBasis AllFaded = new(ProgressiveDisclosureDisplay.Faded, ProgressiveDisclosureDisplay.Faded);
     static readonly ProgressiveDisclosureBasis AllHidden = new(ProgressiveDisclosureDisplay.Hidden, ProgressiveDisclosureDisplay.Hidden);

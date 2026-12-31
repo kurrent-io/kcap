@@ -28,7 +28,7 @@ public sealed class CodeBlockActions(MarkdownView view) : IMarkViewExtension {
     internal void ApplyRunCode() {
         var command = view.RunCode;
         foreach (var (strip, text) in _strips) {
-            var existing = strip.Children.OfType<Button>().FirstOrDefault(b => b.Classes.Contains("markdown-code-run"));
+            var existing = strip.Children.OfType<Button>().FirstOrDefault(b => b.Classes.Contains("kcap-code-run"));
             if (command is null || !CodeBlockActionRenderer.IsRunnable(text)) {
                 if (existing is not null) strip.Children.Remove(existing);
             } else if (existing is null) {

@@ -30,6 +30,9 @@ internal static class MarkdownViewHarness {
 
     public static IEnumerable<T> All<T>(Visual root) where T : Visual => root.GetVisualDescendants().OfType<T>();
 
+    /// The buttons a reader sees; the viewer's template holds one more that it shows only for a cut-off document.
+    public static IEnumerable<Button> Buttons(Visual root) => All<Button>(root).Where(b => b.IsEffectivelyVisible);
+
     public static MarkdownViewer Viewer(Visual root) => All<MarkdownViewer>(root).Single();
 
     public static IEnumerable<TextBlock> Paragraphs(Visual root) => All<TextBlock>(root).Where(t => t.Classes.Contains("markdown-paragraph"));

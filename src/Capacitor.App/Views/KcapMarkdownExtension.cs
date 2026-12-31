@@ -136,7 +136,7 @@ public sealed partial class KcapMarkdownExtension(MarkdownFlavor flavor) : IMark
             var text = new MarkdownSelectableTextBlock { TextWrapping = TextWrapping.Wrap };
             text.Classes.Add("markdown-paragraph");
             renderer.Push(text.Inlines!);
-            renderer.WriteLeafRawLines(obj);
+            SourceText.Write(renderer, obj.Lines.ToString());
             renderer.Pop();
             renderer.WriteBlock(text);
         }

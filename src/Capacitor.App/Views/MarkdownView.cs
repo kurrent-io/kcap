@@ -6,7 +6,6 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
-using Avalonia.Media;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Capacitor.App.GitHubHtml;
@@ -83,7 +82,18 @@ public sealed class MarkdownView : ContentControl {
     static readonly Cursor HandCursor = new(StandardCursorType.Hand);
     static readonly Cursor ArrowCursor = new(StandardCursorType.Arrow);
 
-    readonly MarkdownViewer _viewer = new();
+    // Off are the viewer's own versions of what this view does itself, and three that work against it:
+    // text scaling, because the styles fix the line heights; the high-contrast palette, because it
+    // recolours only part of the app's; and lazy highlighting, because it rewrites a code block's runs
+    // after the find marks are in them.
+    readonly MarkdownViewer _viewer = new() {
+        ContextFlyout = null,
+        ShowCodeBlockCopyButton = false,
+        FollowSystemTextScale = false,
+        HighContrastMode = HighContrastMode.Disabled,
+        IsLazyRenderingEnabled = false,
+        DetectTextDirection = false,
+    };
     ChatTabView? _selectionHost;
     readonly DetailsState _details = new();
     readonly DetailsState _mermaidSources = new();
@@ -102,7 +112,7 @@ public sealed class MarkdownView : ContentControl {
     readonly ProgressiveDisclosureHover _hover = new();
     bool _hasMarks;
     int _currentFind = -1;
-    bool _nonLeftRelease;
+    bool _releaseOnImage;
     ProgressiveDisclosureBasis? _renderedBasis;
     IDisposable? _basisWatch;
 
@@ -135,14 +145,13 @@ public sealed class MarkdownView : ContentControl {
         // The viewer's template owns a ScrollViewer; the list around it is what scrolls.
         ScrollViewer.SetVerticalScrollBarVisibility(_viewer, ScrollBarVisibility.Disabled);
         ScrollViewer.SetHorizontalScrollBarVisibility(_viewer, ScrollBarVisibility.Disabled);
-        // MarkView opens a link on any button's release, so a non-left release is suppressed here:
-        // a right-click belongs to the context menu, and launching the browser under it hangs macOS.
-        AddHandler(PointerReleasedEvent, (_, e) => _nonLeftRelease = e.InitialPressMouseButton != MouseButton.Left,
+        // A linked image opens its own target, and MarkView opens the link around it on the same release.
+        AddHandler(PointerReleasedEvent, (_, e) => _releaseOnImage = Under<MarkdownImage>(e.Source as Visual) is { Target: not null },
             RoutingStrategies.Tunnel, handledEventsToo: true);
-        AddHandler(PointerReleasedEvent, (_, _) => _nonLeftRelease = false, RoutingStrategies.Bubble, handledEventsToo: true);
+        AddHandler(PointerReleasedEvent, (_, _) => _releaseOnImage = false, RoutingStrategies.Bubble, handledEventsToo: true);
         _viewer.LinkClicked += (_, e) => {
             e.Handled = true;
-            if (_nonLeftRelease) return;
+            if (_releaseOnImage) return;
             if (OpenLink is { } open && open.CanExecute(e.Url)) open.Execute(e.Url);
         };
         AddHandler(ContextRequestedEvent, (_, e) => {
@@ -151,9 +160,9 @@ public sealed class MarkdownView : ContentControl {
             ContextImage = Under<MarkdownImage>(e.Source as Visual) is { ShowsPicture: true } image ? image : null;
         }, RoutingStrategies.Tunnel, handledEventsToo: true);
         MarkViewSelection.Attach(this, _viewer, CopySelectionAsync);
-        // The viewer swaps in new content at the end of every render, its selection index built by then.
+        // The viewer swaps in new content at the end of every render.
         _viewer.PropertyChanged += (_, e) => {
-            if (e.Property == ContentProperty) MarkViewSelection.AlignEmbedded(_viewer);
+            if (e.Property == ContentProperty) MarkdownLinkKeys.TakeOver(_viewer);
         };
         // Bubble on the host runs after the viewer's own move, which has already chosen Hand or
         // the arrow. Prose takes the I-beam and a link the hand; a bare image stays on the arrow.
@@ -168,18 +177,17 @@ public sealed class MarkdownView : ContentControl {
         Content = _viewer;
     }
 
-    internal bool IsSelecting => Content is MarkdownViewer && MarkViewSelection.IsSelecting(_viewer);
+    internal bool IsSelecting => MarkViewSelection.IsSelecting(_viewer);
 
     internal void ResetMessageState() {
         ContextLinkUrl = null;
         ContextListItems = null;
         ContextImage = null;
-        _nonLeftRelease = false;
+        _releaseOnImage = false;
         ClearSelection();
     }
 
     internal bool TryStartSelectionFromLeft(PointerPressedEventArgs e) {
-        if (Content is not MarkdownViewer) return false;
         var point = e.GetPosition(this);
         if (point.Y < 0 || point.Y >= Bounds.Height) return false;
         if (!MarkViewSelection.TryStartFromLeft(_viewer, e)) return false;
@@ -188,7 +196,7 @@ public sealed class MarkdownView : ContentControl {
     }
 
     internal void ExtendSelection(Point pointInView) {
-        if (Content is MarkdownViewer) MarkViewSelection.Extend(_viewer, pointInView);
+        MarkViewSelection.Extend(_viewer, pointInView);
         _selectionHost?.UpdateSelection(this);
     }
 
@@ -216,24 +224,11 @@ public sealed class MarkdownView : ContentControl {
         base.OnDetachedFromVisualTree(e);
     }
 
-    protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change) {
-        base.OnPropertyChanged(change);
-        if (change.Property != ContentProperty) return;
-        if (change.OldValue is SelectableTextBlock old) old.PropertyChanged -= OnPlainSelectionChanged;
-        if (change.NewValue is SelectableTextBlock plain) plain.PropertyChanged += OnPlainSelectionChanged;
-        _selectionHost?.UpdateSelection(this);
-    }
-
-    void OnPlainSelectionChanged(object? sender, AvaloniaPropertyChangedEventArgs e) {
-        if (e.Property == SelectableTextBlock.SelectionStartProperty || e.Property == SelectableTextBlock.SelectionEndProperty)
-            _selectionHost?.UpdateSelection(this);
-    }
-
     void OnSelectionInput(object? sender, RoutedEventArgs e) => _selectionHost?.UpdateSelection(this);
 
     void OnPointerMoved(object? sender, PointerEventArgs e) {
         if (_hasMarks) _hover.Move(this, e);
-        var link = FindHyperlinkAt(_viewer, e.GetPosition(_viewer));
+        var link = HyperlinkAt(_viewer, e.GetPosition(_viewer));
         var image = Under<MarkdownImage>(e.Source as Visual);
         var tip = link?.NavigateUri?.ToString() ?? image?.Target ?? Under<GitHubLinkChip>(e.Source as Visual)?.Url;
         if (!string.Equals(ToolTip.GetTip(_viewer) as string, tip, StringComparison.Ordinal))
@@ -249,7 +244,7 @@ public sealed class MarkdownView : ContentControl {
 
     string? LinkAt(ContextRequestedEventArgs e) =>
         e.TryGetPosition(_viewer, out var point)
-            ? FindHyperlinkAt(_viewer, point)?.NavigateUri?.ToString() ?? Under<MarkdownImage>(e.Source as Visual)?.Target
+            ? HyperlinkAt(_viewer, point)?.NavigateUri?.ToString() ?? Under<MarkdownImage>(e.Source as Visual)?.Target
                 ?? Under<GitHubLinkChip>(e.Source as Visual)?.Url
             : _linkKeys.CurrentUrl;
 
@@ -257,7 +252,7 @@ public sealed class MarkdownView : ContentControl {
     internal IReadOnlyList<string>? ContextListItems { get; private set; }
 
     IReadOnlyList<string>? ListAt(ContextRequestedEventArgs e) =>
-        Content is MarkdownViewer && e.TryGetPosition(_viewer, out var point) && MarkViewSelection.BlockAt(_viewer, point) is { } block
+        e.TryGetPosition(_viewer, out var point) && MarkViewSelection.BlockAt(_viewer, point) is { } block
             ? MarkdownLists.ItemsAround(Text, block.Text, block.Occurrence, _viewer.Pipeline)
             : null;
 
@@ -269,8 +264,7 @@ public sealed class MarkdownView : ContentControl {
 
     public void BookmarkSelection() {
         if (Bookmarks is not { } bookmarks || DataContext is not ChatItemViewModel source) return;
-        var text = _selectionHost?.TranscriptSelectionIn(source)
-            ?? (Content is SelectableTextBlock plain ? plain.SelectedText : MarkViewSelection.SelectedText(_viewer));
+        var text = _selectionHost?.TranscriptSelectionIn(source) ?? MarkViewSelection.SelectedText(_viewer);
         if (!string.IsNullOrEmpty(text)) bookmarks.Add([text], source);
     }
 
@@ -288,20 +282,10 @@ public sealed class MarkdownView : ContentControl {
     /// takes it, and returns where it starts, in this view's coordinates; null when the view shows no
     /// such text.
     internal Rect? Highlight(string quote) {
-        Rect? found;
-        if (Content is SelectableTextBlock plain) {
-            var index = plain.Text?.IndexOf(quote, StringComparison.Ordinal) ?? -1;
-            if (index < 0) return null;
-            plain.SelectionStart = index;
-            plain.SelectionEnd = index + quote.Length;
-            plain.Focus();
-            found = new Rect(default, new Size(plain.Bounds.Width, 0));
-        } else if (MarkViewSelection.Select(_viewer, quote) is { } rect && _viewer.TranslatePoint(rect.Position, this) is { } at) {
-            _viewer.Focus();
-            found = new Rect(at, rect.Size);
-        } else return null;
+        if (MarkViewSelection.Select(_viewer, quote) is not { } rect || _viewer.TranslatePoint(rect.Position, this) is not { } at) return null;
+        _viewer.Focus();
         _selectionHost?.UpdateSelection(this);
-        return found;
+        return new Rect(at, rect.Size);
     }
 
     /// The picture a context menu was opened on, once it has loaded.
@@ -324,53 +308,37 @@ public sealed class MarkdownView : ContentControl {
         return null;
     }
 
-    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "FindHyperlinkAt")]
-    static extern MarkdownHyperlink? FindHyperlinkAt(MarkdownViewer viewer, Point point);
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "HyperlinkAt")]
+    static extern MarkdownHyperlink? HyperlinkAt(MarkdownViewer viewer, Point point);
 
     internal IEnumerable<(TextBlock Block, string Text, int Marker, IReadOnlyDictionary<int, string> Embedded)> SelectionBlocks() =>
-        Content is SelectableTextBlock plain ? [(plain, plain.Text ?? "", 0, NoEmbedded)] : MarkViewSelection.SelectionBlocks(_viewer);
+        MarkViewSelection.SelectionBlocks(_viewer);
 
-    static readonly IReadOnlyDictionary<int, string> NoEmbedded = new Dictionary<int, string>();
-
-    internal bool HasLocalSelection => Content is SelectableTextBlock plain
-        ? !string.IsNullOrEmpty(plain.SelectedText)
-        : MarkViewSelection.HasSelection(_viewer);
+    internal bool HasLocalSelection => _viewer.HasSelection;
 
     public bool HasSelection => _selectionHost?.HasTranscriptSelection == true || HasLocalSelection;
 
-    /// The fallback's own Copy is fire-and-forget, so its clipboard write is awaited here instead.
     public async Task CopySelectionAsync() {
         if (_selectionHost?.TranscriptSelectionCopy() is { } copy) {
             await copy;
             return;
         }
-        var allowed = CopyGuard();
-        if (Content is not SelectableTextBlock plain) {
-            await MarkViewSelection.CopyAsync(_viewer, allowed);
-            return;
-        }
-        if (plain.SelectedText is not { Length: > 0 } text || TopLevel.GetTopLevel(plain)?.Clipboard is not { } clipboard) return;
-        await MarkdownClipboard.InOrder(() => allowed() ? clipboard.SetTextAsync(text) : Task.CompletedTask);
+        await MarkViewSelection.CopyAsync(_viewer, CopyGuard());
     }
 
     internal void ClearSelection() {
-        if (Content is SelectableTextBlock plain) plain.ClearSelection();
-        else _viewer.ClearSelection();
+        _viewer.ClearSelection();
         _selectionHost?.UpdateSelection(this);
     }
 
     public void SelectAll() {
         _selectionHost?.ClearTranscriptSelection();
-        if (Content is SelectableTextBlock plain) plain.SelectAll();
-        else _viewer.SelectAll();
+        _viewer.SelectAll();
         _selectionHost?.UpdateSelection(this);
     }
 
     /// Clearing first is what makes a build of the same text happen at all: the viewer renders on
     /// a change, and the markdown it already holds is not one.
-    /// Markdig throws from the parse for text nested past its depth limit, with no type of its own to
-    /// catch; that text shows as plain source, and the viewer is left holding nothing so a pipeline
-    /// change cannot re-throw.
     void Render() {
         _linkKeys.Clear();
         _untitledAgents.Clear();
@@ -379,13 +347,7 @@ public sealed class MarkdownView : ContentControl {
         _find.Forget();
         if (_viewer.Markdown == Text) _viewer.Markdown = null;
         ReadMarks();
-        try {
-            _viewer.Markdown = Text;
-            Content = _viewer;
-        } catch (ArgumentException e) when (e.Message.Contains("too deeply nested", StringComparison.Ordinal)) {
-            _viewer.Markdown = null;
-            Content = new SelectableTextBlock { Text = Text, TextWrapping = TextWrapping.Wrap };
-        }
+        _viewer.Markdown = Text;
         ApplyFind();
         _selectionHost?.UpdateSelection(this);
         WatchTitles();
@@ -398,7 +360,7 @@ public sealed class MarkdownView : ContentControl {
     }
 
     void ApplyFind() {
-        _find.Apply(_viewer, Content is MarkdownViewer ? FindQuery : null);
+        _find.Apply(_viewer, FindQuery);
         _find.SetCurrent(_currentFind, this);
     }
 
@@ -534,7 +496,7 @@ public sealed class MarkdownView : ContentControl {
     internal void ToggleMermaidSource(int position, bool expanded) {
         _mermaidSources.Set(position, expanded);
         RerenderDisclosure(() => this.GetVisualDescendants().OfType<ToggleButton>().FirstOrDefault(button =>
-            button.Classes.Contains("markdown-mermaid-toggle") && button.Tag is int tag && tag == position));
+            button.Classes.Contains("kcap-mermaid-toggle") && button.Tag is int tag && tag == position));
     }
 
     void RerenderDisclosure(Func<ToggleButton?> header) {
@@ -568,5 +530,5 @@ public sealed class MarkdownView : ContentControl {
 
     ToggleButton? Header(int ordinal) =>
         this.GetVisualDescendants().OfType<ToggleButton>().FirstOrDefault(button =>
-            button.Classes.Contains("markdown-details-summary") && button.Tag is int tag && tag == ordinal);
+            button.Classes.Contains("kcap-details-summary") && button.Tag is int tag && tag == ordinal);
 }

@@ -4,26 +4,21 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Controls.Documents;
 using Avalonia.Input;
 using Avalonia.VisualTree;
 using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Capacitor.App.Services;
 using MarkView.Avalonia;
-using MarkView.Avalonia.Rendering;
 
 namespace Capacitor.App.Views;
 
 /// Selection behaviour MarkView lacks, built on its private selection layer: a double click
-/// selects the line under the pointer, a drag that leaves every block keeps extending to the
-/// nearest one, a copied list item keeps its tail, and a copied link chip reads as its address.
+/// selects the line under the pointer, a drag can start or go on outside the viewer, and an item
+/// copied from its first character keeps its list marker.
 /// Every member named below is MarkView's private surface; `MarkViewSelectionTests` fails on a
 /// release that renames one.
 static class MarkViewSelection {
-    /// What an embedded control occupies in a block's text: the one character its layout gives it.
-    const char Embedded = '\uFFFC';
-
     const string LayerType = "MarkView.Avalonia.Rendering.DocumentSelectionLayer, MarkView.Avalonia";
     const string EntryType = "MarkView.Avalonia.Rendering.IndexEntry, MarkView.Avalonia";
 
@@ -34,7 +29,6 @@ static class MarkViewSelection {
     /// The copy shortcut runs the host's own copy, which knows whether the viewer is what it shows.
     public static void Attach(Control host, MarkdownViewer viewer, Func<Task> copy) {
         host.AddHandler(InputElement.PointerPressedEvent, (_, e) => OnPressed(viewer, e), RoutingStrategies.Bubble, handledEventsToo: true);
-        host.AddHandler(InputElement.PointerMovedEvent, (_, e) => OnMoved(viewer, e), RoutingStrategies.Bubble, handledEventsToo: true);
         host.AddHandler(InputElement.KeyDownEvent, (_, e) => OnKeyDown(copy, e), RoutingStrategies.Tunnel);
     }
 
@@ -45,87 +39,18 @@ static class MarkViewSelection {
         if (Anchor(layer) is null) return;
         IsDragging(viewer) = true;
         var point = viewer.TranslatePoint(pointInViewer, layer) ?? pointInViewer;
-        if (HitTestOffset(layer, point) is not null) MoveFocus(layer, point);
-        else if (Nearest(layer, point) is { } inside) MoveFocus(layer, inside);
-    }
-
-    /// MarkView indexes a block's text without its embedded controls while hit-testing a layout that
-    /// counts each as a character, so every offset after one lands a character early and a select-all
-    /// stops short of the block's end. Each control gets its character back, and every block after
-    /// moves along. Run after each render, which rebuilds the index.
-    public static void AlignEmbedded(MarkdownViewer viewer) {
-        if (LayerOf(viewer) is not { } layer) return;
-        var total = 0;
-        var moved = false;
-        foreach (var entry in Entries(layer)) {
-            if (TextBlockOf(entry).Inlines is { } inlines && Controls(inlines).Any()) {
-                var plain = PlainText(entry);
-                var laidOut = LaidOut(inlines);
-                if (!plain.EndsWith(laidOut, StringComparison.Ordinal)) {
-                    var markdown = ExtractPlainText(null, inlines);
-                    var marker = plain.EndsWith(markdown, StringComparison.Ordinal) ? plain.Length - markdown.Length : 0;
-                    PlainTextField(entry) = plain[..marker] + laidOut;
-                    moved = true;
-                }
-            }
-            if (moved) SetAbsStart(entry, total);
-            total += PlainText(entry).Length + Separator(entry).Length;
-        }
-        if (moved) TotalLength(layer) = total;
-    }
-
-    /// A block's text as its layout counts it, an embedded control as one character.
-    static string LaidOut(InlineCollection inlines) {
-        var text = new StringBuilder();
-        void Walk(InlineCollection items) {
-            foreach (var inline in items) {
-                switch (inline) {
-                    case Run run: text.Append(run.Text); break;
-                    case LineBreak: text.Append(Environment.NewLine); break;
-                    case Span span: Walk(span.Inlines); break;
-                    case InlineUIContainer: text.Append(Embedded); break;
-                }
-            }
-        }
-        Walk(inlines);
-        return text.ToString();
-    }
-
-    static IEnumerable<Control?> Controls(InlineCollection inlines) {
-        foreach (var inline in inlines) {
-            if (inline is InlineUIContainer container) yield return container.Child;
-            else if (inline is Span span) foreach (var nested in Controls(span.Inlines)) yield return nested;
-        }
-    }
-
-    /// Where each embedded control stands in the entry's text. Found from the layout, so a character
-    /// the writer typed that reads the same is left as text.
-    static Dictionary<int, Control?> EmbeddedIn(object entry) {
-        var found = new Dictionary<int, Control?>();
-        if (TextBlockOf(entry).Inlines is not { } inlines) return found;
-        var at = MarkerLength(entry, PlainText(entry));
-        void Walk(InlineCollection items) {
-            foreach (var inline in items) {
-                switch (inline) {
-                    case Run run: at += run.Text?.Length ?? 0; break;
-                    case LineBreak: at += Environment.NewLine.Length; break;
-                    case Span span: Walk(span.Inlines); break;
-                    case InlineUIContainer container: found[at++] = container.Child; break;
-                }
-            }
-        }
-        Walk(inlines);
-        return found;
+        MoveFocus(layer, point);
     }
 
     /// The entry's text from <paramref name="from"/> up to <paramref name="to"/>, each embedded control
-    /// read as what it copies as: a link chip its address, anything else nothing.
-    static string Readable(string plain, Dictionary<int, Control?> embedded, int from, int to) {
-        if (embedded.Count == 0) return plain[from..to];
+    /// read as what it copies as.
+    static string Readable(object entry, int from, int to) {
+        var plain = PlainText(entry);
+        if (EmbeddedText(entry) is not { } embedded) return plain[from..to];
         var readable = new StringBuilder();
         for (var i = from; i < to; i++) {
-            if (!embedded.TryGetValue(i, out var control)) readable.Append(plain[i]);
-            else if (control is GitHubLinkChip chip) readable.Append(chip.Url);
+            if (embedded.TryGetValue(i, out var copied)) readable.Append(copied);
+            else readable.Append(plain[i]);
         }
         return readable.ToString();
     }
@@ -133,16 +58,19 @@ static class MarkViewSelection {
     public static bool IsSelecting(MarkdownViewer viewer) =>
         IsDragging(viewer) && LayerOf(viewer) is { } layer && Anchor(layer) is not null;
 
-    public static bool HasSelection(MarkdownViewer viewer) =>
-        LayerOf(viewer) is { } layer && Anchor(layer) is { } anchor && Focus(layer) is { } focus && anchor != focus;
-
-    /// MarkView's own extraction, except that a list item's marker counts as text that precedes
-    /// the item rather than as its first characters. MarkView prefixes the item's first block
-    /// with its marker but hit-tests that block's layout, which does not hold one, so every
-    /// offset lands that many characters early and the item's tail is never copied.
+    /// MarkView's own text, except that a selection from an item's first character takes the item's
+    /// marker too: the marker is an entry of its own that a drag over the item's text never reaches.
     public static string SelectedText(MarkdownViewer viewer) {
-        if (LayerOf(viewer) is not { } layer || Anchor(layer) is not { } anchor || Focus(layer) is not { } focus) return "";
-        return TextBetween(layer, Math.Min(anchor, focus), Math.Max(anchor, focus));
+        if (LayerOf(viewer) is not { } layer || Anchor(layer) is not { } anchor || Focus(layer) is not { } focus || anchor == focus) return "";
+        var from = Math.Min(anchor, focus);
+        object? marker = null;
+        foreach (var entry in Entries(layer)) {
+            var start = AbsStart(entry);
+            if (start > from) break;
+            if (start == from && marker is not null) return PlainText(marker) + Separator(marker) + viewer.GetSelectedText();
+            marker = IsMarker(entry) ? entry : null;
+        }
+        return viewer.GetSelectedText();
     }
 
     /// Selects the first run of text that reads as <paramref name="quote"/>, whitespace aside, and
@@ -151,8 +79,7 @@ static class MarkViewSelection {
         if (LayerOf(viewer) is not { } layer) return null;
         var needle = string.Join(' ', quote.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
         if (needle.Length == 0) return null;
-        // Each character kept, with the offset it starts at and the entry it is laid out in. A
-        // list marker is not laid out, so it stands at its item's start.
+        // Each character kept, with the offset it starts at and the entry it is laid out in.
         var text = new StringBuilder();
         var at = new List<(int Offset, object Entry, int Index)>();
         void Keep(char c, int offset, object entry, int index) {
@@ -165,42 +92,21 @@ static class MarkViewSelection {
         }
         foreach (var entry in Entries(layer)) {
             var start = AbsStart(entry);
-            var plain = PlainText(entry);
-            var marker = MarkerLength(entry, plain);
-            var embedded = EmbeddedIn(entry);
-            for (var i = 0; i < plain.Length; i++) {
-                var (offset, index) = (i < marker ? start : start + i - marker, Math.Max(0, i - marker));
-                foreach (var c in Readable(plain, embedded, i, i + 1)) Keep(c, offset, entry, index);
-            }
-            foreach (var c in Separator(entry)) Keep(c, start + plain.Length - marker, entry, plain.Length - marker);
+            var length = PlainText(entry).Length;
+            for (var i = 0; i < length; i++)
+                foreach (var c in Readable(entry, i, i + 1)) Keep(c, start + i, entry, i);
+            foreach (var c in Separator(entry)) Keep(c, start + length, entry, length);
         }
         var found = text.ToString().IndexOf(needle, StringComparison.Ordinal);
         if (found < 0) return null;
         var (first, last) = (at[found], at[found + needle.Length - 1]);
         Anchor(layer) = first.Offset;
         Focus(layer) = last.Offset + 1;
+        Changed(layer);
         layer.InvalidateVisual();
-        var block = TextBlockOf(first.Entry);
+        if (TextBlockOf(first.Entry) is not { } block) return null;
         if (block.TranslatePoint(new Point(block.Padding.Left, block.Padding.Top), viewer) is not { } origin) return null;
         return block.TextLayout.HitTestTextPosition(first.Index).Translate(origin);
-    }
-
-    static string TextBetween(object layer, int from, int to) {
-        if (from == to) return "";
-        var text = new StringBuilder();
-        foreach (var entry in Entries(layer)) {
-            var start = AbsStart(entry);
-            if (start >= to) break;
-            var plain = PlainText(entry);
-            var marker = MarkerLength(entry, plain);
-            var laidOut = plain.Length - marker;
-            if (start + laidOut + Separator(entry).Length <= from) continue;
-            var (s, e) = (Math.Max(0, from - start), Math.Min(laidOut, to - start));
-            if (s == 0 && marker > 0) text.Append(plain, 0, marker);
-            if (e > s) text.Append(Readable(plain, EmbeddedIn(entry), marker + s, marker + e));
-            if (to > start + laidOut) text.Append(Separator(entry));
-        }
-        return text.ToString();
     }
 
     /// The text of the block under a point in the viewer's coordinates, or the nearest one, without a
@@ -208,33 +114,40 @@ static class MarkViewSelection {
     public static (string Text, int Occurrence)? BlockAt(MarkdownViewer viewer, Point pointInViewer) {
         if (LayerOf(viewer) is not { } layer) return null;
         var point = viewer.TranslatePoint(pointInViewer, layer) ?? pointInViewer;
-        var entry = HitTestEntry(layer, point) ?? (Nearest(layer, point) is { } inside ? HitTestEntry(layer, inside) : null);
+        var entry = HitTestEntry(layer, point) is { } hit && !IsMarker(hit) ? hit
+            : Nearest(layer, point) is { } inside ? HitTestEntry(layer, inside) : null;
         if (entry is null) return null;
-        var text = Unmarked(entry);
+        var text = Whole(entry);
         var words = Words(text);
         var occurrence = 0;
         foreach (var earlier in Entries(layer)) {
             if (ReferenceEquals(earlier, entry)) break;
-            if (Words(Unmarked(earlier)) == words) occurrence++;
+            if (!IsMarker(earlier) && Words(Whole(earlier)) == words) occurrence++;
         }
         return (text, occurrence);
     }
 
-    /// Each block's laid-out text, with what each embedded control in it copies as, by its offset in that text.
+    /// Each block's laid-out text behind its list marker, with what each embedded control in it copies as,
+    /// by its offset in that text.
     internal static IEnumerable<(TextBlock Block, string Text, int Marker, IReadOnlyDictionary<int, string> Embedded)> SelectionBlocks(
             MarkdownViewer viewer) {
         if (LayerOf(viewer) is not { } layer) yield break;
+        var marker = "";
         foreach (var entry in Entries(layer)) {
-            var plain = PlainText(entry);
-            var embedded = EmbeddedIn(entry).ToDictionary(e => e.Key, e => e.Value is GitHubLinkChip chip ? chip.Url : "");
-            yield return (TextBlockOf(entry), plain, MarkerLength(entry, plain), embedded);
+            if (IsMarker(entry)) {
+                marker = PlainText(entry) + Separator(entry);
+                continue;
+            }
+            if (TextBlockOf(entry) is { } block) {
+                var shift = marker.Length;
+                yield return (block, marker + PlainText(entry), shift,
+                    EmbeddedText(entry)?.ToDictionary(e => e.Key + shift, e => e.Value) ?? []);
+            }
+            marker = "";
         }
     }
 
-    static string Unmarked(object entry) {
-        var plain = PlainText(entry);
-        return Readable(plain, EmbeddedIn(entry), MarkerLength(entry, plain), plain.Length);
-    }
+    static string Whole(object entry) => Readable(entry, 0, PlainText(entry).Length);
 
     static string Words(string text) => string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
 
@@ -248,28 +161,18 @@ static class MarkViewSelection {
         if (!e.GetCurrentPoint(viewer).Properties.IsLeftButtonPressed) return;
         if (LayerOf(viewer) is not { } layer) return;
         var point = e.GetPosition(layer);
-        if (e.ClickCount == 2) {
-            if (HitTestEntry(layer, point) is not { } entry || HitTestOffset(layer, point) is not { } offset) return;
-            var start = AbsStart(entry);
-            var plain = PlainText(entry);
-            var (from, to) = LineSelection.LineBounds(plain[MarkerLength(entry, plain)..], offset - start);
-            Anchor(layer) = start + from;
-            Focus(layer) = start + to;
-            layer.InvalidateVisual();
-            return;
-        }
-        TryStartFromLeft(viewer, e);
+        // MarkView selects a word on a second click and a line on a third.
+        if (e.ClickCount == 2 && HitTestOffset(layer, point) is not null) Press(layer, point, clickCount: 3);
     }
 
+    /// A drag that starts left of a line, outside the viewer's own bounds, where MarkView hears no press.
     public static bool TryStartFromLeft(MarkdownViewer viewer, PointerPressedEventArgs e) {
         if (e.ClickCount != 1 || !e.GetCurrentPoint(viewer).Properties.IsLeftButtonPressed || PressedOnControl(e)) return false;
         if (LayerOf(viewer) is not { } layer) return false;
         var point = e.GetPosition(layer);
         if (HitTestOffset(layer, point) is not null) return false;
-        // Padding sits outside the glyph bounds, so MarkView records no anchor and the drag never starts.
-        if (LeftPadding(layer, point) is not { } inside || HitTestOffset(layer, inside) is not { } snapped) return false;
-        Anchor(layer) = snapped;
-        Focus(layer) = snapped;
+        if (LeftPadding(layer, point) is not { } inside || HitTestOffset(layer, inside) is null) return false;
+        Press(layer, inside, clickCount: 1);
         IsDragging(viewer) = true;
         viewer.Focus();
         // MarkView's content grid owns its move/release handlers, including capture release.
@@ -287,8 +190,7 @@ static class MarkViewSelection {
 
     static Point? LeftPadding(Visual layer, Point point) {
         foreach (var entry in Entries(layer)) {
-            var block = TextBlockOf(entry);
-            if (block.TranslatePoint(default, layer) is not { } origin) continue;
+            if (IsMarker(entry) || TextBlockOf(entry) is not { } block || block.TranslatePoint(default, layer) is not { } origin) continue;
             var local = point - origin;
             if (local.X >= block.Padding.Left) continue;
             var y = block.Padding.Top;
@@ -299,16 +201,6 @@ static class MarkViewSelection {
             }
         }
         return null;
-    }
-
-    /// MarkView moves the selection's end only while the pointer is over a block, and the chat's
-    /// blocks are exactly as wide as their text: leaving one past its last glyph keeps whatever
-    /// the last sample inside hit, often the caret before that glyph.
-    static void OnMoved(MarkdownViewer viewer, PointerEventArgs e) {
-        if (!IsDragging(viewer) || LayerOf(viewer) is not { } layer) return;
-        var point = e.GetPosition(layer);
-        if (HitTestOffset(layer, point) is not null) return;
-        if (Nearest(layer, point) is { } inside) MoveFocus(layer, inside);
     }
 
     static void OnKeyDown(Func<Task> copy, KeyEventArgs e) {
@@ -323,8 +215,7 @@ static class MarkViewSelection {
         Point? best = null;
         var bestDistance = double.MaxValue;
         foreach (var entry in Entries(layer)) {
-            var block = TextBlockOf(entry);
-            if (block.TranslatePoint(default, layer) is not { } origin) continue;
+            if (IsMarker(entry) || TextBlockOf(entry) is not { } block || block.TranslatePoint(default, layer) is not { } origin) continue;
             var bounds = new Rect(origin, block.Bounds.Size);
             var inside = new Point(Math.Clamp(point.X, bounds.Left, bounds.Right), Math.Clamp(point.Y, bounds.Top, bounds.Bottom));
             var gap = point - inside;
@@ -332,12 +223,6 @@ static class MarkViewSelection {
             if (distance < bestDistance) (best, bestDistance) = (inside, distance);
         }
         return best;
-    }
-
-    static int MarkerLength(object entry, string plain) {
-        var block = TextBlockOf(entry);
-        var laidOut = block.Inlines is { } inlines ? LaidOut(inlines) : block.Text ?? "";
-        return plain.Length > laidOut.Length && plain.EndsWith(laidOut, StringComparison.Ordinal) ? plain.Length - laidOut.Length : 0;
     }
 
     static FieldInfo Private(Type type, string name) =>
@@ -366,27 +251,27 @@ static class MarkViewSelection {
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "OnPointerMoved")]
     static extern void MoveFocus([UnsafeAccessorType(LayerType)] object layer, Point point);
 
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "OnPointerPressed")]
+    static extern void Press([UnsafeAccessorType(LayerType)] object layer, Point point, int clickCount);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "ReportSelectionChange")]
+    static extern void Changed([UnsafeAccessorType(LayerType)] object layer);
+
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_TextBlock")]
-    static extern TextBlock TextBlockOf([UnsafeAccessorType(EntryType)] object entry);
+    static extern TextBlock? TextBlockOf([UnsafeAccessorType(EntryType)] object entry);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_IsMarker")]
+    static extern bool IsMarker([UnsafeAccessorType(EntryType)] object entry);
 
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_PlainText")]
     static extern string PlainText([UnsafeAccessorType(EntryType)] object entry);
 
-    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "<PlainText>k__BackingField")]
-    static extern ref string PlainTextField([UnsafeAccessorType(EntryType)] object entry);
-
-    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "set_AbsStart")]
-    static extern void SetAbsStart([UnsafeAccessorType(EntryType)] object entry, int value);
-
-    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_totalLength")]
-    static extern ref int TotalLength([UnsafeAccessorType(LayerType)] object layer);
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_EmbeddedText")]
+    static extern IReadOnlyDictionary<int, string>? EmbeddedText([UnsafeAccessorType(EntryType)] object entry);
 
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_Separator")]
     static extern string Separator([UnsafeAccessorType(EntryType)] object entry);
 
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_AbsStart")]
     static extern int AbsStart([UnsafeAccessorType(EntryType)] object entry);
-
-    [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "ExtractPlainText")]
-    static extern string ExtractPlainText(MarkdownSelectableTextBlock? type, InlineCollection inlines);
 }

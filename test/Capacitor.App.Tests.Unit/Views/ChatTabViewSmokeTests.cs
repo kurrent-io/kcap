@@ -1244,27 +1244,17 @@ public partial class ChatTabViewSmokeTests {
     }
 
     [Test]
-    [Arguments(false, false)]
-    [Arguments(true, false)]
-    [Arguments(false, true)]
-    [Arguments(true, true)]
+    [Arguments(false)]
+    [Arguments(true)]
     [NotInParallel("AvaloniaSession")]
-    public async Task Selection_tracking_survives_clearing_and_reusing_a_markdown_row(bool plainFallback, bool reuse) {
+    public async Task Selection_tracking_survives_clearing_and_reusing_a_markdown_row(bool reuse) {
         await RunOnUiAsync(async () => {
             var host = new Host();
             try {
-                var thinking = plainFallback
-                    ? ThinkingLine.Replace("weighing it", string.Concat(Enumerable.Repeat("> ", 128)) + "x")
-                    : ThinkingLine;
-                var path = Tmp.CreateFile("tracked-selection.jsonl", Enumerable.Repeat(UserLine, 20).Append(thinking).ToArray());
+                var path = Tmp.CreateFile("tracked-selection.jsonl", Enumerable.Repeat(UserLine, 20).Append(ThinkingLine).ToArray());
                 await host.LoadAsync(path);
                 var markdown = host.View.GetVisualDescendants().OfType<MarkdownView>().Single(v => v.Classes.Contains("thinking"));
-                var plain = markdown.Content as SelectableTextBlock;
-                if (plainFallback) {
-                    await Assert.That(plain).IsNotNull();
-                    plain!.SelectionStart = 0;
-                    plain.SelectionEnd = 4;
-                } else markdown.SelectAll();
+                markdown.SelectAll();
                 await Assert.That(markdown.HasSelection).IsTrue();
                 var offset = host.Scroll.Offset.Y;
                 await host.AppendAndTickAsync(path, 2);
@@ -1272,7 +1262,6 @@ public partial class ChatTabViewSmokeTests {
                 await Assert.That(host.Scroll.Offset.Y).IsEqualTo(offset);
                 await Assert.That(host.AtBottom()).IsFalse();
                 if (reuse) markdown.Text = "replacement";
-                else if (plain is not null) plain.ClearSelection();
                 else markdown.ClearSelection();
                 await Assert.That(markdown.HasSelection).IsFalse();
                 host.Settle();
@@ -3698,9 +3687,9 @@ public partial class ChatTabViewSmokeTests {
 
             var body = host.View.GetVisualDescendants().OfType<Border>()
                 .Single(b => b.Classes.Contains("thinkingBody"));
-            await Assert.That(body.GetVisualDescendants().OfType<Button>().Count(b => b.Classes.Contains("markdown-code-copy"))).IsEqualTo(1);
-            await Assert.That(body.GetVisualDescendants().OfType<Button>().Any(b => b.Classes.Contains("markdown-code-run"))).IsFalse();
-            await Assert.That(host.View.GetVisualDescendants().OfType<Button>().Count(b => b.Classes.Contains("markdown-code-run"))).IsEqualTo(1);
+            await Assert.That(body.GetVisualDescendants().OfType<Button>().Count(b => b.Classes.Contains("kcap-code-copy"))).IsEqualTo(1);
+            await Assert.That(body.GetVisualDescendants().OfType<Button>().Any(b => b.Classes.Contains("kcap-code-run"))).IsFalse();
+            await Assert.That(host.View.GetVisualDescendants().OfType<Button>().Count(b => b.Classes.Contains("kcap-code-run"))).IsEqualTo(1);
             await host.CloseAsync();
         });
     }

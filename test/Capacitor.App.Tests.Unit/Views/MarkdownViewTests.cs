@@ -34,9 +34,9 @@ public class MarkdownViewTests {
         return (window, view, opened, ran);
     }
 
-    static List<Panel> Hosts(Visual root) => All<Panel>(root).Where(p => p.Classes.Contains("markdown-code-host")).ToList();
+    static List<Panel> Hosts(Visual root) => All<Panel>(root).Where(p => p.Classes.Contains("kcap-code-host")).ToList();
 
-    static Control Strip(Visual host) => All<Control>(host).First(c => c.Classes.Contains("markdown-code-actions"));
+    static Control Strip(Visual host) => All<Control>(host).First(c => c.Classes.Contains("kcap-code-actions"));
 
     static List<Button> Actions(Visual host, string kind) =>
         All<Button>(host).Where(b => b.Classes.Contains(kind)).ToList();
@@ -142,7 +142,7 @@ public class MarkdownViewTests {
                 await Assert.That(code.TextWrapping).IsEqualTo(TextWrapping.Wrap);
                 await Assert.That(code.TextLayout.TextLines.Count).IsGreaterThan(1);
 
-                Click(window, Reveal(window, Hosts(root)[0], "markdown-code-copy"));
+                Click(window, Reveal(window, Hosts(root)[0], "kcap-code-copy"));
                 var clipboard = TopLevel.GetTopLevel(root)!.Clipboard!;
                 await Assert.That(await clipboard.TryGetTextAsync()).IsEqualTo(line);
             } finally { window.Close(); }
@@ -159,7 +159,7 @@ public class MarkdownViewTests {
             try {
                 var link = Links(root).Single();
                 await Assert.That(link.NavigateUri?.ToString()).IsEqualTo("https://example.com/docs");
-                await Assert.That(All<Button>(root)).IsEmpty();
+                await Assert.That(Buttons(root)).IsEmpty();
 
                 var paragraph = Paragraphs(root).Single();
                 ClickAt(window, paragraph, "See ".Length);
@@ -177,7 +177,7 @@ public class MarkdownViewTests {
             var (window, root, opened) = Show("Bad [link](javascript:alert(1)) and <b>html</b> and ftp://x.example/f\n\n<div>raw</div>\n");
             try {
                 await Assert.That(Links(root)).IsEmpty();
-                await Assert.That(All<Button>(root)).IsEmpty();
+                await Assert.That(Buttons(root)).IsEmpty();
                 var paragraphs = Paragraphs(root).Select(Reads).ToList();
                 await Assert.That(paragraphs).Contains("Bad link and <b>html</b> and ftp://x.example/f");
                 await Assert.That(paragraphs).Contains("<div>raw</div>");
@@ -197,7 +197,7 @@ public class MarkdownViewTests {
                 var link = Links(root).Single();
                 await Assert.That(link.NavigateUri?.ToString()).IsEqualTo("https://example.com/x");
                 await Assert.That(link.Inlines.Text).IsEqualTo("https://example.com/x");
-                await Assert.That(All<Button>(root)).IsEmpty();
+                await Assert.That(Buttons(root)).IsEmpty();
             } finally { window.Close(); }
         });
     }
@@ -346,7 +346,7 @@ public class MarkdownViewTests {
             var (window, root, _, ran) = ShowRunnable("```bash\n! kcap agent ls\n```");
             try {
                 var host = Hosts(root)[0];
-                var run = Actions(host, "markdown-code-run").Single();
+                var run = Actions(host, "kcap-code-run").Single();
                 await Assert.That(run.Focusable).IsTrue();
 
                 run.Focus(NavigationMethod.Pointer);
@@ -354,7 +354,7 @@ public class MarkdownViewTests {
                 window.UpdateLayout();
                 await Assert.That(Strip(host).Opacity).IsEqualTo(0).Because("focus a click leaves behind does not keep the strip up");
 
-                Actions(host, "markdown-code-copy").Single().Focus(NavigationMethod.Pointer);
+                Actions(host, "kcap-code-copy").Single().Focus(NavigationMethod.Pointer);
                 run.Focus(NavigationMethod.Tab);
                 Dispatcher.UIThread.RunJobs();
                 window.UpdateLayout();
@@ -375,8 +375,8 @@ public class MarkdownViewTests {
         await RunOnUiAsync(async () => {
             var (window, root, _, _) = ShowRunnable("```bash\n   ! kcap agent ls\n```");
             try {
-                await Assert.That(Actions(Hosts(root)[0], "markdown-code-run")).IsEmpty();
-                await Assert.That(Actions(Hosts(root)[0], "markdown-code-copy").Count).IsEqualTo(1);
+                await Assert.That(Actions(Hosts(root)[0], "kcap-code-run")).IsEmpty();
+                await Assert.That(Actions(Hosts(root)[0], "kcap-code-copy").Count).IsEqualTo(1);
             } finally { window.Close(); }
         });
     }
@@ -398,7 +398,7 @@ public class MarkdownViewTests {
             Dispatcher.UIThread.RunJobs();
             window.UpdateLayout();
             try {
-                var run = Actions(Hosts(view)[0], "markdown-code-run").Single();
+                var run = Actions(Hosts(view)[0], "kcap-code-run").Single();
                 await Assert.That(run.IsEffectivelyEnabled).IsFalse();
 
                 refuse.OnNext(true);
@@ -416,7 +416,7 @@ public class MarkdownViewTests {
         await RunOnUiAsync(async () => {
             var (window, root, _, _) = ShowRunnable("```bash\nls -la\n\n```");
             try {
-                Click(window, Reveal(window, Hosts(root)[0], "markdown-code-copy"));
+                Click(window, Reveal(window, Hosts(root)[0], "kcap-code-copy"));
                 var clipboard = TopLevel.GetTopLevel(root)!.Clipboard!;
                 await Assert.That(await clipboard.TryGetTextAsync()).IsEqualTo("ls -la\n");
             } finally { window.Close(); }
@@ -432,10 +432,10 @@ public class MarkdownViewTests {
             var (window, root, _, _) = ShowRunnable("```bash\n! kcap agent ls\n```\n\n```bash\ngit status\n```");
             try {
                 var hosts = Hosts(root);
-                await Assert.That(Actions(hosts[0], "markdown-code-run").Count).IsEqualTo(1);
-                await Assert.That(Actions(hosts[1], "markdown-code-run")).IsEmpty();
-                await Assert.That(Actions(hosts[0], "markdown-code-copy").Count).IsEqualTo(1);
-                await Assert.That(Actions(hosts[1], "markdown-code-copy").Count).IsEqualTo(1);
+                await Assert.That(Actions(hosts[0], "kcap-code-run").Count).IsEqualTo(1);
+                await Assert.That(Actions(hosts[1], "kcap-code-run")).IsEmpty();
+                await Assert.That(Actions(hosts[0], "kcap-code-copy").Count).IsEqualTo(1);
+                await Assert.That(Actions(hosts[1], "kcap-code-copy").Count).IsEqualTo(1);
             } finally { window.Close(); }
         });
     }
@@ -448,7 +448,7 @@ public class MarkdownViewTests {
         await RunOnUiAsync(async () => {
             var (window, root, _, ran) = ShowRunnable("```bash\n! kcap agent ls\n```");
             try {
-                Click(window, Reveal(window, Hosts(root)[0], "markdown-code-run"));
+                Click(window, Reveal(window, Hosts(root)[0], "kcap-code-run"));
                 await Assert.That(ran).IsEquivalentTo(new[] { "! kcap agent ls" });
             } finally { window.Close(); }
         });
@@ -462,7 +462,7 @@ public class MarkdownViewTests {
         await RunOnUiAsync(async () => {
             var (window, root, _, _) = ShowRunnable("```bash\ncd /tmp\nls -la\n```");
             try {
-                Click(window, Reveal(window, Hosts(root)[0], "markdown-code-copy"));
+                Click(window, Reveal(window, Hosts(root)[0], "kcap-code-copy"));
                 var clipboard = TopLevel.GetTopLevel(root)!.Clipboard!;
                 await Assert.That(await clipboard.TryGetTextAsync()).IsEqualTo("cd /tmp\nls -la");
             } finally { window.Close(); }
@@ -482,12 +482,12 @@ public class MarkdownViewTests {
             Dispatcher.UIThread.RunJobs();
             window.UpdateLayout();
             try {
-                await Assert.That(Actions(Hosts(view)[0], "markdown-code-run")).IsEmpty();
+                await Assert.That(Actions(Hosts(view)[0], "kcap-code-run")).IsEmpty();
 
                 view.RunCode = ReactiveCommand.Create<string>(ran.Add);
                 Dispatcher.UIThread.RunJobs();
                 window.UpdateLayout();
-                Click(window, Reveal(window, Hosts(view)[0], "markdown-code-run"));
+                Click(window, Reveal(window, Hosts(view)[0], "kcap-code-run"));
                 await Assert.That(ran).IsEquivalentTo(new[] { "! kcap agent ls" });
             } finally { window.Close(); }
         });
@@ -501,8 +501,8 @@ public class MarkdownViewTests {
         await RunOnUiAsync(async () => {
             var (window, root, _) = Show("```bash\n! kcap agent ls\n```");
             try {
-                await Assert.That(Actions(Hosts(root)[0], "markdown-code-copy").Count).IsEqualTo(1);
-                await Assert.That(Actions(Hosts(root)[0], "markdown-code-run")).IsEmpty();
+                await Assert.That(Actions(Hosts(root)[0], "kcap-code-copy").Count).IsEqualTo(1);
+                await Assert.That(Actions(Hosts(root)[0], "kcap-code-run")).IsEmpty();
             } finally { window.Close(); }
         });
     }
@@ -532,7 +532,7 @@ public class MarkdownViewTests {
 
                 await Assert.That(renders).IsEqualTo(0);
                 await Assert.That(Paragraphs(view).Single()).IsSameReferenceAs(prose);
-                await Assert.That(Actions(Hosts(view)[0], "markdown-code-run").Count).IsEqualTo(1);
+                await Assert.That(Actions(Hosts(view)[0], "kcap-code-run").Count).IsEqualTo(1);
             } finally { window.Close(); }
         });
     }
@@ -558,8 +558,8 @@ public class MarkdownViewTests {
 
                 await Assert.That(renders).IsEqualTo(0);
                 await Assert.That(Paragraphs(root).Single()).IsSameReferenceAs(prose);
-                await Assert.That(Actions(Hosts(root)[0], "markdown-code-run")).IsEmpty();
-                await Assert.That(Actions(Hosts(root)[0], "markdown-code-copy").Count).IsEqualTo(1);
+                await Assert.That(Actions(Hosts(root)[0], "kcap-code-run")).IsEmpty();
+                await Assert.That(Actions(Hosts(root)[0], "kcap-code-copy").Count).IsEqualTo(1);
             } finally { window.Close(); }
         });
     }
@@ -665,10 +665,9 @@ public class MarkdownViewTests {
             var deep = string.Concat(Enumerable.Repeat("> ", 128)) + "x";
             var (window, root, _) = Show(deep, flavor);
             try {
-                await Assert.That(All<MarkdownViewer>(root)).IsEmpty();
-                await Assert.That(All<TextBlock>(root).Select(Reads)).IsEquivalentTo([deep]);
+                await Assert.That(All<TextBlock>(root).Select(Reads)).Contains(deep);
                 var clipboard = TopLevel.GetTopLevel(root)!.Clipboard!;
-                All<SelectableTextBlock>(root).Single().Focus();
+                Viewer(root).Focus();
                 root.SelectAll();
                 await Assert.That(root.HasSelection).IsTrue();
                 await clipboard.SetTextAsync("stale");

@@ -40,13 +40,13 @@ public class MermaidReaderInteractionTests {
             Dispatcher.UIThread.RunJobs(); window.UpdateLayout();
             await Assert.That(opener.Opened).IsEmpty();
             var overview = All<MermaidFallback>(reader).Single(f => f.IsEffectivelyVisible);
-            ClickCentre(window, All<Button>(overview).Single(b => b.Classes.Contains("markdown-mermaid-open")));
+            ClickCentre(window, All<Button>(overview).Single(b => b.Classes.Contains("kcap-mermaid-open")));
             await Assert.That(opener.Opened).IsEquivalentTo(new[] { "https://github.com/example/repo/pull/1" });
             await model.ShowSectionCommand.Execute("conversation");
             await WaitUntilAsync(() => model.DiscussionRows.Count == 1 && !model.IsReading, what: "comment diagram loaded");
             Dispatcher.UIThread.RunJobs(); window.UpdateLayout();
             var comment = All<MermaidFallback>(reader).Single(f => f.IsEffectivelyVisible);
-            var open = All<Button>(comment).Single(b => b.Classes.Contains("markdown-mermaid-open"));
+            var open = All<Button>(comment).Single(b => b.Classes.Contains("kcap-mermaid-open"));
             await Assert.That(open.IsVisible).IsEqualTo(allowed);
             if (allowed) {
                 ClickCentre(window, open);
