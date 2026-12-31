@@ -25,20 +25,24 @@ sealed class McpPlansServer(ConfigRoot config, ProfileContext profiles, TokenSto
     /// <summary>The reserved plan id the server resolves to the session's most recently written plan.</summary>
     internal const string CurrentPlan = "current";
 
-    public async Task<int> RunAsync() {
+    McpHostServices Services => new(config, profiles, tokens, http, startup, time);
+
+    public async Task<int> RunAsync() =>
+        await McpServerHost.RunAsync("kcap-plans", "plans", [Toolset(await scope.IsOutOfScopeAsync())], Services);
+
+    internal McpToolset Toolset(bool outOfScope) {
         // Resolved once, from the running harness rather than the inherited environment (see
         // HarnessRequesterContext): a relative document path is resolved against the directory the
         // harness is working in, and the repo root is what the path is keyed against.
         var cwd      = HarnessRequesterContext.ProjectDir() ?? workdir.Path;
         var repoRoot = GitRepository.FindRoot(cwd);
 
-        // In arrival order: a task call addresses the plan that the call before it declared.
-        var server = new McpServerDescriptor("kcap-plans", "plans", InstructionsFor(await scope.IsOutOfScopeAsync()), BuildToolsList()) {
+        return McpToolset.Http("plans", BuildToolsList(), Services,
+            (id, request, client, baseUrl) => HandleToolCallAsync(id, request, client, baseUrl, cwd, repoRoot)) with {
+            Instructions = InstructionsFor(outOfScope),
+            // A task call addresses the plan that the call before it declared.
             OrderKey = McpStdioLoop.InArrivalOrder,
         };
-
-        return await McpServerHost.RunAsync(server, new(config, profiles, tokens, http, startup, time),
-            (id, request, client, baseUrl) => HandleToolCallAsync(id, request, client, baseUrl, cwd, repoRoot));
     }
 
     internal const string ServerInstructions =

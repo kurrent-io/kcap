@@ -23,15 +23,21 @@ sealed class McpWorkItemsServer(ConfigRoot config, ProfileContext profiles, Toke
         TimeProvider time) {
     internal const string NotLoggedInMessage = AuthRejectionNotice.NotLoggedIn;
 
-    public async Task<int> RunAsync() {
+    McpHostServices Services => new(config, profiles, tokens, http, startup, time);
+
+    public async Task<int> RunAsync() =>
+        await McpServerHost.RunAsync("kcap-workitems", "workitems", [Toolset(await scope.IsOutOfScopeAsync())], Services);
+
+    internal McpToolset Toolset(bool outOfScope) {
         var repository   = new CwdRepository(config, workdir.Path, router, time);
-        var instructions = await scope.IsOutOfScopeAsync()
+        var instructions = outOfScope
             ? OutOfScopeInstructions
             : InstructionsFor(ClaudeEntrypoint.IsHeadless(Environment.GetEnvironmentVariable), profiles.Effective?.DisableNextWorkNudge is true);
-        var server = new McpServerDescriptor("kcap-workitems", "workitems", instructions, BuildToolsList());
 
-        return await McpServerHost.RunAsync(server, new(config, profiles, tokens, http, startup, time),
-            (id, request, client, baseUrl) => HandleToolCallAsync(id, request, client, baseUrl, () => repository.GetHashAsync(client, baseUrl)));
+        return McpToolset.Http("workitems", BuildToolsList(), Services,
+            (id, request, client, baseUrl) => HandleToolCallAsync(id, request, client, baseUrl, () => repository.GetHashAsync(client, baseUrl))) with {
+            Instructions = instructions,
+        };
     }
 
     // Claude Code keeps only the first 2,048 characters of an MCP server's instructions, so the

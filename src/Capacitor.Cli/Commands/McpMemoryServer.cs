@@ -16,15 +16,19 @@ sealed class McpMemoryServer(ConfigRoot config, ProfileContext profiles, TokenSt
         TelemetryStartup startup, GitProviderRouter router, WorkingDirectory workdir, TimeProvider time) {
     internal const string NotLoggedInMessage = AuthRejectionNotice.NotLoggedIn;
 
-    public async Task<int> RunAsync() {
+    McpHostServices Services => new(config, profiles, tokens, http, startup, time);
+
+    public async Task<int> RunAsync() => await McpServerHost.RunAsync("kcap-memory", "memory", [await ToolsetAsync()], Services);
+
+    internal async Task<McpToolset> ToolsetAsync() {
         var repository = new CwdRepository(config, workdir.Path, router, time);
         var machineId  = await ResolveMachineIdAsync();
 
-        return await McpServerHost.RunAsync(
-            new("kcap-memory", "memory", ServerInstructions, BuildToolsList()) { RejectsNonStringMethod = false },
-            new(config, profiles, tokens, http, startup, time),
+        return McpToolset.Http("memory", BuildToolsList(), Services,
             async (id, request, client, baseUrl) =>
-                await HandleToolCallAsync(id, request, client, baseUrl, await repository.GetHashAsync(client, baseUrl), machineId));
+                await HandleToolCallAsync(id, request, client, baseUrl, await repository.GetHashAsync(client, baseUrl), machineId)) with {
+            Instructions = ServerInstructions,
+        };
     }
 
     async Task<string?> ResolveMachineIdAsync() {

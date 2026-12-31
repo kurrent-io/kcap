@@ -18,16 +18,20 @@ namespace Capacitor.Cli.Commands;
 /// </summary>
 sealed class McpKnowledgeServer(ConfigRoot config, ProfileContext profiles, TokenStore tokens, ICapacitorHttpClient http,
         TelemetryStartup startup, GitProviderRouter router, WorkingDirectory workdir, TimeProvider time) {
-    public Task<int> RunAsync() {
+    McpHostServices Services => new(config, profiles, tokens, http, startup, time);
+
+    public Task<int> RunAsync() => McpServerHost.RunAsync("kcap-knowledge", "knowledge", [Toolset()], Services);
+
+    internal McpToolset Toolset() {
         // The repository is resolved by the first tool call: the server is spawned for every session and most never call it.
         var repository = new CwdRepository(config, workdir.Path, router, time);
-        var server     = new McpServerDescriptor("kcap-knowledge", "knowledge", ServerInstructions, BuildToolsList()) {
-            ConfigureClient = client => client.Timeout = Timeout.InfiniteTimeSpan,
-        };
 
-        return McpServerHost.RunAsync(server, new(config, profiles, tokens, http, startup, time),
+        return McpToolset.Http("knowledge", BuildToolsList(), Services,
             async (id, request, client, baseUrl) =>
-                await HandleToolCallAsync(id, request, client, baseUrl, await repository.GetHashAsync(client, baseUrl)));
+                await HandleToolCallAsync(id, request, client, baseUrl, await repository.GetHashAsync(client, baseUrl)),
+            client => client.Timeout = Timeout.InfiniteTimeSpan) with {
+            Instructions = ServerInstructions,
+        };
     }
 
     internal static readonly TimeSpan RequestBudget = TimeSpan.FromSeconds(100);

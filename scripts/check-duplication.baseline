@@ -1,3 +1,2 @@
 ReadAsync(string, CancellationToken)
 SweepStale(string, string, ILogger?)
-TimedDispatchToolCallAsync(JsonNode, JsonObject)
