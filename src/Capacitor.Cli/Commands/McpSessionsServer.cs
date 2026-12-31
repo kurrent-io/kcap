@@ -25,64 +25,21 @@ sealed class McpSessionsServer(ConfigRoot config, ProfileContext profiles, Token
 
     string BaseUrl => profiles.Resolution.ServerUrl!;
 
-    public async Task<int> RunAsync() {
-        var tools = BuildToolsList();
+    public Task<int> RunAsync() =>
+        McpServerHost.RunAsync("kcap-sessions", "sessions", [Toolset()], new(config, profiles, tokens, http, startup, time));
 
-        // Best-effort, and recorded even when the read throws: a stale token on disk must never
-        // block the server from starting, and an absent property is a different value in a funnel
-        // from a false one — "could not tell" belongs with "not logged in", not with a gap.
-        var loggedIn = false;
-        try { loggedIn = await tokens.LoadForProfileAsync(profiles.Name) is not null; } catch { /* ignored */ }
-
-        // The top-level "mcp" command is denylisted; the reportable "mcp-server" is what lets tool use leave.
-        var telemetry = CliTelemetry.Start(startup with { Command = "mcp-server" }, config, time);
-        telemetry.AddSharedProperty("logged_in", loggedIn);
-
-        await using var mcp = new McpTelemetry(telemetry, config, "kcap-sessions", tools.Select(t => t.Name).ToHashSet(), time);
-
-        async Task<string> TimedDispatchToolCallAsync(JsonNode callId, JsonObject callRequest) {
-            var start = time.GetTimestamp();
-            var tool  = McpTelemetry.SafeToolName(callRequest);
-            var ok    = false;
-
-            try {
-                var response = await DispatchToolCallAsync(callId, callRequest);
-                ok = McpTelemetry.ResponseOk(response);
-                return response;
-            } finally {
-                mcp.ToolCalled(tool, ok, time.GetElapsedTime(start));
-            }
-        }
-
-        await using var stdin  = Console.OpenStandardInput();
-        await using var stdout = Console.OpenStandardOutput();
-        using var       reader = new StreamReader(stdin, Encoding.UTF8);
-        await using var writer = new StreamWriter(stdout, new UTF8Encoding(false));
-        writer.AutoFlush = true;
-
-        try {
-            await McpStdioLoop.RunAsync(reader, writer, tools, TimedDispatchToolCallAsync, (id, method, request) => method switch {
-                "initialize" => McpResponses.Initialize(id, request, "kcap-sessions", ServerInstructions),
-                "tools/list" => McpResponses.ToolsList(id, tools),
-                _            => McpProtocol.TryHandleStandardMethod(method, id)
-                                ?? McpResponses.Error(id, -32601, $"Method not found: {method}")
-            }, "sessions");
-        } finally {
-            Dispose();
-        }
-
-        return 0;
-    }
+    internal McpToolset Toolset() =>
+        new("sessions", BuildToolsList(), DispatchToolCallAsync) { Instructions = ServerInstructions, Resource = _client };
 
     public void Dispose() => _client.Dispose();
 
-    /// <summary>Never lets the stdio loop die on one bad request.</summary>
     /// <summary>Whether the call's tool can read the working directory's repository, the only ones worth the lookup a
     /// repository with no remote costs.</summary>
     internal static bool ReadsTheCwdRepository(JsonObject callRequest) =>
         (callRequest["params"] as JsonObject)?["name"] is JsonValue name && name.TryGetValue(out string? tool)
      && tool is "search_sessions" or "list_repo_sessions" or "list_repo_plans" or EvalReportTool.ReportName or EvalReportTool.RunsName;
 
+    /// <summary>get_connection answers before the URL is checked: it is how a user finds what is wrong with it.</summary>
     internal async Task<string> DispatchToolCallAsync(JsonNode callId, JsonObject callRequest) {
         if (callRequest["params"] is JsonObject callParams && callParams["name"] is JsonValue name
          && name.TryGetValue(out string? toolName) && toolName == ConnectionTool.Name)
@@ -96,9 +53,7 @@ sealed class McpSessionsServer(ConfigRoot config, ProfileContext profiles, Token
             var cwdRepoHash = ReadsTheCwdRepository(callRequest) ? await _repository.GetHashAsync(client, BaseUrl) : null;
             return await HandleToolCallAsync(callId, callRequest, client, BaseUrl, cwdRepoHash);
         } catch (Exception ex) {
-            // The detail goes to stderr only: IO errors can carry local paths.
-            await Console.Error.WriteLineAsync($"kcap mcp sessions: unexpected error handling tools/call: {ex}");
-            return McpResponses.ToolResult(callId, "Error: internal error handling the request.", isError: true);
+            return await McpToolset.UnexpectedErrorAsync("sessions", callId, ex);
         }
     }
 

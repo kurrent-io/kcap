@@ -52,12 +52,12 @@ static class McpReviewContextServer {
         using var reader = new StreamReader(stdin, Encoding.UTF8);
         await using var writer = new StreamWriter(stdout, new UTF8Encoding(false)) { AutoFlush = true };
 
-        await McpStdioLoop.RunAsync(reader, writer, tools, (id, request) => DispatchToolCallAsync(client, validated!, id, request), (id, method, request) => method switch {
+        await McpStdioLoop.RunAsync(reader, writer, tools, (id, request) => DispatchToolCallAsync(client, validated!, id, request), (id, method, request) => Task.FromResult(method switch {
             "initialize" => McpResponses.Initialize(id, request, KcapMcpRegistry.ReviewContextServerId, Instructions),
             "tools/list" => McpResponses.ToolsList(id, tools),
             _ => McpProtocol.TryHandleStandardMethod(method, id)
                  ?? McpResponses.Error(id, -32601, $"Method not found: {method}")
-        }, "review");
+        }), "review");
         return 0;
     }
 

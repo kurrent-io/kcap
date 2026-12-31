@@ -15,6 +15,9 @@ public sealed class RecordingCapacitorHttpClient(
         HttpMessageHandler? handler = null, AuthStatus status = AuthStatus.Ok) : ICapacitorHttpClient {
     public List<string> Lanes { get; } = [];
 
+    /// <summary>The clients handed out, in the same order as <see cref="Lanes"/>.</summary>
+    public List<HttpClient> Clients { get; } = [];
+
     public Task<HttpClient> ForCommandAsync(CancellationToken ct = default) =>
         Task.FromResult(Take(nameof(ForCommandAsync)));
 
@@ -45,6 +48,9 @@ public sealed class RecordingCapacitorHttpClient(
     HttpClient Take(string lane) {
         Lanes.Add(lane);
 
-        return handler is null ? new() : new(handler, disposeHandler: false);
+        var client = handler is null ? new HttpClient() : new HttpClient(handler, disposeHandler: false);
+        Clients.Add(client);
+
+        return client;
     }
 }

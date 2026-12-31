@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using System.Text;
 using System.Text.Json.Nodes;
 using Capacitor.Cli.Commands;
 
@@ -8,36 +7,6 @@ namespace Capacitor.Cli.Tests.Unit.Commands;
 /// <summary>A <c>tools/call</c> runs alongside the rest of the protocol: a long call holds up neither a
 /// later call nor a ping, and every request with an id is answered exactly once.</summary>
 public class McpStdioLoopTests {
-    /// Collects each written line as one response, safe to read while the loop writes.
-    sealed class Responses : TextWriter {
-        readonly ConcurrentQueue<JsonObject> _lines = new();
-        readonly SemaphoreSlim _written = new(0);
-
-        public override Encoding Encoding => Encoding.UTF8;
-
-        public override Task WriteLineAsync(string? value) {
-            _lines.Enqueue(JsonNode.Parse(value!)!.AsObject());
-            _written.Release();
-            return Task.CompletedTask;
-        }
-
-        public IReadOnlyList<JsonObject> All => [.. _lines];
-
-        public IEnumerable<string> Ids => _lines.Select(l => l["id"]!.ToJsonString());
-
-        public async Task WaitForAsync(int count) {
-            while (_lines.Count < count) {
-                if (!await _written.WaitAsync(TimeSpan.FromSeconds(10)))
-                    throw new TimeoutException($"Expected {count} responses, saw {_lines.Count}.");
-            }
-        }
-
-        protected override void Dispose(bool disposing) {
-            if (disposing) _written.Dispose();
-            base.Dispose(disposing);
-        }
-    }
-
     static string Call(int id, string tool) => new JsonObject {
         ["jsonrpc"] = "2.0", ["id"] = id, ["method"] = "tools/call", ["params"] = new JsonObject { ["name"] = tool },
     }.ToJsonString();
@@ -49,15 +18,17 @@ public class McpStdioLoopTests {
     static string Answer(JsonNode id, string? method) =>
         new JsonObject { ["id"] = id.DeepClone(), ["result"] = new JsonObject { ["method"] = method } }.ToJsonString();
 
-    static Task Run(string input, Responses output, Func<JsonNode, JsonObject, Task<string>> callTool) =>
-        McpStdioLoop.RunAsync(new StringReader(input), output, [], callTool, (id, method, _) => Answer(id, method), "test");
+    static Task<string> AnswerAsync(JsonNode id, string method, JsonObject request) => Task.FromResult(Answer(id, method));
+
+    static Task Run(string input, McpLoopOutput output, Func<JsonNode, JsonObject, Task<string>> callTool) =>
+        McpStdioLoop.RunAsync(new StringReader(input), output, [], callTool, AnswerAsync, "test");
 
     /// <summary>A session found from the call being answered must be that call's, while another runs beside it.</summary>
     [Test]
     public async Task Each_call_sees_itself_as_the_current_call() {
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var seen    = new ConcurrentDictionary<string, string?>();
-        await using var output = new Responses();
+        await using var output = new McpLoopOutput();
 
         await Run(string.Join('\n', Call(1, "slow"), Call(2, "fast")), output, async (id, request) => {
             if (Tool(request) == "slow") await release.Task;
@@ -75,7 +46,7 @@ public class McpStdioLoopTests {
     [Test]
     public async Task A_long_call_holds_up_neither_a_later_call_nor_a_ping() {
         var release = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
-        await using var output = new Responses();
+        await using var output = new McpLoopOutput();
         var input = string.Join('\n', Call(1, "slow"), Call(2, "fast"), Request("3", "\"ping\""));
 
         var loop = Run(input, output, (id, request) =>
@@ -96,7 +67,7 @@ public class McpStdioLoopTests {
         var release     = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         var slowStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var started     = new ConcurrentQueue<string>();
-        await using var output = new Responses();
+        await using var output = new McpLoopOutput();
         var input = string.Join('\n', Call(1, "slow"), Call(2, "fast"), Request("3", "\"ping\""));
 
         var loop = McpStdioLoop.RunAsync(new StringReader(input), output, [], (id, request) => {
@@ -105,7 +76,7 @@ public class McpStdioLoopTests {
 
             slowStarted.SetResult();
             return release.Task;
-        }, (id, method, _) => Answer(id, method), "test", McpStdioLoop.InArrivalOrder);
+        }, AnswerAsync, "test", McpStdioLoop.InArrivalOrder);
         await slowStarted.Task;
         await output.WaitForAsync(1);
 
@@ -123,7 +94,7 @@ public class McpStdioLoopTests {
         var release     = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         var firstHeld   = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var started     = new ConcurrentQueue<string>();
-        await using var output = new Responses();
+        await using var output = new McpLoopOutput();
         var input = string.Join('\n', Call(1, "a-first"), Call(2, "a-second"), Call(3, "b"));
 
         var loop = McpStdioLoop.RunAsync(new StringReader(input), output, [], (id, request) => {
@@ -132,7 +103,7 @@ public class McpStdioLoopTests {
 
             firstHeld.SetResult();
             return release.Task;
-        }, (id, method, _) => Answer(id, method), "test", request => Tool(request)[..1]);
+        }, AnswerAsync, "test", request => Tool(request)[..1]);
         await firstHeld.Task;
         await output.WaitForAsync(1);
 
@@ -149,7 +120,7 @@ public class McpStdioLoopTests {
     /// request rather than run alongside the call it should have waited for.</summary>
     [Test]
     public async Task A_call_whose_order_key_cannot_be_read_is_refused_and_the_loop_serves_on() {
-        await using var output = new Responses();
+        await using var output = new McpLoopOutput();
         var ran = 0;
         // A duplicated key nested in arguments throws when the order key first reads it.
         var input = string.Join('\n',
@@ -160,7 +131,7 @@ public class McpStdioLoopTests {
                 Interlocked.Increment(ref ran);
                 return Task.FromResult(Answer(id, "tools/call"));
             },
-            (id, method, _) => Answer(id, method), "test",
+            AnswerAsync, "test",
             request => ((request["params"] as JsonObject)?["arguments"] as JsonObject)?["a"]?.ToJsonString());
 
         var refused = output.All.Single(r => r["id"]!.ToJsonString() == "1");
@@ -182,7 +153,7 @@ public class McpStdioLoopTests {
     /// a call to a tool the list does not hold, reach the server as before.</summary>
     [Test]
     public async Task A_call_passing_an_argument_its_tool_does_not_declare_is_refused_before_it_runs() {
-        await using var output = new Responses();
+        await using var output = new McpLoopOutput();
         var ran = new ConcurrentBag<string>();
         var input = string.Join('\n',
             CallWith(1, "list", """{"repo":"a/b","from":"2026-01-01","to":"2026-02-01"}"""),
@@ -193,7 +164,7 @@ public class McpStdioLoopTests {
                 ran.Add(id.ToJsonString());
                 return Task.FromResult(Answer(id, "tools/call"));
             },
-            (id, method, _) => Answer(id, method), "test");
+            AnswerAsync, "test");
 
         var refused = output.All.Single(r => r["id"]!.ToJsonString() == "1")["result"]!;
         await Assert.That(refused["isError"]!.GetValue<bool>()).IsTrue();
@@ -206,7 +177,7 @@ public class McpStdioLoopTests {
     /// handler rather than answering it as an internal error.</summary>
     [Test]
     public async Task A_call_whose_arguments_repeat_a_key_still_reaches_its_tool() {
-        await using var output = new Responses();
+        await using var output = new McpLoopOutput();
         var ran = 0;
 
         await McpStdioLoop.RunAsync(new StringReader(CallWith(1, "list", """{"repo":"a","repo":"b"}""")), output, Filtered,
@@ -214,7 +185,7 @@ public class McpStdioLoopTests {
                 Interlocked.Increment(ref ran);
                 return Task.FromResult(Answer(id, "tools/call"));
             },
-            (id, method, _) => Answer(id, method), "test");
+            AnswerAsync, "test");
 
         await Assert.That(ran).IsEqualTo(1);
         await Assert.That(output.All.Single()["error"]).IsNull();
@@ -231,10 +202,10 @@ public class McpStdioLoopTests {
     [Test]
     public async Task A_failing_read_still_waits_for_the_call_in_flight_before_failing() {
         var release = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
-        await using var output = new Responses();
+        await using var output = new McpLoopOutput();
 
         var loop = McpStdioLoop.RunAsync(new FailingReader(Call(1, "slow")), output, [], (_, _) => release.Task,
-            (id, method, _) => Answer(id, method), "test");
+            AnswerAsync, "test");
         await Task.Delay(50);
 
         await Assert.That(loop.IsCompleted).IsFalse();
@@ -247,7 +218,7 @@ public class McpStdioLoopTests {
 
     [Test]
     public async Task A_call_that_throws_is_answered_with_an_internal_error_and_the_loop_serves_on() {
-        await using var output = new Responses();
+        await using var output = new McpLoopOutput();
         var input = string.Join('\n', Call(1, "broken"), Request("2", "\"ping\""));
 
         await Run(input, output, (_, _) => throw new InvalidOperationException("boom"));
@@ -259,49 +230,77 @@ public class McpStdioLoopTests {
     }
 
     [Test]
-    public async Task Notifications_and_unreadable_lines_get_no_answer_and_a_non_string_method_reads_as_none() {
+    public async Task Notifications_and_unreadable_lines_get_no_answer() {
         // A duplicated key surfaces on the first property read, not in Parse.
-        await using var output = new Responses();
+        await using var output = new McpLoopOutput();
         var input = string.Join('\n',
             """{"jsonrpc":"2.0","method":"notifications/initialized"}""",
             "not json",
             "[1,2]",
             """{"jsonrpc":"2.0","id":1,"id":2,"method":"ping"}""",
             "",
-            Request("\"a\"", "42"));
+            Request("\"a\"", "\"ping\""));
 
         await Run(input, output, (_, _) => throw new InvalidOperationException("no call expected"));
 
-        var only = output.All.Single();
-        await Assert.That(only["id"]!.GetValue<string>()).IsEqualTo("a");
-        await Assert.That(only["result"]!["method"]).IsNull();
+        await Assert.That(output.All.Single()["id"]!.GetValue<string>()).IsEqualTo("a");
     }
 
-    /// Input fed one line at a time, so a test can answer what the loop wrote.
-    sealed class Lines : TextReader {
-        readonly System.Threading.Channels.Channel<string> _lines = System.Threading.Channels.Channel.CreateUnbounded<string>();
+    [Test]
+    [Arguments("""{"jsonrpc":"2.0","id":1,"method":42}""")]
+    [Arguments("""{"jsonrpc":"2.0","id":1,"method":null}""")]
+    [Arguments("""{"jsonrpc":"2.0","id":1}""")]
+    public async Task A_request_whose_method_is_missing_or_not_a_string_is_invalid(string request) {
+        await using var output = new McpLoopOutput();
 
-        public void Add(string line) => _lines.Writer.TryWrite(line);
+        await Run(request, output, (_, _) => throw new InvalidOperationException("no call expected"));
 
-        public void End() => _lines.Writer.TryComplete();
+        await Assert.That(output.To(1)["error"]!["code"]!.GetValue<int>()).IsEqualTo(-32600);
+    }
 
-        public override async Task<string?> ReadLineAsync() =>
-            await _lines.Reader.WaitToReadAsync() && _lines.Reader.TryRead(out var line) ? line : null;
+    [Test]
+    public async Task A_held_tools_list_holds_up_neither_a_ping_nor_a_call() {
+        var release = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var output = new McpLoopOutput();
+        var input = string.Join('\n', Request("1", "\"tools/list\""), Request("2", "\"ping\""), Call(3, "fast"));
+
+        var loop = McpStdioLoop.RunAsync(new StringReader(input), output, [], (id, _) => Task.FromResult(Answer(id, "tools/call")),
+            (id, method, _) => method == "tools/list" ? release.Task : Task.FromResult(Answer(id, method)), "test");
+        await output.WaitForAsync(2);
+
+        await Assert.That(output.Ids).IsEquivalentTo(["2", "3"]);
+
+        release.SetResult(Answer(1, "tools/list"));
+        await loop;
+
+        await Assert.That(output.Ids.Last()).IsEqualTo("1");
+    }
+
+    [Test]
+    public async Task A_tools_list_that_throws_is_answered_with_an_internal_error_and_the_loop_serves_on() {
+        await using var output = new McpLoopOutput();
+        var input = string.Join('\n', Request("1", "\"tools/list\""), Request("2", "\"ping\""));
+
+        await McpStdioLoop.RunAsync(new StringReader(input), output, [], (_, _) => throw new InvalidOperationException("no call expected"),
+            (id, method, _) => method == "tools/list" ? throw new InvalidOperationException("boom") : Task.FromResult(Answer(id, method)), "test");
+
+        await Assert.That(output.To(1)["error"]!["code"]!.GetValue<int>()).IsEqualTo(-32603);
+        await Assert.That(output.Ids).Contains("2");
     }
 
     /// <summary>A request the server sends mid-call goes out on the same writer, and the client's answer to it reaches
     /// the waiting call instead of being answered back.</summary>
     [Test]
     public async Task A_client_answer_completes_the_request_the_server_sent() {
-        await using var output = new Responses();
-        var input  = new Lines();
+        await using var output = new McpLoopOutput();
+        var input  = new McpLoopInput();
         var client = new McpClientRequests();
 
         var loop = McpStdioLoop.RunAsync(input, output, [], async (id, _) => {
             var answer = await client.SendAsync("elicitation/create", new JsonObject { ["message"] = "Share?" }, CancellationToken.None);
 
             return Answer(id, answer?["action"]?.GetValue<string>());
-        }, (id, method, _) => Answer(id, method), "test", client: client);
+        }, AnswerAsync, "test", client: client);
 
         input.Add(Call(1, "ask"));
         await output.WaitForAsync(1);
