@@ -65,13 +65,13 @@ public class HistoryProjectionTests {
     }
 
     [Test]
-    public async Task A_state_this_build_does_not_read_is_refused() {
+    public async Task Only_a_state_of_this_version_is_restored() {
         var later = Start with { StateVersion = 99, Cursor = new(1, 10) };
 
-        await Assert.That(() => new HistoryProjection(Source("codex"), later))
-            .Throws<HistoryException>().And.Member(e => e.Reason, reason => reason.IsEqualTo(HistoryBlockReason.CheckpointUnusable));
+        await Assert.That(HistoryProjection.Restore(Source("codex"), later)).IsNull();
+        await Assert.That(HistoryProjection.Restore(Source("codex"), later with { StateVersion = Projection("codex").StateVersion })).IsNotNull();
+        await Assert.That(HistoryProjection.Restore(Source("codex"), Start)).IsNotNull();
     }
-
 
     static List<CanonicalBatchEvent> Project(string vendor, params string[] lines) {
         var projection = Projection(vendor);
@@ -79,7 +79,7 @@ public class HistoryProjectionTests {
         return [.. lines.SelectMany((line, i) => projection.Project(line, i, Received, () => null))];
     }
 
-    static HistoryProjection Projection(string vendor) => new(Source(vendor), Start);
+    static HistoryProjection Projection(string vendor) => new(Source(vendor));
 
     static HistorySource Source(string vendor) => new(vendor, Session, null);
 }
