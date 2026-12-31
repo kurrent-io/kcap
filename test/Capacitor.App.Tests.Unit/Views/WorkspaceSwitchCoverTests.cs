@@ -68,6 +68,52 @@ public class WorkspaceSwitchCoverTests {
         });
     }
 
+    /// The cover only hides the swap, so a pane that cannot be drawn into a still opens the session uncovered.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_still_that_cannot_be_drawn_leaves_the_switch_uncovered() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            var (opened, covered) = await AvaloniaSession.DispatchAsync(() => {
+                var service = new FakeDaemonClientService();
+                var actions = NewActions();
+                var vm = new MainWindowViewModel(
+                    service, CancellationToken.None, TestActivity.New(), new FakeTimeProvider(),
+                    workspaceFactory: agentId => new WorkspaceViewModel(
+                        agentId, service, actions, new FakeTerminalAttachClientFactory().Factory, () => new FakeTerminalSurface(),
+                        new FakeTimeProvider(), new RecordingOpener(), new FakePermissionService(), new FakeWorkContextSource(),
+                        new ScriptedLocalControlOps(), new NoAttachmentUploader()));
+                var window = new MainWindow { DataContext = vm };
+                window.Show();
+                try {
+                    var broken = new Undrawable();
+                    Named<Panel>(window, "ContentPane").Children.Insert(0, broken);
+                    Dispatcher.UIThread.RunJobs();
+                    using var _ = window.CaptureRenderedFrame();
+
+                    broken.Fails = true;
+                    vm.OpenSession("0123456789abcdef0123456789abcdef");
+                    broken.Fails = false;
+                    return (vm.CurrentWorkspace is not null, Named<Control>(window, "SwitchCover").IsVisible);
+                } finally {
+                    vm.CloseWorkspace();
+                    window.Close();
+                    Dispatcher.UIThread.RunJobs();
+                }
+            });
+
+            await Assert.That(opened).IsTrue();
+            await Assert.That(covered).IsFalse();
+        });
+    }
+
+    sealed class Undrawable : Control {
+        public bool Fails;
+
+        public override void Render(DrawingContext context) {
+            if (Fails) throw new InvalidOperationException("no surface");
+        }
+    }
+
     /// Modern islands clip to a 15px corner radius and apply scroll-edge opacity masks — both allocate
     /// offscreen layers that Avalonia's ImmediateRenderer double-magnifies if captured above 96 DPI.
     [Test]

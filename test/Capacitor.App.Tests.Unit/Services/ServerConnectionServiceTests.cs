@@ -285,6 +285,35 @@ public class ServerConnectionServiceTests {
         await Assert.That(outcome.Started).IsTrue();
     }
 
+    /// The connection a launch waits for can belong to whoever signed in meanwhile.
+    [Test]
+    public async Task A_launch_no_longer_wanted_once_its_redial_connects_is_not_sent() {
+        await using var host = await HubTestHost.StartAsync();
+        var calls = 0;
+        var wanted = true;
+        await using var lane = new ServerConnectionService(TimeProvider.System, host.Url, () =>
+            Interlocked.Increment(ref calls) == 1
+                ? Task.FromException<string?>(new HttpRequestException("first attempt fails"))
+                : SignInChanges(), reconnectDelays: [TimeSpan.FromMinutes(10)]);
+        lane.Start();
+
+        // The redial asks for the token, so this lands while the launch is waiting on it.
+        Task<string?> SignInChanges() {
+            Volatile.Write(ref wanted, false);
+            return Task.FromResult<string?>(null);
+        }
+
+        await Next(lane.Status, s => s.State == ServerLaneState.Retrying);
+
+        var sent = HubTestHost.LaunchCalls;
+        var outcome = await lane.StartAsync(
+            new LaunchRequest("d", "/r", "claude", null, StillWanted: () => Volatile.Read(ref wanted)), CancellationToken.None);
+
+        await Assert.That(outcome.Started).IsFalse();
+        await Assert.That(outcome.Withdrawn).IsTrue();
+        await Assert.That(HubTestHost.LaunchCalls).IsEqualTo(sent);
+    }
+
     /// SignalR awaits the token on every attempt with no deadline of its own; without one here, a
     /// resolve that never returns holds the lane short of Connected for good.
     [Test]

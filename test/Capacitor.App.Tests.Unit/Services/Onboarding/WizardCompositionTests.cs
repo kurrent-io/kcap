@@ -221,12 +221,13 @@ public class WizardCompositionHappyPathTests {
 
             var signIn = graph.Steps.OfType<SignInStepViewModel>().Single();
             await signIn.SignInAsync().WaitAsync(TimeSpan.FromSeconds(10));
+            await graph.ViewModel.PendingAdvanceForTesting; // Sign-in auto-advances to Harnesses
 
             await Assert.That(signIn.Satisfied).IsTrue();
+            await Assert.That(graph.ViewModel.Current.Id).IsEqualTo(WizardStepId.Harnesses);
             await Assert.That(authHandler.Requests.Any(r => r.Contains("/auth/config"))).IsTrue();
             await Assert.That(harness.Claims.Pending().Select(c => c.Profile).ToList()).IsEquivalentTo([ProfileName]);
 
-            await graph.ViewModel.NextCommand.Execute().ToTask(); // Sign-in -> Harnesses
             await Assert.That(graph.ViewModel.CanGoNext).IsFalse();
             graph.Steps.OfType<HarnessesStepViewModel>().Single().Visibility = "private";
             await graph.ViewModel.NextCommand.Execute().ToTask(); // Harnesses -> History (persists; no CLI, nothing installable)

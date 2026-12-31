@@ -8,7 +8,7 @@
         Width="480" SizeToContent="Height" CanResize="False" WindowStartupLocation="CenterScreen"
         Background="{StaticResource KcapCanvasBrush}" ExtendClientAreaToDecorationsHint="True">
     <Panel>
-        <Border Height="32" VerticalAlignment="Top" Background="Transparent" PointerPressed="OnChromePointerPressed" />
+        <Border Height="40" VerticalAlignment="Top" Background="Transparent" PointerPressed="OnChromePointerPressed" />
         <StackPanel Margin="36,44,36,28">
             <views:UpdateIcon HorizontalAlignment="Left" />
             <TextBlock Text="Software update" Margin="0,20,0,0" FontSize="{StaticResource KcapFontSizeHeading}" FontWeight="SemiBold" LineHeight="26" LetterSpacing="-0.2"

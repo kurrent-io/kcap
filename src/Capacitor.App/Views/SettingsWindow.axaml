@@ -370,13 +370,7 @@
                                                         <Border Classes="appearanceFrame" Padding="2" BorderThickness="2" CornerRadius="7">
                                                             <views:AppearanceThumbnail LookAndFeel="{Binding .}" FollowActiveLookAndFeel="False" FollowActiveTheme="True" Height="62" />
                                                         </Border>
-                                                        <StackPanel Orientation="Horizontal" Spacing="5" HorizontalAlignment="Center" MinHeight="18">
-                                                            <TextBlock Classes="appearanceCaption" Text="{Binding .}" VerticalAlignment="Center" />
-                                                            <Border Classes="appearanceBetaBadge"
-                                                                    IsVisible="{Binding ., Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static app:DesktopLookAndFeel.Modern}}">
-                                                                <TextBlock Text="Beta" />
-                                                            </Border>
-                                                        </StackPanel>
+                                                        <TextBlock Classes="appearanceCaption" Text="{Binding .}" HorizontalAlignment="Center" MinHeight="18" />
                                                     </StackPanel>
                                                 </DataTemplate>
                                             </ListBox.ItemTemplate>
@@ -804,8 +798,8 @@
         </Border>
 
         <!-- The client area extends under the title bar; this strip stands in for it. It sits outside the
-             scale and takes the scaled height of the header row beneath it, so the band that drags is the
-             band that looks like a title bar at any text size. Nothing interactive is drawn this high. -->
+             scale and takes the scaled height of the title band, so the band that drags is the band the
+             window buttons sit in, at any text size. Nothing interactive is drawn this high. -->
         <Border x:Name="ChromeStrip" Height="40" VerticalAlignment="Top" Background="Transparent"
                 PointerPressed="OnChromePointerPressed" />
     </Panel>

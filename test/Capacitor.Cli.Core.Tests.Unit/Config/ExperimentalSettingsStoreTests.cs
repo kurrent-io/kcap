@@ -124,11 +124,11 @@ public class ExperimentalSettingsStoreTests {
     public async Task The_first_app_wide_save_keeps_the_profiles_other_desktop_only_switches() {
         await File.WriteAllTextAsync(FilePath, """{"work":{"chat-marks":true,"codex-app-server":false}}""");
 
-        await Store.SetAsync("work", "launcher-next-work", true, CancellationToken.None);
+        await Store.SetAsync("work", "unified-pull-request-reader", true, CancellationToken.None);
 
         var home = Store.Load("home");
         await Assert.That(home.IsEnabled("chat-marks")).IsTrue();
-        await Assert.That(home.IsEnabled("launcher-next-work")).IsTrue();
+        await Assert.That(home.IsEnabled("unified-pull-request-reader")).IsTrue();
         await Assert.That(home.IsSet("codex-app-server")).IsFalse();
     }
 

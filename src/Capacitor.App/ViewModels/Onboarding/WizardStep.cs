@@ -42,6 +42,9 @@ public interface IWizardStep {
     /// Already done with nothing left to ask: forward navigation steps over it.
     bool PassThrough => false;
 
+    /// False for a branching entry page that chooses a path rather than counting as a step inside one.
+    bool CountsInProgress => true;
+
     /// False hides the shell's Finish later while this step is current. A step that changes it raises
     /// PropertyChanged for it.
     bool OffersFinishLater => true;

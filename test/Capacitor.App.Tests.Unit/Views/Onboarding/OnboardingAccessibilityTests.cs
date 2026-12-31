@@ -20,11 +20,14 @@ public class OnboardingAccessibilityTests {
             await done.OnEnterAsync(CancellationToken.None);
             var addAgent = new DonePaneView { DataContext = done }.FindControl<Button>("AddAgentButton")!;
             var docs = new HistoryPaneView().FindControl<Button>("RepoSettingsDocsButton")!;
+            var openInBrowser = new OnboardingPaneView().FindControl<Button>("OpenInBrowserButton")!;
 
             await Assert.That(ControlAutomationPeer.CreatePeerForElement(addAgent).GetName())
                 .IsEqualTo("Add an agent");
             await Assert.That(ControlAutomationPeer.CreatePeerForElement(docs).GetName())
                 .IsEqualTo("Repository settings in the docs");
+            await Assert.That(ControlAutomationPeer.CreatePeerForElement(openInBrowser).GetName())
+                .IsEqualTo("Open in browser");
         });
     }
 

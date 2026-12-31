@@ -5,7 +5,10 @@ using Avalonia.Interactivity;
 namespace Capacitor.App.Views;
 
 public partial class FeedbackWindow : Window {
-    public FeedbackWindow() => InitializeComponent();
+    public FeedbackWindow() {
+        InitializeComponent();
+        WindowChrome.UseTitle(this);
+    }
 
     void OnCancel(object? sender, RoutedEventArgs e) => Close();
 

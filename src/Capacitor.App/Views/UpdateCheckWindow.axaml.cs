@@ -5,7 +5,10 @@ using Avalonia.Interactivity;
 namespace Capacitor.App.Views;
 
 public partial class UpdateCheckWindow : Window {
-    public UpdateCheckWindow() => InitializeComponent();
+    public UpdateCheckWindow() {
+        InitializeComponent();
+        WindowChrome.UseTitle(this);
+    }
 
     void OnDismiss(object? sender, RoutedEventArgs e) => Close();
     void OnChromePointerPressed(object? sender, PointerPressedEventArgs e) => WindowChrome.BeginDrag(this, e);

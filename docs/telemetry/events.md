@@ -315,7 +315,7 @@ No properties beyond the shared ones.
 
 | Property | Type | Allowed values | Description |
 | --- | --- | --- | --- |
-| `setting` | enum | `capacity`, `auto_resume`, `daemon_name`, `notify_permissions`, `notify_questions`, `notify_idle`, `default_visibility`, `capture_repos`, `capture_paths`, `grok_bot`, `experimental_codex_app_server`, `experimental_in_app_pages`, `experimental_launcher_next_work`, `experimental_chat_marks`, `experimental_simplified_sidebar`, `ui_scale`, `color_scheme`, `look_and_feel`, `density`, `reading_font`, `high_contrast`, `reduce_motion`, `background_mode`, `import_outcomes`, `background_limit`, `beta_updates`, `other` | The setting changed. |
+| `setting` | enum | `capacity`, `auto_resume`, `daemon_name`, `notify_permissions`, `notify_questions`, `notify_idle`, `default_visibility`, `capture_repos`, `capture_paths`, `grok_bot`, `experimental_codex_app_server`, `experimental_in_app_pages`, `experimental_chat_marks`, `experimental_simplified_sidebar`, `ui_scale`, `color_scheme`, `look_and_feel`, `density`, `reading_font`, `high_contrast`, `reduce_motion`, `background_mode`, `import_outcomes`, `background_limit`, `beta_updates`, `other` | The setting changed. |
 | `value` | enum | `on`, `off`, `light`, `dark`, `auto`, `classic`, `modern`, `comfortable`, `compact`, `inter`, `monospace`, `local_agent`, `provider`, `none`, `private`, `project`, `org_public`, `public`, `other` | The new value of a switch or a closed choice; absent otherwise. |
 
 ## `tray_action`

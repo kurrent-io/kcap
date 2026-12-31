@@ -143,6 +143,42 @@ public class BackdropBlurTests {
         await Assert.That((int)pixel.Red).IsGreaterThanOrEqualTo(253);
     }
 
+    /// A pulsing mark repaints a small patch. Blurring only that patch gives different glass from blurring
+    /// the whole bar, so the patch shows as a box; repainting the whole bar gives the same glass back.
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Repainting_a_patch_of_header_glass_differs_from_the_glass_around_it_and_a_full_repaint_does_not(bool dark) {
+        using var surface = SKSurface.Create(new SKImageInfo(800, 200, SKColorType.Bgra8888, SKAlphaType.Premul));
+        var canvas = surface.Canvas;
+        canvas.Scale(2);
+        var header = new SKRect(0, 0, 400, 100);
+        var paper = dark ? new SKColor(0x20, 0x21, 0x23) : SKColors.White;
+        var ink = dark ? new SKColor(0xE2, 0xE2, 0xE0) : new SKColor(0x13, 0x13, 0x16);
+        var tint = paper.WithAlpha(dark ? (byte)214 : (byte)163);
+
+        void Paint(SKRect dirty) {
+            canvas.Save();
+            canvas.ClipRect(dirty);
+            canvas.Clear(paper);
+            using var text = new SKPaint();
+            text.Color = ink;
+            for (var y = 6; y < 100; y += 24) canvas.DrawRect(new SKRect(20, y, 200, y + 12), text);
+            BackdropBlur.RenderEdge(canvas, header, tint, top: true, gpu: true);
+            canvas.Restore();
+        }
+
+        Paint(header);
+        var settled = ReadPixel(surface, 60, 64);
+        Paint(new SKRect(24, 30, 36, 42));
+        var patched = ReadPixel(surface, 60, 64);
+        Paint(header);
+        var repainted = ReadPixel(surface, 60, 64);
+
+        await Assert.That(Math.Abs(patched.Red - settled.Red)).IsGreaterThan(4);
+        await Assert.That(repainted).IsEqualTo(settled);
+    }
+
     [Test]
     public async Task Full_redraw_blurs_backdrop_across_card() {
         using var surface = SKSurface.Create(new SKImageInfo(300, 160, SKColorType.Bgra8888, SKAlphaType.Premul));

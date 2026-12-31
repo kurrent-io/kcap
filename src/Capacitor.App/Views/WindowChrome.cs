@@ -2,6 +2,9 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Styling;
 using Capacitor.App.Platform.Mac;
 
 namespace Capacitor.App.Views;
@@ -30,6 +33,53 @@ public static class WindowChrome {
 
         window.BeginMoveDrag(e);
     }
+
+    /// The client area covers the title bar and hides the native title, so the same string is drawn in that
+    /// band. A bound title is only mirrored: assigning <see cref="Window.Title"/> would clear the binding.
+    internal static TextBlock? UseTitle(Window window) {
+        if (AppWindowTitle.Prefixed(window.Title) is { } prefixed) window.Title = prefixed;
+        if (!window.ExtendClientAreaToDecorationsHint || window.Content is not Panel panel || DragStrip(panel) is not { } strip)
+            return null;
+
+        // Where Avalonia draws the title bar itself, it prints the title too.
+        if (window.WindowDecorationsTheme is null && Application.Current!.TryGetResource("KcapWindowDecorations", null, out var theme))
+            window.WindowDecorationsTheme = theme as ControlTheme;
+
+        var label = new TextBlock {
+            Name = "WindowTitle",
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextAlignment = TextAlignment.Center,
+            FontWeight = FontWeight.SemiBold,
+            FontSize = TypeScale.Small,
+            Foreground = AppPalette.Brush("KcapMutedBrush"),
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            IsHitTestVisible = false,
+        };
+        var band = new Border {
+            Name = "WindowTitleBand",
+            VerticalAlignment = VerticalAlignment.Top,
+            Margin = new Thickness(88, 0),
+            IsHitTestVisible = false,
+            Child = label,
+        };
+        var height = band.Bind(Layoutable.HeightProperty, strip.GetObservable(Layoutable.HeightProperty));
+        var visible = band.Bind(Visual.IsVisibleProperty, window.GetObservable(Window.IsExtendedIntoWindowDecorationsProperty));
+        panel.Children.Insert(panel.Children.IndexOf(strip) + 1, band);
+
+        label.Text = window.Title;
+        var watch = window.GetObservable(Window.TitleProperty).Subscribe(text => label.Text = text);
+        window.Closed += (_, _) => {
+            height.Dispose();
+            visible.Dispose();
+            watch.Dispose();
+        };
+        return label;
+    }
+
+    static Border? DragStrip(Panel panel) =>
+        panel.Children.OfType<Border>().FirstOrDefault(border =>
+            border is { VerticalAlignment: VerticalAlignment.Top, Height: > 0 });
 
     /// A pane header stands in for the title bar under Classic only; Modern's islands float below their own drag strip.
     public static void BeginHeaderDrag(Visual host, PointerPressedEventArgs e) {

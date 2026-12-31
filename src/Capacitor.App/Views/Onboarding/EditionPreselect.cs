@@ -5,8 +5,7 @@ using Avalonia.VisualTree;
 
 namespace Capacitor.App.Views.Onboarding;
 
-/// The edition card the page leads with: styled as selected through the <c>preselected</c> class and focused once
-/// shown, so Enter takes it.
+/// The edition card the page leads with: focused once shown, so Enter takes it.
 public static class EditionPreselect {
     public static readonly AttachedProperty<bool> IsPreselectedProperty =
         AvaloniaProperty.RegisterAttached<Button, bool>("IsPreselected", typeof(EditionPreselect));
@@ -34,9 +33,11 @@ public static class EditionPreselect {
         card.AttachedToVisualTree += OnAttached;
     }
 
-    // Posted, so the step's template has finished laying out before focus moves.
+    // Posted, so the step's template has finished laying out before focus moves. Enter works on arrival;
+    // the ring shows only for someone who came here by key.
     static void FocusSoon(Button card) =>
         Dispatcher.UIThread.Post(() => {
-            if (GetIsPreselected(card) && card.IsAttachedToVisualTree() && card.IsEffectivelyEnabled) card.Focus();
+            if (GetIsPreselected(card) && card.IsAttachedToVisualTree() && card.IsEffectivelyEnabled)
+                card.Focus(InputModality.ArrivalMethod());
         }, DispatcherPriority.Loaded);
 }
