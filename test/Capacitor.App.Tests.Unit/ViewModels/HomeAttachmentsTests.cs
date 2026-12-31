@@ -674,9 +674,7 @@ public class HomeAttachmentsTests {
 
             vm.ForgetNextWork();
 
-            // Nobody awaits the way back, which reads the saved choices from disk.
-            var started = System.Diagnostics.Stopwatch.StartNew();
-            while (vm.SelectedRepoPath != expected && started.Elapsed < TimeSpan.FromSeconds(5)) await Task.Delay(10);
+            await vm.PicksSettledForTesting.WaitAsync(TimeSpan.FromSeconds(5));
             await Assert.That(vm.SelectedMachine).IsEqualTo("studio");
             await Assert.That(vm.SelectedRepoPath).IsEqualTo(expected);
         });
@@ -704,9 +702,7 @@ public class HomeAttachmentsTests {
             await vm.SelectMachineAsync(local, isLocal: true);
             viewer.SetResult();
 
-            // Nobody awaits the way back.
-            var started = System.Diagnostics.Stopwatch.StartNew();
-            while (vm.SelectedRepoPath == "/repo/task" && started.Elapsed < TimeSpan.FromSeconds(5)) await Task.Delay(10);
+            await vm.PicksSettledForTesting.WaitAsync(TimeSpan.FromSeconds(5));
             await Assert.That(vm.RemoteMachineSelected).IsFalse();
             await Assert.That((vm.SelectedMachine, vm.SelectedRepoPath)).IsEqualTo((local, HomeViewModel.ScratchRepoPath));
         });

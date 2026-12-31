@@ -572,6 +572,9 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
     /// with no task on it to explain it.
     Task _settlingPicks = Task.CompletedTask;
 
+    /// Completes once every pick and undoing begun so far has ended.
+    internal Task PicksSettledForTesting => _settlingPicks;
+
     /// Undoes a pick's own selections, and nothing once the user has made another.
     async Task PutBackAsync(LaunchTarget target, int picks) {
         if (!SelectionsAre(picks)) return;

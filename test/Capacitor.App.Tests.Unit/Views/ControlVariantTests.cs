@@ -484,11 +484,13 @@ public class ControlVariantTests {
                     await Assert.That(blur.IsEffectivelyVisible).IsFalse();
 
                     reducesTransparency = false;
-                    chrome.Apply(DesktopLookAndFeel.Classic, highContrast: true);
-                    window.UpdateLayout();
-                    await Assert.That(window.Classes.Contains(DesktopModernChrome.GlassClass)).IsFalse();
-                    await Assert.That(window.Classes.Contains(DesktopModernChrome.NoGlassClass)).IsTrue();
-                    await Assert.That(blur.IsEffectivelyVisible).IsFalse();
+                    foreach (var look in new[] { DesktopLookAndFeel.Modern, DesktopLookAndFeel.Classic }) {
+                        chrome.Apply(look, highContrast: true);
+                        window.UpdateLayout();
+                        await Assert.That(window.Classes.Contains(DesktopModernChrome.GlassClass)).IsFalse();
+                        await Assert.That(window.Classes.Contains(DesktopModernChrome.NoGlassClass)).IsTrue();
+                        await Assert.That(blur.IsEffectivelyVisible).IsFalse();
+                    }
 
                     chrome.Apply(DesktopLookAndFeel.Modern, highContrast: false);
                     Capacitor.App.Services.ReducedMotion.OverrideForTesting(true);

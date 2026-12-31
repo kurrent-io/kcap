@@ -472,7 +472,10 @@ public class OnboardingViewModelTests {
     public async Task Closing_while_a_step_is_leaving_enters_no_other_step(bool jump) {
         var (currentId, entered) = await AvaloniaSession.DispatchAsync(async () => {
             var gate = new TaskCompletionSource<bool>();
-            var harnesses = new FakeWizardStep(WizardStepId.Harnesses) { CanLeave = (_, _) => gate.Task };
+            var leaving = new TaskCompletionSource();
+            var harnesses = new FakeWizardStep(WizardStepId.Harnesses) {
+                CanLeave = (_, _) => { leaving.TrySetResult(); return gate.Task; },
+            };
             var history = new FakeWizardStep(WizardStepId.Import);
             var vm = new OnboardingViewModel([harnesses, history, new FakeWizardStep(WizardStepId.Done)]);
             await vm.PendingEnterForTesting;
@@ -480,9 +483,10 @@ public class OnboardingViewModelTests {
             var settled = vm.WhenAnyValue(x => x.Navigating).Skip(1).FirstAsync(busy => !busy).ToTask();
             if (jump) vm.TryGoTo(WizardStepId.Import);
             else _ = vm.NextCommand.Execute().ToTask();
+            await leaving.Task.WaitAsync(TimeSpan.FromSeconds(5));
             vm.RequestClose();
             gate.SetResult(true);
-            await settled;
+            await settled.WaitAsync(TimeSpan.FromSeconds(5));
 
             return (vm.Current.Id, history.EnterCount);
         });

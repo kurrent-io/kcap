@@ -2388,7 +2388,7 @@ public class RemoteSessionViewModelTests {
             var hosted = h.Build(Harness.Row(vendor: "claude"));
             await Assert.That(hosted.StopLabel).IsEqualTo("Stop");
             await Assert.That(hosted.RepoLabelText).Contains("on work-mac");
-            await Assert.That(hosted.WindowTitleLabel).DoesNotContain("work-mac");
+            await Assert.That(hosted.WindowTitleLabel).IsEqualTo("No repository");
             await Assert.That(hosted.ShowsTerminalTab).IsTrue();
             await hosted.TeardownAsync();
         });
