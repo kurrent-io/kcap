@@ -6,7 +6,10 @@ namespace Capacitor.Cli.Core.Pages;
 public abstract record PageContentRead {
     PageContentRead() { }
 
-    public sealed record Found(ArtefactDto Page, int Version, string Html) : PageContentRead;
+    public sealed record Found(ArtefactDto Page, int Version, string Html) : PageContentRead {
+        /// The record of the version read; null from a server that does not list it.
+        public ArtefactVersionDto? Published { get; init; }
+    }
     public sealed record NotFound : PageContentRead;
     public sealed record SignedOut : PageContentRead;
     public sealed record Unreachable : PageContentRead;
