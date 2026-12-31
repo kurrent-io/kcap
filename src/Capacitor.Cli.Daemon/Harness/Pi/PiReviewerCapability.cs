@@ -3,10 +3,6 @@ using Capacitor.Cli.Core.Harness;
 
 namespace Capacitor.Cli.Daemon.Harness.Pi;
 
-/// <summary>
-/// Whether this daemon offers Pi as an unattended reviewer. Pure: the platform and both versions are
-/// arguments, so every arm is reachable from any host.
-/// </summary>
 internal static class PiReviewerCapability {
     /// <summary>The lowest <c>pi</c> build on which the launch flags this lane depends on were measured.
     /// A minimum, never an exact version: a newer build needs no re-measurement to stay eligible, and
@@ -18,13 +14,10 @@ internal static class PiReviewerCapability {
     internal const string VerifiedFloor = "0.85.1";
 
     internal static PiReviewerDecision Decide(
-            bool posixHost, bool operatorEnabled, string? installedVersion, string? minimumVersion) {
+            bool operatorEnabled, string? installedVersion, string? minimumVersion) {
         // Consent first and short-circuiting: a wedged pi must never be probed for a feature the
         // operator switched off.
         if (!operatorEnabled) return PiReviewerDecision.Disabled;
-
-        // The launch directory holds the reviewer's transcript and cannot be made owner-only on Windows.
-        if (!posixHost) return PiReviewerDecision.UnsupportedPlatform;
 
         // No discard arm in either switch: a new comparison outcome must be a build error, not an admit.
         var againstVerified = ReviewerVersionAffirmations.Decide(installedVersion, VerifiedFloor) switch {
@@ -53,10 +46,6 @@ internal static class PiReviewerCapability {
                 "pi_reviewer_disabled: this daemon has explicitly disabled unattended Pi reviews. Unset "
               + "KCAP_PI_UNATTENDED_REVIEWER in the daemon's environment (not on the server) to restore the "
               + "default, which is enabled — or set it to 1.",
-
-            PiReviewerDecision.UnsupportedPlatform =>
-                "pi_reviewer_unsupported_platform: the per-launch directory holds the reviewer's transcript "
-              + "and cannot be created owner-only on Windows.",
 
             PiReviewerDecision.VersionUnresolved =>
                 $"pi_reviewer_version_unresolved: the version of '{binaryPath}' could not be determined. "
