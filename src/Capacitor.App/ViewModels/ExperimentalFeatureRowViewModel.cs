@@ -15,6 +15,7 @@ public sealed class ExperimentalFeatureRowViewModel : ReactiveObject {
     bool _hasStatus;
     DaemonStatusDto? _status;
     bool _canChange;
+    bool _writable;
     bool _changedHere;
 
     internal ExperimentalFeature Feature { get; }
@@ -23,7 +24,7 @@ public sealed class ExperimentalFeatureRowViewModel : ReactiveObject {
         Feature = feature;
         _enabled = enabled;
         _save = save;
-        _canChange = canChange;
+        _writable = canChange;
         Recompute();
     }
 
@@ -87,7 +88,7 @@ public sealed class ExperimentalFeatureRowViewModel : ReactiveObject {
     /// Takes the saved value without saving it back.
     /// <param name="enabled">What the switch takes effect as, the feature's default when <paramref name="set"/> is false.</param>
     internal void Load(bool enabled, bool set, bool canChange) {
-        CanChange = canChange;
+        _writable = canChange;
         // Reading back this row's own save is no news; a different value was set elsewhere.
         if (enabled != _enabled) _changedHere = false;
         _set = set;
@@ -95,6 +96,19 @@ public sealed class ExperimentalFeatureRowViewModel : ReactiveObject {
     }
 
     void Recompute() {
+        if (Feature == ExperimentalFeatures.CodexMxc) {
+            var report = _status?.Experimental?.FirstOrDefault(f => f.Id == Id);
+            var unavailable = !_hasStatus ? "Checking Windows and Codex support…"
+                : !_daemonRunning ? "Connect to the daemon to check MXC support."
+                : report is null ? "Update the kcap daemon to check MXC support."
+                : report.Reason;
+            // Keep a saved opt-in reversible after a downgrade or loss of the daemon.
+            CanChange = _writable && (_enabled || unavailable is null);
+            StatusText = unavailable ?? "";
+            StatusIsWarning = _enabled && unavailable is not null && _hasStatus;
+            return;
+        }
+        CanChange = _writable;
         // The daemon reports nothing for an app-only feature, so the switch alone is its state.
         if (!_hasStatus || Feature.DesktopAppOnly) {
             StatusText = "";

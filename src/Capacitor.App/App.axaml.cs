@@ -2241,7 +2241,7 @@ public partial class App : Application {
                     ? NewIntelligenceSettings(settings, service.DaemonName, upgrade, search)
                     : null,
                 AppExperimental = new ExperimentalSettingsViewModel(new ExperimentalSettingsStore(_config), settings.ProfileName, service,
-                    ExperimentalFeatures.All.Where(f => ExperimentalSettingsStore.IsAppWide(f.Id)).ToList(),
+                    ExperimentalFeatures.All.Where(f => ExperimentalSettingsStore.IsAppWide(f.Id) || f == ExperimentalFeatures.CodexMxc).ToList(),
                     saved: () => _experimentalSaved.OnNext(Unit.Default), usage: _usage),
                 About = new AboutSettingsViewModel(service, SettingsCli(settings, service.DaemonName).Cli.VersionAsync, _localStack,
                     _updates?.MenuItem, _updates is not null ? RunUpdateMenuActionAsync : null,

@@ -2,6 +2,8 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Text.Json.Nodes;
+using Capacitor.Cli.Core;
+using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Core.Accounts;
 using Capacitor.Cli.Core.Accounts.Readings;
 using Capacitor.Cli.Core.Harness;
@@ -89,6 +91,39 @@ public class CodexHostedAgentRuntimeFactoryTests {
             Version                     = "0.146.0",
             Home                        = Home,
         };
+    }
+
+    [Test]
+    [Arguments("0.180.0", "0.179.0", true)]
+    [Arguments("0.179.0", "0.180.0", true)]
+    [Arguments("0.180.0", "0.181.0", false)]
+    public async Task Crossing_the_MXC_floor_refreshes_Windows_status_without_switching_transport(
+            string committed, string installed, bool crossed) {
+        var refreshes = new List<string>();
+        var factory = new CodexHostedAgentRuntimeFactory(
+            NewLauncher(), new RecordingPtyFactory(), ConfigWith(true, committed), NullLoggerFactory.Instance, TimeProvider.System,
+            refreshCapabilities: refreshes.Add, installedVersion: () => installed);
+
+        var route = factory.Route(Ctx(isReviewFlow: false, Home.PathTo("routing")));
+        await Assert.That(route.AppServer).IsTrue();
+        await Assert.That(refreshes.Count).IsEqualTo(OperatingSystem.IsWindows() && crossed ? 1 : 0);
+    }
+
+    [Test]
+    public async Task Interactive_resume_keeps_the_thread_id_and_omits_MXC_at_launch() {
+        var config = new DaemonConfig {
+            ConfigRoot = new ConfigRoot(Home.PathTo("resume-config"), ManagedSource.None),
+            Profiles = new ProfileContext(new(null, "default", null, null), new ProfileConfig()),
+        };
+        await new ExperimentalSettingsStore(config.ConfigRoot).SetAsync("default", ExperimentalFeatures.CodexMxc.Id, true, CancellationToken.None);
+        var launcher = new CodexLauncher(config, TestHarnesses.Under(Home), NullLogger<CodexLauncher>.Instance);
+        var fresh = Ctx(false, Home.PathTo("interactive"));
+        var resumed = CodexHostedAgentRuntimeFactory.BuildLauncherContext(fresh with { ResumeSessionId = "thread-1" });
+        await Assert.That(resumed.ResumeSessionId).IsEqualTo("thread-1");
+        var args = launcher.BuildAppServerLaunchArgs(resumed, "0.180.0", mxcHostAvailable: true);
+        await Assert.That(args.SequenceEqual(["--disable", "apps"])).IsTrue();
+        var newArgs = launcher.BuildAppServerLaunchArgs(CodexHostedAgentRuntimeFactory.BuildLauncherContext(fresh), "0.180.0", mxcHostAvailable: true);
+        await Assert.That(newArgs.Contains("windows.sandbox=\"mxc\"")).IsEqualTo(OperatingSystem.IsWindows());
     }
 
     CodexHostedAgentRuntimeFactory Factory(

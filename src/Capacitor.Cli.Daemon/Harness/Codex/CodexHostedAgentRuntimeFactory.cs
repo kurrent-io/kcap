@@ -140,7 +140,10 @@ internal sealed class CodexHostedAgentRuntimeFactory : IHostedAgentRuntimeFactor
     /// only as fresh as the last capability refresh. Below the floor the launch is refused, never moved
     /// to PTY, which the server would refuse at registration, and the daemon is asked to re-advertise.
     /// </summary>
-    internal CodexRoute Route(RuntimeStartContext ctx) {
+    internal CodexRoute Route(RuntimeStartContext ctx) => RouteWithVersion(ctx, out _);
+
+    CodexRoute RouteWithVersion(RuntimeStartContext ctx, out string? version) {
+        version = null;
         var pinned = Recognised(ctx.RequestedTransport) ?? Recognised(ctx.ExpectedRuntimeTransport);
         var appServer = pinned switch {
             CodexTransportDecision.Pty       => false,
@@ -149,8 +152,13 @@ internal sealed class CodexHostedAgentRuntimeFactory : IHostedAgentRuntimeFactor
         };
         if (!appServer) return new(AppServer: false, Refusal: null);
 
-        var version = _installedVersion();
-        if (CodexTransportDecision.MeetsFloor(version)) return new(AppServer: true, Refusal: null);
+        version = _installedVersion();
+        if (CodexTransportDecision.MeetsFloor(version)) {
+            if (OperatingSystem.IsWindows() && _config.CodexResolution is { Probed: true } committed
+                && CodexMxc.SupportsVersion(version) != CodexMxc.SupportsVersion(committed.CliVersion))
+                _refreshCapabilities?.Invoke("the installed Codex changed MXC support");
+            return new(AppServer: true, Refusal: null);
+        }
 
         _refreshCapabilities?.Invoke("the installed Codex is below the app-server floor");
         return new(AppServer: false, Refusal:
@@ -168,7 +176,7 @@ internal sealed class CodexHostedAgentRuntimeFactory : IHostedAgentRuntimeFactor
         runtimeTransport == CodexTransportDecision.Pty && _pty.ResumesIdleWithoutPrompt(runtimeTransport);
 
     public Task<HostedRuntimeStart> StartAsync(RuntimeStartContext ctx, CancellationToken ct) {
-        var route = Route(ctx);
+        var route = RouteWithVersion(ctx, out var version);
         if (route.Refusal is { } refusal)
             return Task.FromException<HostedRuntimeStart>(new InvalidOperationException(refusal));
 
@@ -177,10 +185,10 @@ internal sealed class CodexHostedAgentRuntimeFactory : IHostedAgentRuntimeFactor
             return Task.FromException<HostedRuntimeStart>(
                 new InvalidOperationException("codex: a reviewer resume requires the app-server route; refusing to start a PTY session."));
 
-        return route.AppServer ? StartAppServerAsync(ctx, ct) : _pty.StartAsync(ctx, ct);
+        return route.AppServer ? StartAppServerAsync(ctx, version, ct) : _pty.StartAsync(ctx, ct);
     }
 
-    async Task<HostedRuntimeStart> StartAppServerAsync(RuntimeStartContext ctx, CancellationToken ct) {
+    async Task<HostedRuntimeStart> StartAppServerAsync(RuntimeStartContext ctx, string? version, CancellationToken ct) {
         var launcherCtx = BuildLauncherContext(ctx);
 
         // Fail-closed hooks preflight + TrustWorktree config, exactly as the PTY path — a missing
@@ -191,7 +199,7 @@ internal sealed class CodexHostedAgentRuntimeFactory : IHostedAgentRuntimeFactor
         finally { if (owned) WorktreeManager.RecordDaemonBaseline(launcherCtx.Worktree.Path, before); }
 
         var (sandbox, approval) = CodexPosturePolicy.Resolve(ctx.Work, ctx.IsReviewFlow, ctx.CodexPosture);
-        var appServerArgs = _launcher.BuildAppServerLaunchArgs(launcherCtx);
+        var appServerArgs = _launcher.BuildAppServerLaunchArgs(launcherCtx, version);
 
         // The app-server path is envelope-sourced: the daemon emits the transcript and defers the first
         // turn behind a source claim, guard-1 stands the rollout watcher down (the marker), and guard-2
@@ -250,7 +258,7 @@ internal sealed class CodexHostedAgentRuntimeFactory : IHostedAgentRuntimeFactor
         return new HostedRuntimeStart(runtime, McpConfigPath: null, Transcript: runtime);
     }
 
-    static LauncherContext BuildLauncherContext(RuntimeStartContext ctx) => new(
+    internal static LauncherContext BuildLauncherContext(RuntimeStartContext ctx) => new(
         AgentId:        ctx.AgentId,
         SourceRepoPath: ctx.SourceRepoPath,
         Worktree:       ctx.Worktree,
@@ -268,6 +276,7 @@ internal sealed class CodexHostedAgentRuntimeFactory : IHostedAgentRuntimeFactor
         McpAllowlist = ctx.McpAllowlist,
         Work         = ctx.Work,
         CodexPosture = ctx.CodexPosture,
+        ResumeSessionId = ctx.ResumeSessionId,
     };
 
     internal static Dictionary<string, string> BuildEnv(RuntimeStartContext ctx, bool emitEnvelopeTranscript) {

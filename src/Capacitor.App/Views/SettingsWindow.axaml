@@ -551,7 +551,7 @@
                         <StackPanel Classes="settingsHeader">
                             <TextBlock Classes="kcapTitle" Text="Experimental" />
                             <TextBlock Classes="kcapSubtitle" TextWrapping="Wrap"
-                                       Text="Try desktop app features that are still in development. Changes apply to the app for every profile." />
+                                       Text="Try desktop app features that are still in development. Settings apply to all profiles unless stated otherwise." />
                         </StackPanel>
 
                         <Border Classes="settingsNotice"
@@ -569,8 +569,9 @@
                                             <Grid Classes="settingsRow" ColumnDefinitions="*,Auto">
                                                 <StackPanel Classes="settingsRowText">
                                                     <TextBlock Classes="kcapLabel" Text="{Binding DisplayName}" />
-                                                    <!-- The daemon reports nothing for a desktop-only feature, so its switch is its whole state. -->
                                                     <TextBlock Classes="kcapHint" TextWrapping="Wrap" Text="{Binding Description}" />
+                                                    <TextBlock Classes="kcapHint" TextWrapping="Wrap" Text="{Binding StatusText}"
+                                                               IsVisible="{Binding StatusText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
                                                 </StackPanel>
                                                 <views:KcapToggleSwitch Grid.Column="1" Classes="kcapSwitch" VerticalAlignment="Center"
                                                                         AutomationProperties.Name="{Binding DisplayName}"

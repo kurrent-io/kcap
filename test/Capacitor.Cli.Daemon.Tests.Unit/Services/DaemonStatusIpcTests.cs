@@ -66,13 +66,13 @@ public class DaemonStatusIpcTests {
 
     /// <summary>No server or socket, for the tests that drive <see cref="DaemonStatusIpc"/> directly.</summary>
     OrchestratorFixture BuildBareStatusIpc(string name) {
-        var fx = new OrchestratorFixture(Config, Home, name, notifyOrchestrator: true, notifyConnection: true);
+        var fx = new OrchestratorFixture(Config, Home, name, notifyOrchestrator: true, notifyConnection: true, setConfigRoot: true);
         fx.StatusIpc.Debounce = TimeSpan.FromMilliseconds(1);
         return fx;
     }
 
     Task RunAsync(string daemonName, Func<OrchestratorFixture, CancellationToken, Task> body) {
-        var fx = new OrchestratorFixture(Config, Home, daemonName, notifyOrchestrator: true, notifyConnection: true);
+        var fx = new OrchestratorFixture(Config, Home, daemonName, notifyOrchestrator: true, notifyConnection: true, setConfigRoot: true);
         fx.StatusIpc.Debounce = TimeSpan.FromMilliseconds(25);
         return fx.ServeAsync(body);
     }
@@ -287,6 +287,44 @@ public class DaemonStatusIpcTests {
     }
 
     [Test]
+    public async Task Mxc_status_uses_committed_settings_and_checks_transport_host_and_version() {
+        var config = new DaemonConfig { CodexResolution = new(3, false, "0.180.0", true, null, ByDefault: true) { MxcEnabled = true } };
+        var features = DaemonStatusIpc.ExperimentalForStatus(config, mxcHostAvailable: true);
+        if (!OperatingSystem.IsWindows()) {
+            await Assert.That(features.Any(f => f.Id == "codex-mxc")).IsFalse();
+            return;
+        }
+        ExperimentalFeatureStatusDto Mxc(bool host = true) =>
+            DaemonStatusIpc.ExperimentalForStatus(config, host).Single(f => f.Id == "codex-mxc");
+
+        await Assert.That(Mxc().Active).IsFalse();
+        await Assert.That(Mxc().ServerAcknowledged).IsFalse();
+        await Assert.That(Mxc().Reason).Contains("Waiting");
+        config.CodexRegistrationFailed(config.CodexResolution);
+        await Assert.That(Mxc().Active).IsFalse();
+        await Assert.That(Mxc().RegistrationFailed).IsTrue();
+        await Assert.That(Mxc().Reason).Contains("failed");
+
+        config.AcknowledgeCodex(config.CodexResolution);
+        await Assert.That(Mxc()).IsEqualTo(new ExperimentalFeatureStatusDto("codex-mxc", true, true, 3, true, null, false, ResolvedOn: true));
+        config.CodexResolution = config.CodexResolution with { Generation = 4 };
+        await Assert.That(Mxc().ServerAcknowledged).IsFalse();
+        await Assert.That(Mxc().Active).IsTrue();
+        await Assert.That(Mxc().Reason).IsNull();
+        await Assert.That(Mxc(false).Reason).Contains("Windows");
+        await Assert.That(Mxc(false).Active).IsFalse();
+        config.CodexResolution = config.CodexResolution with { CliVersion = "0.179.0" };
+        await Assert.That(Mxc().Reason).Contains("0.180.0");
+        await Assert.That(Mxc().Active).IsFalse();
+        config.CodexResolution = new(5, false, null, false, null) { MxcEnabled = true };
+        await Assert.That(Mxc().Reason).Contains("app-server");
+        await Assert.That(Mxc().Active).IsFalse();
+        config.CodexResolution = new(6, true, "0.180.0", true, null);
+        config.AcknowledgeCodex(config.CodexResolution);
+        await Assert.That(Mxc()).IsEqualTo(new ExperimentalFeatureStatusDto("codex-mxc", false, false, 6, true, null, false, ResolvedOn: false));
+    }
+
+    [Test]
     public async Task Snapshot_reports_the_committed_codex_resolution() {
         await using var fx = BuildBareStatusIpc("status-ipc-experimental");
         var statusIpc = fx.StatusIpc;
@@ -296,13 +334,13 @@ public class DaemonStatusIpcTests {
 
         var dto = JsonSerializer.Deserialize(statusIpc.Snapshot(), StatusIpcJsonContext.Default.DaemonStatusDto)!;
 
-        await Assert.That(dto.Experimental!.Single()).IsEqualTo(
+        await Assert.That(dto.Experimental!.Single(f => f.Id == "codex-app-server")).IsEqualTo(
             new ExperimentalFeatureStatusDto("codex-app-server", true, true, 4, false, "the server has not been told yet", false, ResolvedOn: true));
 
         config.CodexRegistrationFailed(config.CodexResolution);
         dto = JsonSerializer.Deserialize(statusIpc.Snapshot(), StatusIpcJsonContext.Default.DaemonStatusDto)!;
 
-        await Assert.That(dto.Experimental!.Single()).IsEqualTo(
+        await Assert.That(dto.Experimental!.Single(f => f.Id == "codex-app-server")).IsEqualTo(
             new ExperimentalFeatureStatusDto("codex-app-server", true, true, 4, false, "the server has not been told yet", true, ResolvedOn: true));
 
         config.CodexResolution = new(5, true, "0.100.0", false, "Codex is too old");
@@ -310,20 +348,20 @@ public class DaemonStatusIpcTests {
 
         dto = JsonSerializer.Deserialize(statusIpc.Snapshot(), StatusIpcJsonContext.Default.DaemonStatusDto)!;
 
-        await Assert.That(dto.Experimental!.Single()).IsEqualTo(
+        await Assert.That(dto.Experimental!.Single(f => f.Id == "codex-app-server")).IsEqualTo(
             new ExperimentalFeatureStatusDto("codex-app-server", true, false, 5, true, "Codex is too old", false, ResolvedOn: true));
 
         config.CodexResolution = config.AcknowledgedCodexResolution = new(6, false, "0.100.0", false, "Codex is too old", ByDefault: true);
         dto = JsonSerializer.Deserialize(statusIpc.Snapshot(), StatusIpcJsonContext.Default.DaemonStatusDto)!;
 
-        await Assert.That(dto.Experimental!.Single()).IsEqualTo(
+        await Assert.That(dto.Experimental!.Single(f => f.Id == "codex-app-server")).IsEqualTo(
             new ExperimentalFeatureStatusDto("codex-app-server", false, false, 6, true, "Codex is too old", false, ResolvedOn: true));
 
         config.CodexResolution = config.AcknowledgedCodexResolution = new(7, false, null, false, null);
         config.ExperimentalSettingsProblem = "experimental.json is not valid JSON";
         dto = JsonSerializer.Deserialize(statusIpc.Snapshot(), StatusIpcJsonContext.Default.DaemonStatusDto)!;
 
-        await Assert.That(dto.Experimental!.Single().Reason).IsEqualTo("experimental.json is not valid JSON");
+        await Assert.That(dto.Experimental!.Single(f => f.Id == "codex-app-server").Reason).IsEqualTo("experimental.json is not valid JSON");
     }
 
     [Test]
