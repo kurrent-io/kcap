@@ -16,6 +16,10 @@ public sealed partial class CreatedPullRequestEvidence(int capacity = 16) {
     readonly List<string>                _order   = [];
     readonly List<FoundPullRequest>      _found   = [];
 
+    readonly Dictionary<string, DateTimeOffset>             _running = new(StringComparer.Ordinal);
+    readonly List<(DateTimeOffset From, DateTimeOffset To)> _ran     = [];
+    readonly HashSet<string>                                _named   = new(StringComparer.OrdinalIgnoreCase);
+
     /// <summary>Whether a call still waits for its result; an adapter can skip parsing results until one does.</summary>
     public bool HasPending => _pending.Count > 0;
 
@@ -60,6 +64,32 @@ public sealed partial class CreatedPullRequestEvidence(int capacity = 16) {
     /// <summary>A PR the harness itself records as created.</summary>
     public void Created(CreatedPullRequest pr, string? callId) => _found.Add(new(pr, callId));
 
+    /// <summary>Whether a command <see cref="CreateStarted"/> saw has not ended yet.</summary>
+    public bool HasRunningCreate => _running.Count > 0;
+
+    /// <summary>Whether any command that may have created a PR has run, without which a named PR is ignored.</summary>
+    public bool RanCreate => _ran.Count > 0;
+
+    /// <summary>A command that mentions <c>gh pr create</c> anywhere, however it hides the output.</summary>
+    public void CreateStarted(string callId, DateTimeOffset at) => _running[callId] = at;
+
+    public void CreateEnded(string callId, DateTimeOffset at) {
+        if (_running.Remove(callId, out var from)) _ran.Add((from, at));
+    }
+
+    /// <summary>Whether <paramref name="created"/> falls while one of those commands ran.</summary>
+    public bool RanCreateAt(DateTimeOffset created, TimeSpan slack) => _ran.Exists(r => created >= r.From - slack && created <= r.To + slack);
+
+    /// <summary>The PR URLs in an agent's reply. Each is found once: a PR that already existed when first named cannot
+    /// be the work of a later command.</summary>
+    public void Named(string reply, DateTimeOffset at) {
+        if (!RanCreate) return;
+
+        foreach (Match match in NamedPullRequestUrl().Matches(reply)) {
+            if (_named.Add(match.Value) && ToPullRequest(match) is { } pr) _found.Add(new(pr with { UnconfirmedAt = at, NamedInReply = true }, null));
+        }
+    }
+
     /// <summary>The PRs found since the last call.</summary>
     public IReadOnlyList<FoundPullRequest> Drain() {
         if (_found.Count == 0) return [];
@@ -83,12 +113,19 @@ public sealed partial class CreatedPullRequestEvidence(int capacity = 16) {
         var span = output.AsSpan().TrimEnd();
         var line = span[(span.LastIndexOf('\n') + 1)..].Trim();
 
-        var match = PullRequestUrl().Match(line.ToString());
-        if (!match.Success || !int.TryParse(match.Groups["number"].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var number)) return null;
-
-        return new(match.Groups["owner"].Value, match.Groups["repo"].Value, number, match.Value);
+        return PullRequestUrl().Match(line.ToString()) is { Success: true } match ? ToPullRequest(match) : null;
     }
 
-    [GeneratedRegex(@"^https://github\.com/(?<owner>[A-Za-z0-9][A-Za-z0-9-]*)/(?<repo>[A-Za-z0-9._-]+)/pull/(?<number>[1-9][0-9]*)$", RegexOptions.IgnoreCase)]
+    static CreatedPullRequest? ToPullRequest(Match match) =>
+        int.TryParse(match.Groups["number"].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var number)
+            ? new(match.Groups["owner"].Value, match.Groups["repo"].Value, number, match.Value)
+            : null;
+
+    const string UrlPattern = @"https://github\.com/(?<owner>[A-Za-z0-9][A-Za-z0-9-]*)/(?<repo>[A-Za-z0-9._-]+)/pull/(?<number>[1-9][0-9]*)";
+
+    [GeneratedRegex("^" + UrlPattern + "$", RegexOptions.IgnoreCase)]
     private static partial Regex PullRequestUrl();
+
+    [GeneratedRegex(UrlPattern + @"\b", RegexOptions.IgnoreCase)]
+    private static partial Regex NamedPullRequestUrl();
 }

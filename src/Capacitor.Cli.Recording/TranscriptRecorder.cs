@@ -818,6 +818,7 @@ public sealed class TranscriptRecorder(
 
         foreach (var (pr, callId) in state.CreatedPullRequestEvidence.Drain()) {
             if (state.LinkedPullRequests.Contains((pr.Owner, pr.RepoName, pr.Number)) || state.PendingCreatedPullRequests.Contains(pr)) continue;
+            if (pr.NamedInReply && state.PendingCreatedPullRequests.Exists(p => (p.Owner, p.RepoName, p.Number) == (pr.Owner, pr.RepoName, pr.Number))) continue;
 
             state.PendingCreatedPullRequests.Add(pr);
             log?.Invoke($"Created PR found: {pr.Url} ({vendor}{(callId is null ? "" : $" call {callId}")}{(pr.UnconfirmedAt is null ? "" : ", unconfirmed")})");

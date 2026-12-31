@@ -10,6 +10,8 @@ namespace Capacitor.Cli.Core.Harness.Claude;
 /// <c>gitOperation</c> annotation Claude Code puts on a tool result. It holds whichever checkout
 /// the PR came from — a `gh pr create --repo` run anywhere, a subagent's worktree, one of several
 /// branches in a shared worktree — none of which a probe of a checked-out branch can see.
+/// A command that hides gh's output gets no annotation, or one for a single PR of several, so the PRs
+/// the agent's reply names after it are reported too, for GitHub's creation time to confirm.
 /// </summary>
 public sealed class ClaudeCreatedPullRequestAdapter : ICreatedPullRequestAdapter {
     public static ClaudeCreatedPullRequestAdapter Instance { get; } = new();
@@ -18,6 +20,43 @@ public sealed class ClaudeCreatedPullRequestAdapter : ICreatedPullRequestAdapter
 
     public void Observe(string line, CreatedPullRequestEvidence evidence) {
         if (FromLine(line) is { } pr) evidence.Created(pr, null);
+
+        ObserveCommandsAndReplies(line, evidence);
+    }
+
+    static void ObserveCommandsAndReplies(string line, CreatedPullRequestEvidence evidence) {
+        var call   = line.Contains("gh pr create", StringComparison.Ordinal);
+        var result = evidence.HasRunningCreate && line.Contains("\"tool_result\"", StringComparison.Ordinal);
+        var reply  = evidence.RanCreate && line.Contains("/pull/", StringComparison.Ordinal);
+        if (!call && !result && !reply) return;
+
+        try {
+            using var doc = JsonDocument.Parse(line);
+
+            var type = doc.RootElement.Str("type");
+            if (type is not ("assistant" or "user")
+             || doc.RootElement.Obj("message")?.Arr("content") is not { } content
+             || !DateTimeOffset.TryParse(doc.RootElement.Str("timestamp"), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var at)) {
+                return;
+            }
+
+            foreach (var block in content.EnumerateArray()) {
+                switch (type, block.Str("type")) {
+                    case ("assistant", "tool_use") when block.Str("name") == "Bash" && block.Str("id") is { } id
+                                                     && block.Obj("input")?.Str("command")?.Contains("gh pr create", StringComparison.Ordinal) == true:
+                        evidence.CreateStarted(id, at);
+                        break;
+                    case ("user", "tool_result") when block.Str("tool_use_id") is { } id:
+                        evidence.CreateEnded(id, at);
+                        break;
+                    case ("assistant", "text") when block.Str("text") is { } text:
+                        evidence.Named(text, at);
+                        break;
+                }
+            }
+        } catch (JsonException) {
+            // fail-open: an unreadable line links nothing
+        }
     }
 
     public static CreatedPullRequest? FromLine(string jsonlLine) {
