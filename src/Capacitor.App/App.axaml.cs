@@ -38,6 +38,10 @@ using Capacitor.App.ViewModels;
 using Capacitor.App.ViewModels.Inbox;
 using Capacitor.App.ViewModels.NextWork;
 using Capacitor.App.ViewModels.Onboarding;
+using Capacitor.App.ViewModels.Pages;
+using Capacitor.App.ViewModels.Pages.SessionsPage;
+using Capacitor.App.ViewModels.Pages.WorkItemPage;
+using Capacitor.App.ViewModels.Pages.WorkItemsPage;
 using ReactiveUI.Reactive;
 using Capacitor.App.Views;
 using Capacitor.App.Views.Inbox;
@@ -1291,6 +1295,9 @@ public partial class App : Application {
         var quitDaemonStop = new QuitDaemonStop(lane, lifecycleCli, service.DaemonName, daemonExit.Read,
             new AgentResumeCheck(_daemonStore, service.DaemonName, service.Status, _time, service.Snapshots), _time);
         lifecycle.RestartExpected = () => quitDaemonStop.HoldsRecovery || expectedRestart.Expected;
+        expectedRestart.QuitHoldsRecovery = () => quitDaemonStop.HoldsRecovery;
+        lifecycle.RunUpdateStart = (request, ct) => lane.RunUpdateStartAsync(request, expectedRestart, ct);
+        lifecycle.CheckUpdateTask = () => OperatingSystem.IsWindows() && expectedRestart.WaitingOnlyForUpdate;
         lifecycle.Start();
         _lifecycle = lifecycle;
         _ = MutationRequestFactory.TryBuild(MutationVerb.Repoint, ValidProfileName(profiles?.Resolution), profiles?.Resolution.ServerUrl,
@@ -1571,6 +1578,34 @@ public partial class App : Application {
                 ? new ChatReadingPositions(_appState, RailPreferencesStore.ProfileKey(ServerIdentity.Canonicalize(readingServer) ?? readingServer, readingProfile),
                     ChatReadingPositions.Readers(profiles.Resolution.SendsNoBearer, readingSubject))
                 : null;
+        string? signedInAs = null;
+        appSubject.Subscribe(subject => signedInAs = subject);
+        // The daemon renames as its own account, so it must be the app's account on the app's server.
+        var localRenameReady = false;
+        Observable.CombineLatest(
+                service.Status.Select(s => s.State == AttachState.Connected && s.Capabilities?.Contains(RenameWire.Capability) == true),
+                directory.LocalDaemonOnAppServer,
+                service.Snapshots.Select(s => s.Daemon.UserSubject).StartWith((string?)null),
+                appSubject,
+                (capable, onAppServer, daemonSubject, viewer) => capable && onAppServer && viewer is not null && daemonSubject == viewer)
+            .Subscribe(ready => localRenameReady = ready);
+        // The server re-checks ownership; this only avoids offering a rename it would refuse.
+        bool CanRenameSession(AgentRow row) => row.Origin switch {
+            AgentOrigin.Local => localRenameReady,
+            AgentOrigin.Server => row.OwnerIsViewer == true || (signedInAs is not null && row.OwnerUserId == signedInAs),
+            AgentOrigin.Remote => signedInAs is not null && row.OwnerUserId == signedInAs,
+            _ => false,
+        };
+        // A live local agent renames through its daemon, whose title loop would otherwise put the old title back.
+        async Task<SessionRenameResult> RenameSessionAsync(AgentRow row, string title, CancellationToken ct) {
+            if (row.Origin == AgentOrigin.Local) {
+                var ack = await ops.RenameSessionAsync(new SessionRenameDto(row.Id, title, signedInAs), ct);
+                return new SessionRenameResult(ack.Ok, ack.Title, ack.Ok ? null : ack.Reason);
+            }
+            var result = await remoteAgents.RenameAsync(row.Id, row.SessionId!, title, ct);
+            if (result.Applied) sessions.ApplyRename(row.SessionId!, result.Title is { Length: > 0 } shown ? shown : title);
+            return result;
+        }
         var commands = new SessionRunActivity((key, report, ended, handoff) =>
             new SessionRunMonitor(key, report, ended, service, directory, sessionAccess, readEvents, serverLane, _time, handoff));
         _commands = commands;
@@ -1588,7 +1623,6 @@ public partial class App : Application {
         // Desktop-only switches used to be saved per profile; the profile the app opened on sets them for all.
         if (profiles?.Resolution.ProfileName is { Length: > 0 } openedProfile) _ = AdoptAppWideExperimentsAsync(openedProfile);
         WatchDesktopExperiment(ExperimentalFeatures.ChatTurnNavigator, profiles?.Resolution.ProfileName, ChatTabView.TurnNavigatorResource);
-        var inAppPages = new ExperimentalSwitch(new ExperimentalSettingsStore(_config), profiles?.Resolution.ProfileName, ExperimentalFeatures.InAppPages);
         var launcherNextWork = new ExperimentalSwitch(new ExperimentalSettingsStore(_config), profiles?.Resolution.ProfileName, ExperimentalFeatures.LauncherNextWork);
         var simplifiedSidebar = new ExperimentalSwitch(new ExperimentalSettingsStore(_config), profiles?.Resolution.ProfileName, ExperimentalFeatures.SimplifiedSidebar);
         var drafts = new ComposerDrafts();
@@ -1606,6 +1640,9 @@ public partial class App : Application {
         var pickers = new ComposerPickers(
             new FileCatalog(new ProcessRunner(_time), _userHome, _shutdown.Token),
             new CommandCatalog(ops, shownService.Status, new HarnessCommandProbes(_userHome, _time, _shutdown.Token), _shutdown.Token));
+        var workItems = sessionHttp is null || profiles is null || string.IsNullOrEmpty(profiles.Resolution.ServerUrl)
+            ? null : new WorkItemPageApi(sessionHttp, profiles);
+        Action<string>? openWorkItem = workItems is null ? null : id => OpenWindow()?.OpenWorkItemCommand.Execute(id).Subscribe();
         // The shown status: a planned restart must read as one in the workspace too, not as a dead daemon.
         WorkspaceViewModel BuildWorkspace(string agentId) => new(
             agentId, shownService, actions, attachFactory, () => XtermTerminalSurface.ForLocalPane(PtyDumpPath), _time, workspaceOpener, permissions,
@@ -1616,12 +1653,12 @@ public partial class App : Application {
             commands: commands, drafts: drafts, finds: finds, inputSending: attention.ReplySending,
             resumeLedger: id => ResumeLedgerStore.For(_daemonStore, service.DaemonName).TryRead(id),
             pullRequestSnapshots: pullRequestSnapshots, transcripts: transcripts,
-            pullRequestLinksChanged: pullRequestTones.Refresh, readings: readings, senders: senders,
+            pullRequestLinksChanged: pullRequestTones.Refresh, pullRequestRevealed: pullRequestTones.Observe, readings: readings, senders: senders,
             appSubject: appSubject, notifier: notifier, serverLane: serverLane.Status, workContextLayout: workContextLayout,
             handoffOutcomes: handoffOutcomes, pageContent: planArtifacts, pageLinks: pageLinks, webView: webView,
             pickers: pickers,
-            inAppPages: () => inAppPages.IsOn, models: sessionModels, wakeUps: pendingWakeUps, chatMarks: ChatMarksIfOn(), readingPositions: readingPositions,
-            usage: _usage);
+            models: sessionModels, workItems: workItems, openWorkItem: openWorkItem, wakeUps: pendingWakeUps, chatMarks: ChatMarksIfOn(),
+            readingPositions: readingPositions, usage: _usage);
         // The origin lookup below and this call are two reads of a cache the directory's own
         // background recompute mutates, so the row can be gone by the time this runs: no row, no
         // host, and the click opens nothing.
@@ -1631,13 +1668,13 @@ public partial class App : Application {
                     () => new XtermTerminalSurface(80, 24, PtyDumpPath), planArtifacts, commands,
                     pullRequests: readers, requestSignIn: requestSignIn, linkGitHub: linkGitHub,
                     signInCompleted: serverClients.SignInCompleted, plans: plans, drafts: drafts, finds: finds, inputSending: attention.ReplySending,
-                    pullRequestSnapshots: pullRequestSnapshots, pullRequestLinksChanged: pullRequestTones.Refresh, readSubagent: readSubagent, transcripts: remoteTranscripts,
+                    pullRequestSnapshots: pullRequestSnapshots, pullRequestLinksChanged: pullRequestTones.Refresh, pullRequestRevealed: pullRequestTones.Observe, readSubagent: readSubagent, transcripts: remoteTranscripts,
                     readings: readings, senders: senders, remoteAgents: remoteAgents, notifier: notifier, appSubject: appSubject,
                     serverSessions: sessions, workContextLayout: workContextLayout, localMachine: localMachine, handoffOutcomes: handoffOutcomes,
                     heldMessages: heldMessages, pageContent: planArtifacts, pageLinks: pageLinks, webView: webView,
-                    inAppPages: () => inAppPages.IsOn, retryConnection: () => serverLane.RestartAsync(), localServer: localServer,
+                    retryConnection: () => serverLane.RestartAsync(), localServer: localServer,
                     uploader: uploader, models: sessionModels, wakeUps: pendingWakeUps, chatMarks: ChatMarksIfOn(), promptImages: promptImages, readingPositions: readingPositions,
-                    usage: _usage)
+                    usage: _usage, workItems: workItems, openWorkItem: openWorkItem)
                 : null;
         // One for the app's life: a failed hand-off's draft outlives the composer that sent it.
         var handoffDrafts = new HandoffDrafts(serverLane.LaunchFailures, directory, _time);
@@ -1670,13 +1707,13 @@ public partial class App : Application {
                     surfaceFactory: null, planArtifacts, commands,
                     pullRequests: readers, requestSignIn: requestSignIn, linkGitHub: linkGitHub,
                     signInCompleted: serverClients.SignInCompleted, plans: plans, drafts: drafts, finds: finds, inputSending: attention.ReplySending,
-                    pullRequestSnapshots: pullRequestSnapshots, pullRequestLinksChanged: pullRequestTones.Refresh, readSubagent: readSubagent, transcripts: remoteTranscripts,
+                    pullRequestSnapshots: pullRequestSnapshots, pullRequestLinksChanged: pullRequestTones.Refresh, pullRequestRevealed: pullRequestTones.Observe, readSubagent: readSubagent, transcripts: remoteTranscripts,
                     readings: readings, remoteAgents: remoteAgents, notifier: notifier, appSubject: appSubject, serverSessions: sessions,
                     workContextLayout: workContextLayout, handoff: BuildHandoff, localMachine: localMachine,
                     handoffOutcomes: handoffOutcomes, pageContent: planArtifacts, pageLinks: pageLinks, webView: webView,
-                    inAppPages: () => inAppPages.IsOn, retryConnection: () => serverLane.RestartAsync(), localServer: localServer,
+                    retryConnection: () => serverLane.RestartAsync(), localServer: localServer,
                     models: sessionModels, wakeUps: pendingWakeUps, chatMarks: ChatMarksIfOn(), promptImages: promptImages, readingPositions: readingPositions,
-                    usage: _usage)
+                    usage: _usage, workItems: workItems, openWorkItem: openWorkItem)
                 : null;
 
         // Windows hides the main window to the notification area on close, where nothing else says kcap is still there.
@@ -1710,6 +1747,11 @@ public partial class App : Application {
                     : null,
                 remoteWorkspaceFactory: BuildRemote, serverWorkspaceFactory: BuildServer,
                 sessions: sessions, railPreferences: railPreferences, profileName: profiles?.Name,
+                mainSessions: new WorkItemMainSessions(_appState,
+                    workItems is null ? null : (workItemId, sessionId) => workItems.RemoveSessionAsync(workItemId, sessionId, CancellationToken.None)),
+                readProjects: ServerProjectsHttp.Reader(sessionHttp, profiles),
+                readWorkItems: ServerWorkItemsHttp.Reader(sessionHttp, profiles),
+                workItemPages: workItems, renameSession: RenameSessionAsync, canRenameSession: CanRenameSession, pageContent: planArtifacts, webView: webView,
                 modelCatalog: modelCatalog.Catalog, sessionModels: sessionModels, uploader: uploader, appServerUrl: profiles?.Resolution.ServerUrl,
                 openFeedback: openFeedback, settingsAction: _appMenu.SettingsAction,
                 adopt: TakeAdoptableWindow(), state: TakeStartupState(), show: !_holdingMainWindow,
@@ -2795,7 +2837,12 @@ public partial class App : Application {
             IInboxApi? inbox = null,
             IObservable<Unit>? inboxSignInCompleted = null,
             IObservable<SessionModelCatalog>? sessionModels = null,
-            IObservable<Unit>? nextWorkSwitchMayChange = null, DesktopUsage? usage = null) {
+            IObservable<Unit>? nextWorkSwitchMayChange = null,
+            Func<CancellationToken, Task<IReadOnlyList<RailProject>?>>? readProjects = null,
+            Func<string, CancellationToken, Task<RailWorkItems?>>? readWorkItems = null,
+            IWorkItemPageApi? workItemPages = null, IPageContentSource? pageContent = null, IWebViewAvailability? webView = null,
+            Func<AgentRow, string, CancellationToken, Task<SessionRenameResult>>? renameSession = null,
+            Func<AgentRow, bool>? canRenameSession = null, WorkItemMainSessions? mainSessions = null, DesktopUsage? usage = null) {
         // Notifier is set on the WINDOW (the toast overlay), not the ViewModel — the toast
         // is a View-level concern (WindowNotificationManager lives on MainWindow) independent of
         // the VM's WhenActivated-scoped projections.
@@ -2902,7 +2949,32 @@ public partial class App : Application {
             openServerSession: sessionId => vm?.OpenSession(sessionId, AgentOrigin.Server, AgentEntry.Rail),
             sessions: sessions, preferences: initialRail, persistPreferences: persistRail,
             scopeLocked: localServer?.IsLocalServer == true, shownRows: railShown, sessionActions: railActions,
-            models: sessionModels, wakeUps: wakeUps, bindUserPreferences: bindRailUser, notifier: notifier);
+            models: sessionModels, wakeUps: wakeUps, bindUserPreferences: bindRailUser,
+            projects: sessions is null || readProjects is null ? null : Observable.Switch(sessions.ViewerUserId
+                    .DistinctUntilChanged()
+                    .Select(id => id is { Length: > 0 }
+                        ? Observable.FromAsync(readProjects).Where(list => list is not null).Catch(Observable.Empty<IReadOnlyList<RailProject>?>())
+                        : Observable.Return<IReadOnlyList<RailProject>?>(null))),
+            readWorkItems: sessions is null ? null : readWorkItems,
+            // A person's change moves the work item its session arrives with, so the listing is read again.
+            workItemsChanged: sessions?.Snapshots.Select(_ => Unit.Default)
+                .Merge((workItemPages?.Changed ?? Observable.Never<Unit>()).Do(changed => { _ = sessions.ReconcileAsync(); })),
+            suggestedSessions: workItemPages?.SuggestedSessions,
+            stopSession: actions.RequestStop,
+            closeWorkspace: () => vm?.CloseWorkspace(),
+            fileSession: workItemPages is null ? null : (workItemId, sessionId) => workItemPages.MoveSessionAsync(workItemId, sessionId, CancellationToken.None),
+            unfileSession: workItemPages is null ? null : (workItemId, sessionId) => workItemPages.RemoveSessionAsync(workItemId, sessionId, CancellationToken.None),
+            notifier: notifier, renameSession: renameSession, canRenameSession: canRenameSession,
+            renameWorkItem: workItemPages is null ? null : (workItemId, title) => workItemPages.RenameAsync(workItemId, title, CancellationToken.None),
+            createWorkItem: workItemPages is null ? null : (sessionId, title) => workItemPages.CreateForSessionAsync(sessionId, title, CancellationToken.None),
+            openWorkItem: workItemPages is null ? null : id => vm?.OpenWorkItemCommand.Execute(id).Subscribe(),
+            createProjectWorkItem: workItemPages is null ? null : async (projectId, title, workingDirectory) => {
+                var created = await workItemPages.CreateAsync(projectId, title, CancellationToken.None);
+                if (created is not null && workingDirectory is not null) await home.SelectLocalRepositoryAsync(workingDirectory);
+                return created;
+            });
+        home.AttachWorkItems(rail.ProjectWorkItems.Select(next => next.Read?.Items ?? []));
+        home.AttachProject(rail.WhenAnyValue(r => r.Project).Select(project => project?.Id));
         // The page mutates on whatever thread its inputs arrive on, so every input lands on the UI thread.
         Func<Func<string, PinPresentation, CancellationToken, Task<SearchOpenOutcome>>, SessionSearchViewModel>? searchFactory =
             search is null || sessions is null ? null : open => new SessionSearchViewModel(
@@ -2913,6 +2985,26 @@ public partial class App : Application {
                 openSidebar: row => vm?.OpenSession(row.Id, row.IsServer ? AgentOrigin.Server : row.IsRemote ? AgentOrigin.Remote : AgentOrigin.Local,
                     AgentEntry.Search) == true,
                 viewerUserId: sessions.ViewerUserId.ObserveOn(RxSchedulers.MainThreadScheduler));
+        var flippedOnWorkItemPages = new HashSet<string>(StringComparer.Ordinal);
+        Func<PageKey, IPage?>? pages = sessions is null ? null : key => key switch {
+            PageKey.WorkItem { Id: var id } when workItemPages is not null => new WorkItemPageViewModel(
+                id, workItemPages, resolvedDirectory, time, flippedOnWorkItemPages,
+                needsYou: (agentsWithPending ?? Observable.Return<IReadOnlySet<string>>(FrozenSet<string>.Empty))
+                    .CombineLatest(agentsAwaitingAnswer ?? Observable.Return<IReadOnlySet<string>>(FrozenSet<string>.Empty),
+                        (permissions, answers) => (IReadOnlySet<string>)permissions.Union(answers).ToFrozenSet(StringComparer.Ordinal)),
+                changed: sessions.Snapshots.Select(_ => Unit.Default).Merge(workItemPages.Changed),
+                openSession: sessionId => _ = vm?.OpenPageSessionAsync(sessionId),
+                openUrl: openUrl,
+                viewPage: pageContent is null || webView is null ? null : (pageId, url) => webView.IsAvailable
+                    ? new PageViewerViewModel(pageContent, pageId, url, new ShellUrlOpener(), time, webViewAvailable: true) : null,
+                launcher: home),
+            PageKey.SessionsKey => new SessionsPageViewModel(
+                sessions, rail.WhenAnyValue(r => r.Scope, r => r.Project, (scope, project) => (scope, project)), time,
+                openSession: sessionId => _ = vm?.OpenPageSessionAsync(sessionId)),
+            PageKey.WorkItemsKey when readWorkItems is not null => new WorkItemsPageViewModel(
+                rail.ProjectWorkItems, rail.WhenAnyValue(r => r.Scope), sessions.ViewerIds, openWorkItem: id => vm?.OpenWorkItemCommand.Execute(id).Subscribe()),
+            _ => null,
+        };
         InboxSettingsWindow? inboxSettings = null;
         InboxBellViewModel? inboxBell = null;
         if (inbox is not null && lane is not null) {
@@ -2940,7 +3032,7 @@ public partial class App : Application {
             laneStatus: lane?.Status, restartPending: restartPending, daemonOnOtherInstall: daemonOnOtherInstall,
             originOf: originOf, remoteWorkspaceFactory: remoteWorkspaceFactory, directory: resolvedDirectory,
             serverWorkspaceFactory: serverWorkspaceFactory, sessions: sessions,
-            searchFactory: searchFactory, appServerUrl: appServerUrl,
+            searchFactory: searchFactory, appServerUrl: appServerUrl, pages: pages, mainSessions: mainSessions,
             openFeedback: openFeedback is null ? null : category => openFeedback(category, null), opener: new ShellUrlOpener(), requestSignIn: requestSignIn,
             settingsAction: settingsAction, requestSetup: requestSetup, historyImport: historyImport,
             backgroundPriority: backgroundPriority, reloadState: reloadState, isReloading: isReloading, reloadDaemon: reloadDaemon, openLaunchApprovals: openLaunchApprovals,
@@ -2963,8 +3055,9 @@ public partial class App : Application {
                 .Subscribe(on => vm.SimplifiedRail = on);
             window.Closed += (_, _) => railSwitchWatch.Dispose();
         }
-        window.Closed += (_, _) => vm.Search?.Dispose();
         window.Closed += (_, _) => {
+            vm.Search?.Dispose();
+            vm.Page?.Dispose();
             inboxSettings?.Close();
             inboxBell?.Dispose();
         };

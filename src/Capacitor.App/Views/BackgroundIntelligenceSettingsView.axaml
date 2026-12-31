@@ -27,7 +27,7 @@
             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
                 <SelectableTextBlock x:Name="IntelligenceReadError" Classes="settingsErrorDetail" TextWrapping="Wrap" VerticalAlignment="Center"
                                      Text="{Binding ReadError}" />
-                <Button x:Name="IntelligenceRetryButton" Grid.Column="1" Classes="kcapChip settingsCompact" Content="Retry"
+                <Button x:Name="IntelligenceRetryButton" Grid.Column="1" Classes="kcapChip kcapCompact" Content="Retry"
                         Command="{Binding RetryCommand}" IsEnabled="{Binding CanRetry}" />
             </Grid>
         </Border>
@@ -99,7 +99,7 @@
                         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12"
                               IsVisible="{Binding ModeChangedText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
                             <TextBlock Classes="kcapHint" TextWrapping="Wrap" VerticalAlignment="Center" Text="{Binding ModeChangedText}" />
-                            <Button Grid.Column="1" Classes="kcapGhost settingsCompact" Content="Revert" Command="{Binding RevertModeCommand}" />
+                            <Button Grid.Column="1" Classes="kcapGhost kcapCompact" Content="Revert" Command="{Binding RevertModeCommand}" />
                         </Grid>
                         <TextBlock x:Name="IntelligenceModeNotice" Classes="kcapHint" TextWrapping="Wrap" Text="{Binding ModeNotice}"
                                    Foreground="{StaticResource KcapWarningBrush}"
@@ -157,7 +157,7 @@
                         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12"
                               IsVisible="{Binding LimitChangedText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
                             <TextBlock Classes="kcapHint" TextWrapping="Wrap" VerticalAlignment="Center" Text="{Binding LimitChangedText}" />
-                            <Button Grid.Column="1" Classes="kcapGhost settingsCompact" Content="Revert" Command="{Binding RevertLimitCommand}" />
+                            <Button Grid.Column="1" Classes="kcapGhost kcapCompact" Content="Revert" Command="{Binding RevertLimitCommand}" />
                         </Grid>
                         <TextBlock x:Name="IntelligenceLimitError" Classes="kcapHint" TextWrapping="Wrap" Text="{Binding LimitError}"
                                    Foreground="{StaticResource KcapDangerBrush}"

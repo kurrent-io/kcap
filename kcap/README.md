@@ -132,7 +132,7 @@ Each hook pipes its JSON payload through the `kcap` CLI, which enriches it with 
 - `progressive-disclosure` / `kcap-progressive-disclosure` — Grade chat replies with progressive-disclosure marks when the user asks for it, so the desktop app can fade the detail and footnotes
 - `review-flows` / `kcap-review-flows` — Run structured, iterative spec/code review loops; the reviewer vendor is chosen independently of the driver (pass a lowercase token like `claude`/`codex`/`cursor`)
 - `agent-flows` / `kcap-agent-flows` — Run structured multi-participant agent flows (catalog `definition_id` or an inline `definition_yaml`), each participant declaring its own vendor/model
-- `work-items` / `kcap-work-items` — Declare a work item's breakdown (parent and parts) and its blocks / blocked-by dependencies, so Home renders its topology, and record the loose ends a session leaves unfinished
+- `work-items` / `kcap-work-items` — Attach a session to its work item, read the item's parts, record the loose ends a session leaves unfinished, and answer what to work on next
 - `guided-tour` / `kcap-guided-tour` — Onboarding tour: seven cards, one per reply (welcome, capture, investigate, collaborate, review, use, reuse), each a few questions to ask your agent
 
 In Claude they're invoked as `/kcap:recap`, `/kcap:errors`, `/kcap:guided-tour`, etc.

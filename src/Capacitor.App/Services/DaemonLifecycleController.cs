@@ -369,14 +369,73 @@ public sealed class DaemonLifecycleController : IAsyncDisposable {
     /// Whether the daemon is restarting on its own, as <see cref="ExpectedDaemonRestart"/> judges it. An ensure
     /// then waits: its start would race the service manager that is already bringing the daemon back.
     public Func<bool> RestartExpected { get; set; } = () => false;
+    internal Func<MutationRequest, CancellationToken, Task<MutationOutcome>>? RunUpdateStart { get; set; }
+    internal Func<bool> CheckUpdateTask { get; set; } = () => false;
 
     async Task RunStartupBranchAfterExpectedRestartAsync((AttachState State, string? Reason) triggering) {
-        if (!await WaitOutExpectedRestartAsync().ConfigureAwait(false)) {
+        try {
+            var nextProbe = DateTimeOffset.MinValue;
+            while (true) {
+                var expected = RestartExpected();
+                lock (_lock) {
+                    if (_lastObserved.State == AttachState.Connected || _lastObserved.Reason == IncompatibleReason) return;
+                    // Grace can expire while a reattach is still in flight. Its failure still needs the startup matrix.
+                    if (!expected && _lastObserved.State == AttachState.Unreachable) {
+                        _lastRecovery = _time.GetUtcNow();
+                        break;
+                    }
+                }
+                if (expected && _time.GetUtcNow() >= nextProbe && CheckUpdateTask() && !ObservedStatusChangedSince(triggering)) {
+                    if (await TryStartIdleUpdateTaskAsync(triggering, _lifetime.Token).ConfigureAwait(false)) return;
+                    nextProbe = _time.GetUtcNow() + UpdateTaskPoll;
+                }
+                await Task.Delay(TimeSpan.FromSeconds(1), _time, _lifetime.Token).ConfigureAwait(false);
+            }
+            await RunStartupBranchAsync(triggering, recovering: false).ConfigureAwait(false);
+        } catch (OperationCanceledException) {
+            // Shutdown during the startup wait.
+        } catch (Exception ex) {
+            Console.Error.WriteLine($"kcap: daemon startup after restart failed: {ex.Message}");
+        } finally {
             ClosePhase();
-            return;
         }
-        lock (_lock) _lastRecovery = _time.GetUtcNow();
-        await RunStartupBranchAsync(triggering, recovering: false).ConfigureAwait(false);
+    }
+
+    internal static readonly TimeSpan UpdateTaskPoll = TimeSpan.FromSeconds(4);
+
+    internal static bool IsIdleUpdateTask(ServiceSnapshot? snap) => snap is {
+        Supervisor: "windows_scheduled_task", State: "installed", UnitPresent: true,
+        JobPid: null, DaemonPid: null, TxnActive: false, TxnMarker: false
+    };
+
+    // Velopack can leave an idle task, or a wrapper that exits during the grace period.
+    // Only an idle task permits an early start. All other states stay in the restart wait.
+    async Task<bool> TryStartIdleUpdateTaskAsync((AttachState State, string? Reason) triggering, CancellationToken ct) {
+        if (_cli.CliPath is null || !await TryAcquireGateAsync(ct).ConfigureAwait(false)) return false;
+        try {
+            ServiceSnapshot? snap;
+            try {
+                snap = await ReadStatusAsync(ct).ConfigureAwait(false);
+            } catch (Exception ex) when (ex is not OperationCanceledException) {
+                Console.Error.WriteLine($"kcap: cannot check the scheduled task after update: {ex.Message}");
+                return false;
+            }
+            if (snap is null || !IsIdleUpdateTask(snap) || RunUpdateStart is not { } start) return false;
+
+            Reconcile(snap, IsCurrentlyAttached(), allowTxnActiveRequery: false);
+            if (RequireAppRestart()) return true;
+            var profile = await _resolveProfileName().ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            if (!CheckUpdateTask()) return false;
+            lock (_lock) {
+                if (_lastObserved != triggering) return false;
+                _lastRecovery = _time.GetUtcNow();
+            }
+            var outcome = await DispatchLaneMutationAsync(MutationVerb.StartVerified, profile, start, ct).ConfigureAwait(false);
+            return outcome is not MutationOutcome.Refused { Reason: Mutation.DaemonMutationLane.UpdateStartDeferred };
+        } finally {
+            _gate.Release();
+        }
     }
 
     /// False when the daemon came back while this waited, or the app is closing.
@@ -788,13 +847,19 @@ public sealed class DaemonLifecycleController : IAsyncDisposable {
     async Task<MutationOutcome?> RunLaneMutationOutcomeAsync(MutationVerb verb, CancellationToken ct) {
         if (RequireAppRestart()) return null;
         var profileName = await _resolveProfileName().ConfigureAwait(false);
+        return await DispatchLaneMutationAsync(verb, profileName, _runMutation, ct).ConfigureAwait(false);
+    }
+
+    async Task<MutationOutcome?> DispatchLaneMutationAsync(
+            MutationVerb verb, string? profileName, Func<MutationRequest, CancellationToken, Task<MutationOutcome>> run, CancellationToken ct) {
         var refusal = MutationRequestFactory.TryBuild(verb, profileName, _canonicalServer, _client.DaemonName, out var request);
         if (refusal is MutationOutcome.Refused(var guardReason, _)) {
             _surface.Status($"kcap: {guardReason}");
             return refusal;
         }
 
-        var outcome = await _runMutation(request!, ct).ConfigureAwait(false);
+        var outcome = await run(request!, ct).ConfigureAwait(false);
+        if (outcome is MutationOutcome.Refused { Reason: Mutation.DaemonMutationLane.UpdateStartDeferred }) return outcome;
         if (RequireAppRestart()) return null;
         _ = _client.RestartLoopAsync(); // any mutation attempt may have restarted the daemon; kicking reattach is idempotent
         return outcome;

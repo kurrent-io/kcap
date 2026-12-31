@@ -66,14 +66,14 @@ public class RemoteSessionViewModelTests {
                 Cli.Core.PullRequests.IPullRequestSource? pullRequests = null, IPlanSource? plans = null,
                 SessionRunActivity? commands = null, SubagentEventsReader? readSubagent = null, AccountReadings? readings = null,
                 Func<AgentRow, HandoffComposerViewModel>? handoff = null, HandoffOutcomeReader? handoffOutcomes = null,
-                IPageContentSource? pageContent = null, IUrlOpener? opener = null, bool? webView = null, bool inAppPages = true,
+                IPageContentSource? pageContent = null, IUrlOpener? opener = null, bool? webView = null,
                 IObservable<SessionModelCatalog>? models = null,
                 IHeldMessagesApi? heldMessages = null, DesktopUsage? usage = null) {
             Directory.Rows.AddOrUpdate(row);
             return new RemoteSessionViewModel(row, Directory, Access, Permissions, Actions, Lane, FakeSessionEvents.Paged(_ => Task.FromResult(Detail)), opener ?? new RecordingOpener(), Time, WorkSource, () => new FakeTerminalSurface(), planArtifacts, commands, pullRequests: pullRequests, plans: plans, readSubagent: readSubagent, readings: readings,
                 remoteAgents: Remote, notifier: Notifier, serverSessions: Sessions, handoff: handoff, handoffOutcomes: handoffOutcomes,
                 pageContent: pageContent, pageLinks: webView is null ? null : new PageLinkRouter(() => "https://a.kcap.ai"),
-                webView: webView is { } available ? new FixedWebViewAvailability(available) : null, inAppPages: () => inAppPages, heldMessages: heldMessages,
+                webView: webView is { } available ? new FixedWebViewAvailability(available) : null, heldMessages: heldMessages,
                 models: models, usage: usage);
         }
 
@@ -238,7 +238,7 @@ public class RemoteSessionViewModelTests {
             await Assert.That(vm.WorkContext.Title).IsEqualTo("First task");
             await Assert.That(vm.WorkContext.Repository).IsEqualTo("repository");
             await Assert.That(vm.WorkContext.WorktreePath).IsNull();
-            await Assert.That(vm.WorkContext.Branch).IsEqualTo("—");
+            await Assert.That(vm.WorkContext.Branch).IsEqualTo(SessionFactText.Unknown);
             await Assert.That(vm.WorkContext.PullRequests).IsSameReferenceAs(vm.PullRequests);
             await Assert.That(plans.Requested).Contains("s1");
 
@@ -288,7 +288,7 @@ public class RemoteSessionViewModelTests {
             var vm = h.Build(Harness.ServerRow() with { Branch = null });
             try {
                 await WaitUntilAsync(() => vm.WorkContext.Phase == WorkContextPhase.NoWorkItem, what: "summary read");
-                await Assert.That(vm.WorkContext.Branch).IsEqualTo("—");
+                await Assert.That(vm.WorkContext.Branch).IsEqualTo(SessionFactText.Unknown);
             } finally { await vm.TeardownAsync(); }
         });
     }
@@ -362,7 +362,7 @@ public class RemoteSessionViewModelTests {
                 await WaitUntilAsync(() => vm.WorkContext.Phase == WorkContextPhase.NoWorkItem, what: "summary read");
                 await Assert.That(vm.WorkContext.Repository).IsEqualTo("shop-api");
                 await Assert.That(vm.WorkContext.WorktreePath).IsEqualTo("/dev/shop-api/wt/agent-1");
-                await Assert.That(vm.WorkContext.Worktree).IsNotEqualTo("—");
+                await Assert.That(vm.WorkContext.Worktree).IsNotEqualTo(SessionFactText.Unknown);
                 await Assert.That(vm.WorkContext.Branch).IsEqualTo("kcap/agent-1");
                 await Assert.That(vm.WorkContext.PhaseNote).IsEqualTo(WorkContextViewModel.NoWorkItemNote);
             } finally { await vm.TeardownAsync(); }
@@ -459,6 +459,10 @@ public class RemoteSessionViewModelTests {
             pane.BackCommand.Execute().Subscribe();
 
             await Assert.That(vm.Subagent).IsNull();
+            await Assert.That(vm.ShowsChatPane).IsTrue();
+
+            vm.WorkContext.OpenRunCommand.Execute(row).Subscribe();
+            vm.ShowChat();
             await Assert.That(vm.ShowsChatPane).IsTrue();
 
             vm.WorkContext.OpenRunCommand.Execute(row).Subscribe();
@@ -2696,34 +2700,13 @@ public class RemoteSessionViewModelTests {
 
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public async Task Without_a_webview_a_chat_page_link_opens_the_browser_and_reads_nothing() {
+    public async Task Without_a_webview_chat_and_card_page_links_open_the_browser_and_read_nothing() {
         await RunOnUiAsync(async () => {
             using var h = new Harness();
             var opener = new RecordingOpener();
             var content = new FakePageContentSource();
             var vm = h.Build(Harness.Row(sessionId: "0123456789abcdef0123456789abcdef"), new FakePlanArtifactSource(), pageContent: content,
                 opener: opener, webView: false);
-            await WaitUntilAsync(() => vm.Access == RemoteSessionAccess.Ready, what: "ready");
-            await ArtefactReadsSettledAsync(vm);
-
-            await vm.Chat.OpenLinkCommand.Execute("https://a.kcap.ai/pages/pg-chat");
-
-            await Assert.That(opener.Opened).IsEquivalentTo(new[] { "https://a.kcap.ai/pages/pg-chat" });
-            await Assert.That(vm.Artefacts.PageViewer).IsNull();
-            await Assert.That(content.ContentRequested).IsEmpty();
-            await vm.TeardownAsync();
-        });
-    }
-
-    [Test]
-    [NotInParallel("AvaloniaSession")]
-    public async Task With_the_switch_off_chat_and_card_page_links_open_the_browser_and_read_nothing() {
-        await RunOnUiAsync(async () => {
-            using var h = new Harness();
-            var opener = new RecordingOpener();
-            var content = new FakePageContentSource();
-            var vm = h.Build(Harness.Row(sessionId: "0123456789abcdef0123456789abcdef"), new FakePlanArtifactSource(), pageContent: content,
-                opener: opener, webView: true, inAppPages: false);
             await WaitUntilAsync(() => vm.Access == RemoteSessionAccess.Ready, what: "ready");
             await ArtefactReadsSettledAsync(vm);
 

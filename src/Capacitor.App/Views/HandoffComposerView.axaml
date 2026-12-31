@@ -66,9 +66,8 @@
                                Foreground="{StaticResource KcapFaintBrush}"
                                IsVisible="{Binding Notice, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
                 </StackPanel>
-                <Button x:Name="HandoffSendButton" Grid.Column="2" Classes="kcapPrimary" Content="Send"
-                        Command="{Binding SendCommand}" Click="OnSendClick" Margin="8,0,0,0"
-                        Height="28" MinHeight="28" Padding="12,0" VerticalContentAlignment="Center" FontSize="{StaticResource KcapFontSizeBody}" FontWeight="SemiBold" />
+                <Button x:Name="HandoffSendButton" Grid.Column="2" Classes="kcapPrimary composerAction" Content="Send"
+                        Command="{Binding SendCommand}" Click="OnSendClick" Margin="8,0,0,0" />
             </Grid>
         </StackPanel>
     </Border>

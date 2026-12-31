@@ -53,7 +53,9 @@ public class DaemonHistoryTests {
         daemon.StandardInput.Close();
 
         try {
-            await WaitAsync(async () => await CountAsync(store) == 0 && !File.Exists(unfinished), "the daemon to finish the deletion", () => string.Join('\n', output));
+            // Not by reading the store: a deletion that meets a reader stays unfinished.
+            await WaitAsync(() => Task.FromResult(!File.Exists(unfinished)), "the daemon to finish the deletion", () => string.Join('\n', output));
+            await Assert.That(await CountAsync(store)).IsEqualTo(0);
         } finally {
             daemon.Kill();
             await daemon.WaitForExitAsync();

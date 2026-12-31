@@ -76,10 +76,11 @@ public partial class MainWindow : ReactiveWindow<MainWindowViewModel> {
     /// Raised after the rail is laid out again: shown, hidden or resized.
     internal event EventHandler? RailChanged;
 
+    PaneSlide? _railSlide;
+
     void ApplyRail() {
         var collapsed = IsRailHidden;
-        RailColumn.Width = new GridLength(collapsed ? 0 : Panes.RailWidth);
-        SessionRail.IsVisible = !collapsed;
+        (_railSlide ??= new PaneSlide(RailColumn, SessionRail, Dock.Left)).Apply(collapsed, Panes.RailWidth);
         RailSplitter.IsVisible = !collapsed;
         RailToggleIcon.Kind = collapsed ? LucideIconKind.PanelLeftOpen : LucideIconKind.PanelLeftClose;
         ApplyRailAttention();
@@ -282,14 +283,15 @@ public partial class MainWindow : ReactiveWindow<MainWindowViewModel> {
         };
 
         var switchCover = new WorkspaceSwitchCover(ContentPane, SwitchCover, SwitchCoverStill);
+        var dockTransition = new WorkItemDockTransition(this, PageHost, WorkspaceHost);
         this.WhenActivated(disposables => {
             Observable.Switch(this.WhenAnyValue(x => x.ViewModel)
                     .Select(vm => vm is null ? Observable.Return(RailAttentionSummary.None) : vm.WhenAnyValue(x => x.RailAttention)))
                 .Subscribe(_ => ApplyRailAttention())
                 .DisposeWith(disposables);
-            var coverTracking = new SerialDisposable().DisposeWith(disposables);
+            var tracking = new SerialDisposable().DisposeWith(disposables);
             this.WhenAnyValue(x => x.ViewModel)
-                .Subscribe(vm => coverTracking.Disposable = vm is null ? null : switchCover.Track(vm))
+                .Subscribe(vm => tracking.Disposable = vm is null ? null : new CompositeDisposable(switchCover.Track(vm), dockTransition.Track(vm)))
                 .DisposeWith(disposables);
             // Switched over the ViewModel, not read once: an onboarding window activates before
             // the main surface hands it one.
@@ -301,6 +303,12 @@ public partial class MainWindow : ReactiveWindow<MainWindowViewModel> {
                     if (workspace is null) Dispatcher.UIThread.Post(LauncherView.FocusComposer, DispatcherPriority.Loaded);
                     UpdateWorkspaceVisibility();
                 })
+                .DisposeWith(disposables);
+            // The docked page is the pane's content, so docking it opens a pane the user had closed.
+            Observable.Switch(this.WhenAnyValue(x => x.ViewModel)
+                    .Select(vm => vm is null ? Observable.Return<ViewModels.Pages.IPage?>(null) : vm.WhenAnyValue(x => x.DockedPage)))
+                .Where(page => page is not null)
+                .Subscribe(_ => Panes.ContextCollapsed = false)
                 .DisposeWith(disposables);
             Observable.Switch(this.WhenAnyValue(x => x.ViewModel)
                     .Select(vm => vm?.LauncherNudges ?? Observable.Empty<System.Reactive.Unit>()))

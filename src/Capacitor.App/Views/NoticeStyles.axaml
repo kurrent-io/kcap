@@ -42,7 +42,7 @@
         <Setter Property="LineSpacing" Value="4" />
     </Style>
     <Style Selector="StackPanel.noticeActions > Button, WrapPanel.noticeActions Button">
-        <Setter Property="Padding" Value="12,5" />
+        <Setter Property="Padding" Value="{DynamicResource KcapCompactActionPadding}" />
         <Setter Property="FontSize" Value="{StaticResource KcapFontSizeSmall}" />
     </Style>
     <Style Selector="views|AppIcon.noticeIcon.attention">

@@ -2,7 +2,6 @@ using System.Runtime.Versioning;
 using Avalonia;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Media;
-using Capacitor.App.Services;
 using Capacitor.App.Services.Notifications;
 using Capacitor.Cli.Core;
 
@@ -14,7 +13,6 @@ public sealed class MacDesktopHost(string cliDirectory, bool updateRelaunch, Sin
         AppKitMenus.SuppressFullScreenItem();
         return builder.With(new AvaloniaNativePlatformOptions {
             RenderingMode = MacRenderingOrder.Resolve(Environment.GetEnvironmentVariable(MacRenderingOrder.EnvVar)),
-            AvaloniaNativeLibraryPath = PatchedAvaloniaNative.Path,
         });
     }
 
