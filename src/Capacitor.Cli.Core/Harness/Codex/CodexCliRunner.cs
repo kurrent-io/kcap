@@ -231,6 +231,8 @@ static class CodexCliRunner {
             "--ephemeral",
             "--ignore-user-config",
             "--ignore-rules",
+            // hooks.json is still loaded under --ignore-user-config.
+            "-c", "features.hooks=false",
             "--skip-git-repo-check",
             "--sandbox", "read-only",
             "-c", "approval_policy=\"never\"",
