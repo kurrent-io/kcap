@@ -134,13 +134,13 @@ public class ExperimentalSettingsStoreTests {
 
     [Test]
     public async Task Adopting_takes_the_opened_profiles_switches_for_every_profile() {
-        await File.WriteAllTextAsync(FilePath, """{"work":{"chat-marks":true},"home":{"chat-marks":false,"simplified-sidebar":true}}""");
+        await File.WriteAllTextAsync(FilePath, """{"work":{"chat-marks":true},"home":{"chat-marks":false,"unified-pull-request-reader":true}}""");
 
         await Assert.That(await Store.AdoptAppWideAsync("work", CancellationToken.None)).IsTrue();
 
         var home = Store.Load("home");
         await Assert.That(home.IsEnabled("chat-marks")).IsTrue();
-        await Assert.That(home.IsSet("simplified-sidebar")).IsFalse();
+        await Assert.That(home.IsSet("unified-pull-request-reader")).IsFalse();
     }
 
     [Test]

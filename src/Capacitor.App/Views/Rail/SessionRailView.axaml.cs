@@ -278,6 +278,12 @@ public partial class SessionRailView : UserControl, IRowDropSurface {
         if (e.Handled) RailFilterButton.Flyout?.Hide();
     }
 
+    // Clearing hides this button whether or not rows come back; the filter trigger is there either way.
+    void OnClearFiltersClick(object? sender, RoutedEventArgs e) =>
+        Dispatcher.UIThread.Post(() => {
+            if (sender is InputElement { IsEffectivelyVisible: false }) RailFilterButton.Focus(InputModality.Method());
+        });
+
     void OnProjectPickerItemClick(object? sender, RoutedEventArgs e) => RunFlyoutItem(RailProjectButton, sender, e);
 
     void OnCreateWorkItemClick(object? sender, RoutedEventArgs e) => RunFlyoutItem(RailNewWorkItemButton, sender, e);
