@@ -119,7 +119,7 @@ public class MarkViewSelectionTests {
             try {
                 view.SelectAll();
                 await Assert.That(await Copied(view)).IsEqualTo(
-                    "• see https://github.com/kurrent-io/kcap/issues/7 too\nThen https://github.com/kurrent-io/kcap/pull/2625 now.");
+                    "• see https://github.com/kurrent-io/kcap/issues/7 too" + Environment.NewLine + "Then https://github.com/kurrent-io/kcap/pull/2625 now.");
             } finally { window.Close(); }
         });
     }

@@ -154,7 +154,7 @@ static class MarkViewSelection {
     public static async Task CopyAsync(MarkdownViewer viewer, Func<bool> allowed) {
         var text = SelectedText(viewer);
         if (text.Length == 0 || TopLevel.GetTopLevel(viewer)?.Clipboard is not { } clipboard) return;
-        await MarkdownClipboard.InOrder(() => allowed() ? clipboard.SetTextAsync(text) : Task.CompletedTask);
+        await MarkdownClipboard.InOrder(() => allowed() ? clipboard.SetTextAsync(text.ReplaceLineEndings()) : Task.CompletedTask);
     }
 
     static void OnPressed(MarkdownViewer viewer, PointerPressedEventArgs e) {

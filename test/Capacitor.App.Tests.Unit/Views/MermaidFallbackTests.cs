@@ -195,8 +195,7 @@ public class MermaidFallbackTests {
             await Assert.That(view.FindMatchCount).IsEqualTo(1);
             view.SelectAll();
             var selected = Viewer(view).GetSelectedText();
-            // MarkView expands code LineBreaks to platform newlines; block separators stay LF.
-            await Assert.That(selected).IsEqualTo("Before the diagram.\n" + source.ReplaceLineEndings(Environment.NewLine) + "\nAfter the diagram.");
+            await Assert.That(selected).IsEqualTo("Before the diagram.\n" + source + "\nAfter the diagram.");
             await Assert.That(selected.Split("DIAGRAM_SENTINEL", StringSplitOptions.None).Length).IsEqualTo(2);
 
             // Select the unique sentinel through real code-block hit testing. Keep it before the
@@ -276,7 +275,7 @@ public class MermaidFallbackTests {
             var code = All<Border>(view).Single(b => b.Classes.Contains("kcap-mermaid-source"));
             await Assert.That(code.Bounds.Height).IsGreaterThan(outer.Viewport.Height);
             view.SelectAll();
-            await Assert.That(Viewer(view).GetSelectedText()).IsEqualTo(text.ReplaceLineEndings(Environment.NewLine));
+            await Assert.That(Viewer(view).GetSelectedText()).IsEqualTo(text);
             Press(window, PhysicalKey.PageDown);
             await Assert.That(outer.Offset.Y).IsGreaterThan(0);
             Press(window, PhysicalKey.PageUp);
