@@ -16,9 +16,9 @@
     <PackageVersion Include="Eventuous.SignalR.Client" Version="0.17.1" />
     <PackageVersion Include="Eventuous.Sqlite" Version="0.17.1" />
     <PackageVersion Include="Markdig" Version="1.8.0" />
-    <PackageVersion Include="Lucide.Avalonia" Version="0.2.36" />
-    <PackageVersion Include="MarkView.Avalonia" Version="12.2.1" />
-    <PackageVersion Include="MarkView.Avalonia.SyntaxHighlighting" Version="12.2.1" />
+    <PackageVersion Include="Lucide.Avalonia" Version="0.2.37" />
+    <PackageVersion Include="MarkView.Avalonia" Version="12.5.1" />
+    <PackageVersion Include="MarkView.Avalonia.SyntaxHighlighting" Version="12.5.1" />
     <PackageVersion Include="Microsoft.AspNetCore.SignalR.Client" Version="11.0.1" />
     <PackageVersion Include="Microsoft.CodeAnalysis.BannedApiAnalyzers" Version="5.6.0" />
     <PackageVersion Include="Microsoft.Extensions.Hosting" Version="11.0.1" />
@@ -40,7 +40,7 @@
     <PackageVersion Include="ReactiveUI.Avalonia.Reactive" Version="12.1.9" />
     <PackageVersion Include="System.Reactive" Version="7.0.0" />
     <PackageVersion Include="Spectre.Console" Version="0.57.2" />
-    <PackageVersion Include="SvcSystems.UI.Terminal" Version="2.1.0" />
+    <PackageVersion Include="SvcSystems.UI.Terminal" Version="2.3.8" />
     <PackageVersion Include="Testcontainers" Version="4.17.0" />
     <PackageVersion Include="Tomlyn" Version="2.11.6" />
     <PackageVersion Include="Microsoft.Testing.Extensions.GitHubActionsReport" Version="2.5.3" />
@@ -49,6 +49,6 @@
     <PackageVersion Include="TUnit.Core" Version="1.95.10" />
     <PackageVersion Include="Velopack" Version="1.2.161" />
     <PackageVersion Include="WireMock.Net" Version="2.38.0" />
-    <PackageVersion Include="XTerm.NET" Version="3.0.2" />
+    <PackageVersion Include="XTerm.NET" Version="3.0.7" />
   </ItemGroup>
 </Project>
