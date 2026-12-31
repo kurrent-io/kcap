@@ -1,3 +1,4 @@
+using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Harness.Pi;
 using Capacitor.Cli.Daemon.Services;
 using Microsoft.Extensions.Logging;
@@ -13,7 +14,6 @@ namespace Capacitor.Cli.Daemon.Harness.Pi;
 internal static class PiReviewerLaunchDir {
     const string Prefix = "kcap-pi-reviewer-";
 
-    const UnixFileMode OwnerOnlyDir  = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
     const UnixFileMode OwnerOnlyFile = UnixFileMode.UserRead | UnixFileMode.UserWrite;
 
     internal static string RootFor(string stateDir) => Path.Combine(stateDir, "pi-reviewers");
@@ -78,6 +78,12 @@ internal static class PiReviewerLaunchDir {
         }
 
         try {
+            // A linked root would redirect cleanup even when the launch directory itself is real.
+            if (File.GetAttributes(root).HasFlag(FileAttributes.ReparsePoint)) {
+                log.LogWarning("Refusing to delete through linked Pi reviewer root {Root}", root);
+                return;
+            }
+
             var attributes = new FileInfo(full).Attributes;
 
             if (attributes.HasFlag(FileAttributes.ReparsePoint)) {
@@ -113,21 +119,14 @@ internal static class PiReviewerLaunchDir {
     }
 
     static void CreateOwnerOnly(string path) {
-        if (OperatingSystem.IsWindows())
-            throw new PlatformNotSupportedException(
-                "pi_reviewer_unsupported_platform: a reviewer launch directory cannot be created owner-only here.");
+        try {
+            if (Directory.Exists(path) && File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint))
+                throw new InvalidOperationException($"'{path}' is a link.");
 
-        Directory.CreateDirectory(path, OwnerOnlyDir);
-
-        // An existing directory keeps its own mode — CreateDirectory's mode argument applies only when
-        // it creates. Verifying covers that, and any filesystem that ignores the request.
-        var mode = File.GetUnixFileMode(path);
-
-        if ((mode & (UnixFileMode.GroupRead  | UnixFileMode.GroupWrite | UnixFileMode.GroupExecute |
-                     UnixFileMode.OtherRead  | UnixFileMode.OtherWrite | UnixFileMode.OtherExecute)) != 0)
-            throw new InvalidOperationException(
-                $"pi_reviewer_launch_dir_not_owner_only: '{path}' is mode {mode}. The reviewer's launch "
-              + "directory, and so the review context it carries, would be readable by other users on this host.");
+            OwnerOnlyDirectory.CreateVerified(path);
+        } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException) {
+            throw new InvalidOperationException($"pi_reviewer_launch_dir_not_owner_only: {ex.Message}", ex);
+        }
     }
 
     /// <summary>What keeps a launch id from naming a path outside the root.</summary>

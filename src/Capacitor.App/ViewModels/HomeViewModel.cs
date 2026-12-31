@@ -1,3 +1,4 @@
+using Capacitor.Models.Transcripts.UserMessages;
 using System.Collections.Frozen;
 using System.ComponentModel;
 using System.Reactive;
@@ -173,6 +174,8 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
     // Every assignment counts, the same path included: a pick of no repository leaves the
     // selection reading as it did, and default discovery must still yield to it.
     int _repoPicks;
+    // Picking the local machine while it is selected assigns no repository, yet it is still a choice to stay there.
+    int _localKeeps;
     // Held for a task pick's whole run: it selects the checkout before it records the task, and
     // discovery in between would see neither.
     int _taskPicksInFlight;
@@ -411,6 +414,11 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
     /// property read via WhenAnyValue) so the ctor can compose it — see SessionRailViewModel's
     /// _selectedSessionKeyChanges for why WhenAnyValue is avoided in constructors here.
     readonly BehaviorSubject<bool> _signInRequired = new(false);
+    readonly Subject<(string WorkItemId, string AgentId)> _workItemChatLaunches = new();
+
+    /// A launch the server accepted for a work item's question chat, with the id its auto-open will be handed.
+    /// Raised before that open.
+    public IObservable<(string WorkItemId, string AgentId)> WorkItemChatLaunches => _workItemChatLaunches;
     /// True after a successful re-auth until the daemon reports server-connected (or goes down).
     /// Keeps the banner from still asking to Sign in while the daemon catches up.
     readonly BehaviorSubject<bool> _awaitingServerAfterSignIn = new(false);
@@ -465,14 +473,27 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
             if (ReferenceEquals(field, value)) return;
             this.RaiseAndSetIfChanged(ref field, value);
             this.RaisePropertyChanged(nameof(GoalPlaceholder));
+            this.RaisePropertyChanged(nameof(PickedWorkItemTitle));
+            this.RaisePropertyChanged(nameof(OffersWorkItemPick));
             NextWork?.MarkFilled(value?.Key);
         }
     }
 
+    /// The picked work item, named on the work item chip beside the repository and branch.
+    public string? PickedWorkItemTitle => NextWorkSource is { IsWorkItem: true } picked ? picked.Label : null;
+
+    public bool OffersWorkItemPick => WorkItemChoices.Count > 0 || PickedWorkItemTitle is not null;
+
     public const string DefaultGoalPlaceholder = "Type a goal, or paste an issue, PR or work-item URL…";
 
     /// The chip names the picked task, so the placeholder does not again.
-    public string GoalPlaceholder => NextWorkSource is not null ? PickedGoalPlaceholder : DefaultGoalPlaceholder;
+    public string GoalPlaceholder => NextWorkSource switch {
+        null              => DefaultGoalPlaceholder,
+        { IsChat: true }  => ChatGoalPlaceholder,
+        _                 => PickedGoalPlaceholder
+    };
+
+    public const string ChatGoalPlaceholder = "Ask about this work item…";
 
     public const string PickedGoalPlaceholder = "Add context or requests for this task (optional)…";
 
@@ -483,13 +504,33 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
     /// Raised after a band row filled the composer, so the view can draw the eye to it.
     public IObservable<Unit> ComposerFills => _composerFills;
 
-    /// With a task picked: its line, then whatever the composer adds, then the context the server wrote for it. The
-    /// task's line comes first, so it names the session. Without one, the goal as typed.
+    /// With a task picked: its line, then whatever the composer adds, then the context the server wrote for it, wrapped
+    /// so chats show only what precedes it. The task's line comes first, so it names the session. Without one, the goal
+    /// as typed.
     string GoalToSend() {
         if (NextWorkSource is not { } picked) return Goal;
-        string?[] parts = [picked.Goal, Goal.Trim(), picked.Context];
+        string?[] parts = [picked.Goal, Goal.Trim(), picked.Context is { Length: > 0 } context ? LaunchContext.Wrap(context) : null];
         return string.Join("\n\n", parts.Where(p => p is { Length: > 0 }));
     }
+
+    IReadOnlyList<RailWorkItem> _workItemChoices = [];
+    /// The picked project's work items, offered on the launcher to start a session in.
+    public IReadOnlyList<RailWorkItem> WorkItemChoices {
+        get => _workItemChoices;
+        private set {
+            this.RaiseAndSetIfChanged(ref _workItemChoices, value);
+            this.RaisePropertyChanged(nameof(OffersWorkItemPick));
+        }
+    }
+
+    public void AttachWorkItems(IObservable<IReadOnlyList<RailWorkItem>> items) =>
+        items.Subscribe(list => WorkItemChoices = list).DisposeWith(_disposables);
+
+    string? _projectId;
+
+    /// The project picked in the sidebar, sent with each launch so a work item the session creates goes there.
+    public void AttachProject(IObservable<string?> projectIds) =>
+        projectIds.Subscribe(id => _projectId = id).DisposeWith(_disposables);
 
     /// Drops the picked task; what the composer holds stays.
     public void ClearNextWorkSource() => NextWorkSource = null;
@@ -522,7 +563,8 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
         if (OnMachine(name, isLocal)) return 0;
         // Asked last before a remote switch assigns, so the answer tells this switch from one the user made meanwhile.
         var assigned = isLocal && RemoteMachineSelected;
-        await SelectMachineAsync(name, isLocal, () => assigned = stillWanted());
+        var keeps = Volatile.Read(ref _localKeeps);
+        await SelectMachineAsync(name, isLocal, () => assigned = stillWanted() && Volatile.Read(ref _localKeeps) == keeps);
         return assigned ? 1 : 0;
     }
 
@@ -537,7 +579,7 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
         try {
             picks += await SwitchMachineAsync(target.Machine, target.Local, () => SelectionsAre(picks));
             if (!SelectionsAre(picks)) return;
-            // The machine can be out of reach now, and its repository names nothing on another.
+            // The machine can be out of reach now, or the user kept the local one, and its repository names nothing on another.
             await SelectRepositoryAsync(OnMachine(target.Machine, target.Local) ? target.Repo : ScratchRepoPath);
         } catch (Exception ex) {
             Console.Error.WriteLine($"kcap: could not put the launcher back after a dropped task: {ex.Message}");
@@ -1114,7 +1156,9 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
         // An update still bringing this machine's local server and daemon back holds local launches until it settles.
         var updateHolds = _updateFinishing.CombineLatest(_machineSelectionChanges, (finishing, sel) => finishing && !sel.Remote)
             .DistinctUntilChanged();
-        var hasPrompt = this.WhenAnyValue(x => x.Goal).CombineLatest(stagedCount, HasPrompt).DistinctUntilChanged();
+        // As StartAsync judges it: a picked task's own line is a prompt, a question chat's hidden context is not.
+        var hasPrompt = this.WhenAnyValue(x => x.Goal, x => x.NextWorkSource, (goal, picked) => picked is { IsChat: false } ? picked.Goal + goal : goal)
+            .CombineLatest(stagedCount, HasPrompt).DistinctUntilChanged();
         var canLaunch = selectedAvailability.Select(a => a == LaunchAvailability.Ready)
             .CombineLatest(
                 stagedCount.CombineLatest(canAttach, (count, attach) => count == 0 || attach),
@@ -1870,24 +1914,26 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
     /// A remote pick lands on the remembered harness while the machine offers it, else keeps the
     /// selected one; see RevalidateVendor.
     string RemoteRepoVendor(string? remembered, IReadOnlyList<HarnessOption> harnesses) =>
-        IsAvailable(harnesses, remembered) ? remembered!
-            : IsAvailable(harnesses, SelectedVendor) ? SelectedVendor
-            : harnesses.FirstOrDefault(o => o.Available)?.Vendor ?? DefaultVendor;
+        AvailableVendor(harnesses, remembered)
+            ?? AvailableVendor(harnesses, SelectedVendor)
+            ?? harnesses.FirstOrDefault(o => o.Available)?.Vendor ?? DefaultVendor;
 
     /// The harness picking a local repository lands on, so its menu entry never names one the pick
     /// would not use: the remembered harness while it is available, then DefaultVendor, then the
     /// selected one, then the first available. With nothing available it is the remembered one or
     /// DefaultVendor, and the menu shows no badge.
-    string RepoVendor(string? remembered, IReadOnlyList<HarnessOption> harnesses) {
-        if (IsAvailable(harnesses, remembered)) return remembered!;
-        if (IsAvailable(harnesses, DefaultVendor)) return DefaultVendor;
-        if (IsAvailable(harnesses, SelectedVendor)) return SelectedVendor;
-        return harnesses.FirstOrDefault(o => o.Available)?.Vendor ?? remembered ?? DefaultVendor;
-    }
-
+    string RepoVendor(string? remembered, IReadOnlyList<HarnessOption> harnesses) =>
+        AvailableVendor(harnesses, remembered)
+            ?? AvailableVendor(harnesses, DefaultVendor)
+            ?? AvailableVendor(harnesses, SelectedVendor)
+            ?? harnesses.FirstOrDefault(o => o.Available)?.Vendor ?? remembered ?? DefaultVendor;
 
     internal static bool IsAvailable(IReadOnlyList<HarnessOption> harnesses, string? vendor) =>
-        vendor is not null && harnesses.Any(o => o.Available && string.Equals(o.Vendor, vendor, StringComparison.OrdinalIgnoreCase));
+        AvailableVendor(harnesses, vendor) is not null;
+
+    /// The vendor the available option for this token launches: a merged entry's may be a sibling member.
+    static string? AvailableVendor(IReadOnlyList<HarnessOption> harnesses, string? vendor) =>
+        HostedHarnessCatalog.OptionFor(harnesses, vendor) is { Available: true } option ? option.Vendor : null;
 
     /// The path-gathering half of ListRepositoriesAsync's local branch, split out so
     /// ListMachinesAsync can reuse it for the local MachineOption's RepoPaths without a second
@@ -1956,7 +2002,10 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
             var wasRemote = RemoteMachineSelected;
             SetMachineSelection(daemonName, remote: false);
             _remoteVendorOverride.OnNext(null);
-            if (!wasRemote) return; // already local — nothing a remote pick could have left behind
+            if (!wasRemote) { // already local — nothing a remote pick could have left behind
+                Interlocked.Increment(ref _localKeeps);
+                return;
+            }
 
             // A remote machine's path/vendor can never carry over into the local menu — restore
             // exactly the flow a fresh, no-selection launcher would run.
@@ -1989,9 +2038,8 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
     void RevalidateVendorAgainst(string[]? supportedVendors) => RevalidateVendor(HostedHarnessCatalog.Build(supportedVendors));
 
     void RevalidateVendor(IReadOnlyList<HarnessOption> options) {
-        var current = options.FirstOrDefault(o => string.Equals(o.Vendor, SelectedVendor, StringComparison.OrdinalIgnoreCase));
-        if (current is not { Available: true })
-            SetVendor(options.FirstOrDefault(o => o.Available)?.Vendor ?? DefaultVendor);
+        var vendor = AvailableVendor(options, SelectedVendor) ?? options.FirstOrDefault(o => o.Available)?.Vendor ?? DefaultVendor;
+        if (!string.Equals(vendor, SelectedVendor, StringComparison.OrdinalIgnoreCase)) SetVendor(vendor);
     }
 
     void SetMachineSelection(string name, bool remote) {
@@ -2122,6 +2170,14 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
         RevalidateVendor(Harnesses);
     }
 
+    /// Selects a checkout on this machine, leaving a remote machine first: a local folder names nothing there.
+    public async Task SelectLocalRepositoryAsync(string repoPath) {
+        if (RemoteMachineSelected) await SelectMachineAsync(_daemon.DaemonName, isLocal: true);
+        // A remote machine picked during that switch would take this machine's folder as its own path.
+        if (RemoteMachineSelected) return;
+        await SelectRepositoryAsync(repoPath);
+    }
+
     /// A remote machine's repository is typed rather than picked: the local folder picker would hand
     /// it a path from this machine. Returns the reason a path was refused, or null once it is
     /// selected. Only shape is checked; existence and the daemon's allowed-repo list are judged by
@@ -2141,15 +2197,21 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
      || path is [_, ':', '\\' or '/', ..] && char.IsAsciiLetter(path[0]);
 
     /// Read against the draft's machine, not the current selection, which may have moved during an upload.
-    string? HarnessErrorFor(LaunchDraft draft) {
-        var options = HostedHarnessCatalog.Build(draft.Remote
-            ? FindMachine(_currentDaemons, draft.Machine, _lastViewerId)?.SupportedVendors
-            : _currentLocalVendors);
-        var harness = options.FirstOrDefault(o => string.Equals(o.Vendor, draft.Vendor, StringComparison.OrdinalIgnoreCase));
-        if (harness is { Available: true }) return null;
+    string? HarnessErrorFor(LaunchDraft draft) => HarnessErrorFor(
+        draft.Remote ? FindMachine(_currentDaemons, draft.Machine, _lastViewerId)?.SupportedVendors : _currentLocalVendors,
+        draft.Vendor, draft.Remote ? draft.Machine : null);
+
+    /// Null when <paramref name="vendor"/> can launch on a machine advertising <paramref name="advertised"/>.
+    /// A merged entry is available when any member is, but a draft launches its own vendor.
+    internal static string? HarnessErrorFor(string[]? advertised, string vendor, string? remoteMachine) {
+        var options = HostedHarnessCatalog.Build(advertised);
+        var harness = HostedHarnessCatalog.OptionFor(options, vendor);
+        if (harness is { Available: true } && (advertised is null
+                ? string.Equals(harness.Vendor, vendor, StringComparison.OrdinalIgnoreCase)
+                : advertised.Contains(vendor, StringComparer.OrdinalIgnoreCase))) return null;
         return options.Any(o => o.Available)
-            ? HarnessUnavailableMessage(harness?.Label ?? draft.Vendor, draft.Remote ? draft.Machine : null)
-            : NoHarnessesNotice(draft.Remote ? draft.Machine : null);
+            ? HarnessUnavailableMessage(harness?.Label ?? vendor, remoteMachine)
+            : NoHarnessesNotice(remoteMachine);
     }
 
     /// The one place a vendor change lands, so the model-reset invariant (ids are
@@ -2296,6 +2358,7 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
         // Captured before anything can await: an upload takes time the user can spend re-pointing
         // the launcher, and the files must reach the machine the composer was aimed at.
         var picked = NextWorkSource;
+        var projectId = _projectId;
         if (HasRepository(picked) && string.IsNullOrEmpty(SelectedRepoPath)) {
             StartError = PickTaskRepository;
             return;
@@ -2309,7 +2372,8 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
             ComposerGoal: Goal, Picked: picked);
         var accountLabel = _accountChooser.SelectedLabel;
 
-        if (!HasPrompt(draft.Goal, draft.Files.Count)) return;
+        // A question chat's hidden context is no question: it starts only on the person's own words.
+        if (!HasPrompt(picked is { IsChat: true } ? draft.ComposerGoal : draft.Goal, draft.Files.Count)) return;
 
         if (draft.Files.Count > 0 && !CanAttachFor(draft)) {
             StartError = AttachHintFor(_signedIn, false);
@@ -2397,6 +2461,7 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
         var request = new LaunchRequest(
             draft.Machine, draft.RepoPath, draft.Vendor, draft.Goal, draft.Model, draft.Effort,
             draft.PermissionMode, attachmentIds, draft.CodexPosture, BaseRef: draft.BaseRef, AccountId: draft.AccountId,
+            ProjectId: projectId,
             NextWorkTargetKey: picked is { IsLaunchTarget: true } ? picked.Key : null,
             StillWanted: picked is null ? null : () => pickGeneration == Volatile.Read(ref _pickGeneration));
         // Captured BEFORE the call, never after: the whole point is to notice a navigation that
@@ -2434,6 +2499,9 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
                 : UnusableIdMessage;
             return;
         }
+
+        if (picked is { IsChat: true })
+            _workItemChatLaunches.OnNext((picked.Key[ViewModels.NextWork.NextWorkLaneLogic.WorkItemChatPrefix.Length..], draft.Remote ? outcome.AgentId! : agentId));
 
         // The accepted id is request-accepted, not success — track it until a LaunchFailed or a
         // directory row settles it, holding the sent bytes for that long so a failure can hand the

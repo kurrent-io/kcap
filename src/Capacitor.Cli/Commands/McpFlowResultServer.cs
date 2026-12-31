@@ -171,12 +171,12 @@ sealed class McpFlowResultServer(
         writer.AutoFlush = true;
 
         // In arrival order: a message must not reach the server after the result that closes its round.
-        await McpStdioLoop.RunAsync(reader, writer, tools, TimedDispatchToolCallAsync, (id, method, request) => method switch {
+        await McpStdioLoop.RunAsync(reader, writer, tools, TimedDispatchToolCallAsync, (id, method, request) => Task.FromResult(method switch {
             "initialize" => McpResponses.Initialize(id, request, "kcap-flow-result", null),
             "tools/list" => McpResponses.ToolsList(id, tools),
             _            => McpProtocol.TryHandleStandardMethod(method, id)
                             ?? McpResponses.Error(id, -32601, $"Method not found: {method}")
-        }, "flow-result", McpStdioLoop.InArrivalOrder);
+        }), "flow-result", McpStdioLoop.InArrivalOrder);
 
         return 0;
     }

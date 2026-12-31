@@ -71,7 +71,9 @@ public class CodexCliRunnerTests {
         var args = CodexCliRunner.BuildCodexArgs("/w/last.txt", null, null, "low");
 
         await Assert.That(args).IsEquivalentTo(new[] {
-            "exec", "--ephemeral", "--ignore-user-config", "--ignore-rules", "--skip-git-repo-check",
+            "exec", "--ephemeral", "--ignore-user-config", "--ignore-rules",
+            "-c", "features.hooks=false",
+            "--skip-git-repo-check",
             "--sandbox", "read-only",
             "-c", "approval_policy=\"never\"",
             "-c", "sandbox_workspace_write.network_access=false",

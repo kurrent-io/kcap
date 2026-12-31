@@ -19,7 +19,7 @@
         <Border x:Name="SearchVectorsWarning" Classes="settingsError warning" IsVisible="{Binding VectorsFailing}"
                 AutomationProperties.Name="{x:Static vm:LocalSearchViewModel.VectorsWarningName}">
             <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
-                <views:AppIcon Kind="TriangleAlert" Size="14" Foreground="{StaticResource KcapWarningBrush}"
+                <views:AppIcon Kind="TriangleExclamationPoint" Size="14" Foreground="{StaticResource KcapWarningBrush}"
                                VerticalAlignment="Top" Margin="0,2,0,0" />
                 <StackPanel Grid.Column="1" Spacing="2">
                     <TextBlock x:Name="SearchVectorsWarningText" Classes="settingsErrorTitle" FontWeight="Normal" Text="{Binding VectorsWarning}" />

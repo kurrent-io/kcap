@@ -4,7 +4,7 @@ using Capacitor.Remote.Models;
 
 namespace Capacitor.App.Tests.Unit;
 
-/// Account readings for the composer strip's tests: one Claude account, "acc1", on a host.
+/// Account readings for the limits bar's tests: one Claude account, "acc1", on a host.
 static class StripReadings {
     public static readonly DateTimeOffset Now = new(2026, 10, 27, 12, 0, 0, TimeSpan.Zero);
 

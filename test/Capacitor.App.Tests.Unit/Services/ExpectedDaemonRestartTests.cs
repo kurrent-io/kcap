@@ -66,6 +66,24 @@ public class ExpectedDaemonRestartTests {
         await Assert.That(h.Shown!.Reason).IsEqualTo(ExpectedDaemonRestart.Reason);
     }
 
+    [Test]
+    public async Task Only_an_update_without_a_restart_signal_allows_an_early_task_check() {
+        using var h = new Harness(probesPid: true) { JustUpdated = true };
+        h.Raw.OnNext(Down);
+        await Assert.That(h.Restart.WaitingOnlyForUpdate).IsTrue();
+
+        h.Marker.OnNext(true);
+        await Assert.That(h.Restart.WaitingOnlyForUpdate).IsFalse();
+        h.Marker.OnNext(false);
+        using (h.Restart.HoldForUpdate()) {
+            await Assert.That(h.Restart.WaitingOnlyForUpdate).IsFalse();
+        }
+
+        h.LivePid = 42;
+        h.Raw.OnNext(Down);
+        await Assert.That(h.Restart.WaitingOnlyForUpdate).IsFalse();
+    }
+
     /// <summary>An update that stopped the daemon itself leaves nothing to bring it back but this launch, so the ensure
     /// must not wait the outage out, while the outage still reads as the update's restart.</summary>
     [Test]

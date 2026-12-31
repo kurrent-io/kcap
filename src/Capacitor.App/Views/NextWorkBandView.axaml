@@ -150,6 +150,7 @@
             <Setter Property="VerticalAlignment" Value="Center" />
         </Style>
         <Style Selector="Button.nwbIconAction">
+            <Setter Property="BorderThickness" Value="0" />
             <Setter Property="Width" Value="26" />
             <Setter Property="Height" Value="26" />
             <Setter Property="Padding" Value="0" />
@@ -157,12 +158,6 @@
             <Setter Property="VerticalContentAlignment" Value="Center" />
         </Style>
         <Style Selector="Button.nwbIconAction views|AppIcon"><Setter Property="Foreground" Value="{StaticResource KcapMutedBrush}" /></Style>
-        <Style Selector="Button.nwbMenuRow">
-            <Setter Property="HorizontalAlignment" Value="Stretch" />
-            <Setter Property="HorizontalContentAlignment" Value="Left" />
-            <Setter Property="Padding" Value="10,6" />
-            <Setter Property="FontSize" Value="{StaticResource KcapFontSizeBody}" />
-        </Style>
     </UserControl.Styles>
 
     <Grid x:Name="BandSection" RowDefinitions="Auto,*" MaxWidth="680"
@@ -188,7 +183,7 @@
                         </MultiBinding>
                     </views:AppIcon.IsVisible>
                 </views:AppIcon>
-                <views:AppIcon Kind="CircleAlert" Size="12" Foreground="{StaticResource KcapDangerBrush}"
+                <views:AppIcon Kind="CircleExclamationPoint" Size="12" Foreground="{StaticResource KcapDangerBrush}"
                                ToolTip.Tip="{Binding Note}" AutomationProperties.Name="{Binding Note}" IsVisible="{Binding NoteIsError}" />
             </Panel>
         </StackPanel>
@@ -214,8 +209,7 @@
                 <Button x:Name="MoreToggle" Classes="kcapGhost nwbFold" Command="{Binding ToggleMoreCommand}" IsVisible="{Binding HasMoreCards}"
                         AutomationProperties.Name="{Binding MoreToggleText}">
                     <StackPanel Orientation="Horizontal" Spacing="6">
-                        <views:AppIcon Kind="ChevronRight" Size="12" IsVisible="{Binding !MoreExpanded}" />
-                        <views:AppIcon Kind="ChevronDown" Size="12" IsVisible="{Binding MoreExpanded}" />
+                        <views:FoldChevron Size="12" IsOpen="{Binding MoreExpanded}" />
                         <TextBlock Text="{Binding MoreToggleText}" FontSize="{StaticResource KcapFontSizeSmall}" VerticalAlignment="Center" />
                     </StackPanel>
                 </Button>

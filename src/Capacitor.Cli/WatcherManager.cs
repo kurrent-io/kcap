@@ -267,7 +267,8 @@ public sealed partial class WatcherManager(
             otherServers,
             AgentLive: answers.Any(answer => answer.Answer.AgentLive),
             Unreadable: keys is null || known is null,
-            DaemonUnmarked: answers.Any(answer => answer.Answer.MarkFailed));
+            DaemonUnmarked: answers.Any(answer => answer.Answer.MarkFailed),
+            DaemonHistoryLeft: answers.Any(answer => answer.Answer.HistoryLeft));
     }
 
     // A claim, a stop it made or an agent it hosts: a daemon under another config root has no claim here, and its answer is

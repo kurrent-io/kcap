@@ -1,6 +1,9 @@
+using System.Runtime.Versioning;
 using System.Text;
+using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Harness.Pi;
 using Capacitor.Cli.Daemon.Harness.Pi;
+using TUnit.Core.Enums;
 
 namespace Capacitor.Cli.Daemon.Tests.Unit.Harness.Pi;
 
@@ -9,8 +12,6 @@ public class PiReviewerLaunchDirTests {
 
     [Test]
     public async Task Create_writes_every_file_and_the_sessions_directory() {
-        Skip.Unless(!OperatingSystem.IsWindows(), "Owner-only directories are POSIX-only.");
-
         var paths = PiReviewerLaunchDir.Create(Tmp.Path, "epoch1", "agent-1", "{\"root\":\"/w\"}");
 
         await Assert.That(File.ReadAllText(paths.Extension)).IsEqualTo(PiReviewerExtension.Content);
@@ -23,15 +24,44 @@ public class PiReviewerLaunchDirTests {
 
     [Test]
     public async Task The_directory_and_the_manifest_are_owner_only() {
-        Skip.Unless(!OperatingSystem.IsWindows(), "Unix file modes.");
         var paths = PiReviewerLaunchDir.Create(Tmp.Path, "epoch1", "agent-1", "{}");
 
-        if (!OperatingSystem.IsWindows()) {
+        if (OperatingSystem.IsWindows()) {
+            foreach (var dir in new[] { PiReviewerLaunchDir.RootFor(Tmp.Path), paths.Dir, paths.Sessions })
+                await Assert.That(OwnerOnlyDirectory.Violation(dir)).IsNull();
+            await Assert.That(WindowsAcl.Identities(paths.Manifest)).IsEquivalentTo(WindowsAcl.OwnerOnly);
+        } else {
             await Assert.That(File.GetUnixFileMode(paths.Dir))
                 .IsEqualTo(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
             await Assert.That(File.GetUnixFileMode(paths.Manifest))
                 .IsEqualTo(UnixFileMode.UserRead | UnixFileMode.UserWrite);
         }
+    }
+
+    [Test, RunOn(OS.Windows), SupportedOSPlatform("windows")]
+    public async Task A_reused_launch_replaces_files_with_explicit_grants() {
+        var old = PiReviewerLaunchDir.Create(Tmp.Path, "epoch", "agent", "{}");
+        WindowsAcl.GrantUsersReadOnFile(old.Manifest);
+        await Assert.That(WindowsAcl.Identities(old.Manifest)).Contains(WindowsAcl.Users.Value);
+
+        var fresh = PiReviewerLaunchDir.Create(Tmp.Path, "epoch", "agent", "{}");
+        foreach (var file in Directory.EnumerateFiles(fresh.Dir))
+            await Assert.That(WindowsAcl.Identities(file)).IsEquivalentTo(WindowsAcl.OwnerOnly);
+    }
+
+    [Test, RunOn(OS.Windows), SupportedOSPlatform("windows")]
+    public async Task Neither_creation_nor_cleanup_follows_a_junction_at_the_launch_root() {
+        var target = Tmp.CreateDir("outside");
+        var name = PiReviewerLaunchDir.NameFor("old", "agent");
+        var marker = Tmp.CreateFile(["outside", name, "keep.txt"], "keep");
+        WindowsJunction.Create(PiReviewerLaunchDir.RootFor(Tmp.Path), target);
+
+        PiReviewerLaunchDir.SweepStale(Tmp.Path, "current");
+        await Assert.That(File.Exists(marker)).IsTrue();
+        var error = Assert.Throws<InvalidOperationException>(
+            () => PiReviewerLaunchDir.Create(Tmp.Path, "old", "agent", "{}"));
+        await Assert.That(error.Message).StartsWith("pi_reviewer_launch_dir_not_owner_only");
+        await Assert.That(File.Exists(marker)).IsTrue();
     }
 
     [Test]
@@ -51,8 +81,6 @@ public class PiReviewerLaunchDirTests {
 
     [Test]
     public async Task A_refused_create_leaves_no_launch_dir_behind() {
-        Skip.Unless(!OperatingSystem.IsWindows(), "Owner-only directories are POSIX-only.");
-
         // An unpaired surrogate cannot be UTF-8 encoded, so the manifest write inside the
         // all-or-nothing block throws without any filesystem trickery.
         await Assert.ThrowsAsync<EncoderFallbackException>(() => {
@@ -67,7 +95,6 @@ public class PiReviewerLaunchDirTests {
 
     [Test]
     public async Task Create_replaces_a_leftover_directory_of_the_same_name() {
-        Skip.Unless(!OperatingSystem.IsWindows(), "Owner-only directories are POSIX-only.");
         var first = PiReviewerLaunchDir.Create(Tmp.Path, "epoch1", "agent-1", "{}");
         File.WriteAllText(first.Ready, "stale");
 
@@ -78,7 +105,6 @@ public class PiReviewerLaunchDirTests {
 
     [Test]
     public async Task Delete_removes_the_directory_and_refuses_a_path_outside_the_root() {
-        Skip.Unless(!OperatingSystem.IsWindows(), "Owner-only directories are POSIX-only.");
         var paths   = PiReviewerLaunchDir.Create(Tmp.Path, "epoch1", "agent-1", "{}");
         var outside = Directory.CreateDirectory(Path.Combine(Tmp.Path, "not-a-launch-dir")).FullName;
 
@@ -91,7 +117,6 @@ public class PiReviewerLaunchDirTests {
 
     [Test]
     public async Task SweepStale_removes_other_epochs_and_keeps_the_current_one() {
-        Skip.Unless(!OperatingSystem.IsWindows(), "Owner-only directories are POSIX-only.");
         var old   = PiReviewerLaunchDir.Create(Tmp.Path, "epochOld", "agent-1", "{}");
         var live  = PiReviewerLaunchDir.Create(Tmp.Path, "epochNow", "agent-2", "{}");
 
@@ -103,8 +128,6 @@ public class PiReviewerLaunchDirTests {
 
     [Test]
     public async Task A_launch_id_cannot_escape_the_root() {
-        Skip.Unless(!OperatingSystem.IsWindows(), "Owner-only directories are POSIX-only.");
-
         var paths = PiReviewerLaunchDir.Create(Tmp.Path, "epoch1", "../../evil", "{}");
 
         await Assert.That(Path.GetFullPath(paths.Dir))

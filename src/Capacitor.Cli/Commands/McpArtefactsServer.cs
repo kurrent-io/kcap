@@ -25,11 +25,13 @@ sealed class McpArtefactsServer(ConfigRoot config, ProfileContext profiles, Toke
         TelemetryStartup startup, McpCaptureScope scope, TimeProvider time) {
     internal const string NotLoggedInMessage = AuthRejectionNotice.NotLoggedIn;
 
+    McpHostServices Services => new(config, profiles, tokens, http, startup, time);
+
     public async Task<int> RunAsync() =>
-        await McpServerHost.RunAsync(
-            new("kcap-pages", "pages", InstructionsFor(await scope.IsOutOfScopeAsync()), BuildToolsList()) { ConfigureClient = LiftClientTimeout },
-            new(config, profiles, tokens, http, startup, time),
-            HandleToolCallAsync);
+        await McpServerHost.RunAsync("kcap-pages", "pages", [Toolset(await scope.IsOutOfScopeAsync())], Services);
+
+    internal McpToolset Toolset(bool outOfScope) =>
+        McpToolset.Http("pages", BuildToolsList(), Services, HandleToolCallAsync, LiftClientTimeout) with { Instructions = InstructionsFor(outOfScope) };
 
     // Server-level usage preamble (MCP `instructions`) — the two things an agent gets wrong without
     // it: publishing a page that silently renders blank because it expected the network, and

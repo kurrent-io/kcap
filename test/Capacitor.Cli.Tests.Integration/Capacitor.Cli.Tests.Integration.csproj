@@ -8,8 +8,16 @@
         <ProjectReference Include="..\Capacitor.Tests.Helpers\Capacitor.Tests.Helpers.csproj" />
         <ProjectReference Include="..\Capacitor.Tests.Helpers.Kcap\Capacitor.Tests.Helpers.Kcap.csproj" />
         <ProjectReference Include="..\..\src\Capacitor.Cli\Capacitor.Cli.csproj" />
-        <ProjectReference Include="..\..\src\Capacitor.Cli.Daemon\Capacitor.Cli.Daemon.csproj" />
+        <ProjectReference Include="..\..\src\Capacitor.Cli.Daemon\Capacitor.Cli.Daemon.csproj" OutputItemType="KcapDaemonBuildOutput" />
     </ItemGroup>
+    <Target Name="StampKcapDaemonDir" AfterTargets="ResolveProjectReferences" BeforeTargets="CoreCompile">
+        <ItemGroup>
+            <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+                <_Parameter1>KcapDaemonDir</_Parameter1>
+                <_Parameter2>@(KcapDaemonBuildOutput->'%(RootDir)%(Directory)')</_Parameter2>
+            </AssemblyAttribute>
+        </ItemGroup>
+    </Target>
     <ItemGroup>
         <None Include="../fixtures/daemon-connect.v2.json" Link="fixtures/daemon-connect.v2.json" CopyToOutputDirectory="PreserveNewest" />
     </ItemGroup>

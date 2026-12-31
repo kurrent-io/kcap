@@ -13,7 +13,6 @@ using Avalonia.VisualTree;
 using Capacitor.App.Services;
 using Capacitor.App.ViewModels;
 using Capacitor.App.Views;
-using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Core.PullRequests;
 using Capacitor.Cli.Core.WorkItems;
 using Capacitor.Remote.Models;
@@ -283,7 +282,7 @@ public class RemoteSessionViewSmokeTests {
                 Click(host, Named<Button>(host.View, "TerminalTabButton"));
                 await host.SettleUntilAsync(() => host.Vm.Terminal!.Phase == RemoteTerminalPhase.Connecting, "connecting");
 
-                var input = Named<TextBox>(host.View, "TitleInput");
+                var input = Named<SessionTitleEditor>(host.View, "RemoteTitle").FindControl<TextBox>("TitleInput")!;
                 if (editTitle) {
                     await host.Vm.TitleEditor.BeginEditCommand.Execute();
                     await host.SettleUntilAsync(() => input.IsFocused, "editing the title");
@@ -444,7 +443,7 @@ public class RemoteSessionViewSmokeTests {
             using var host = new Host(row: row ?? EndedServerRow(), handoff: fixture.Build);
             try {
                 await host.SettleUntilAsync(() => host.Vm.Chat.Handoff is { } composer
-                    && (composer is { IsProbing: false } && (composer.ProbedStart is not null || composer.DisabledReason is not null)
+                    && (composer.PendingEvaluationForTesting.IsCompleted && (composer.ProbedStart is not null || composer.DisabledReason is not null)
                      || composer.Progress == HandoffComposerViewModel.WaitingForDaemon), "the hand-off checked");
                 var view = host.View.GetVisualDescendants().OfType<HandoffComposerView>().Single(v => v.IsEffectivelyVisible);
                 await body(host, fixture, view);
@@ -466,55 +465,12 @@ public class RemoteSessionViewSmokeTests {
         host.Settle();
     }
 
-    [Test]
-    public Task Typing_and_clicking_start_launches() => WithHandoffAsync(async (host, fixture, view) => {
-        var input = Named<TextBox>(view, "HandoffInput");
-        input.Focus();
+    static void Type(Host host, Control view, string text) {
+        Named<TextBox>(view, "HandoffInput").Focus();
         host.Settle();
-        host.Window.KeyTextInput("carry on");
+        host.Window.KeyTextInput(text);
         host.Settle();
-
-        Click(host, Named<Button>(view, "StartHandoffButton"));
-        await host.SettleUntilAsync(() => fixture.Launch.Requests.Count == 1, "the launch");
-
-        var request = fixture.Launch.Requests.Single();
-        await Assert.That(request.Prompt).IsEqualTo("carry on");
-        await Assert.That(request.RepoPath).IsEqualTo(HandoffComposerFixture.Checkout);
-        await Assert.That(request.Handoff!.SourceSessionId).IsEqualTo("s1");
-    });
-
-    [Test]
-    public Task Clicking_resume_launches_it_in_place() => WithHandoffAsync(async (host, fixture, view) => {
-        await host.SettleUntilAsync(() => host.Vm.Chat.Handoff!.ResumeOffered, "resume offered");
-        await Assert.That(view.FindControl<StackPanel>("HandoffStrip")!.IsVisible).IsFalse();
-
-        Click(host, Named<Button>(view, "ResumeButton"));
-        await host.SettleUntilAsync(() => fixture.Launch.Requests.Count == 1, "the launch");
-
-        await Assert.That(fixture.Launch.Requests.Single().Resume).IsEqualTo(new ResumeLaunchPayload("s1", HandoffComposerFixture.Checkout));
-    }, fixture => fixture.OfferResume(Machine), ResumableServerRow());
-
-    /// <summary>Each choice explains itself without a pointer: screen readers read it from the button, and Shift+F1
-    /// on the focused button shows it until Escape.</summary>
-    [Test]
-    public Task Resume_and_Hand_off_each_explain_what_they_do_from_the_keyboard() => WithHandoffAsync(async (host, _, view) => {
-        await host.SettleUntilAsync(() => host.Vm.Chat.Handoff!.ResumeOffered, "resume offered");
-
-        foreach (var (name, says) in new[] { ("ResumeButton", "Carry on in this session"), ("HandoffButton", "agent, model and permissions") }) {
-            var button = Named<Button>(view, name);
-            await Assert.That(ControlAutomationPeer.CreatePeerForElement(button).GetHelpText()).Contains(says);
-
-            button.Focus(NavigationMethod.Tab);
-            host.Window.KeyPressQwerty(PhysicalKey.F1, RawInputModifiers.Shift);
-            host.Window.KeyReleaseQwerty(PhysicalKey.F1, RawInputModifiers.Shift);
-            host.Settle();
-            await Assert.That(ToolTip.GetIsOpen(button)).IsTrue();
-
-            host.Window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
-            host.Settle();
-            await Assert.That(ToolTip.GetIsOpen(button)).IsFalse();
-        }
-    }, fixture => fixture.OfferResume(Machine), ResumableServerRow());
+    }
 
     const string ManagedWorktree = HandoffComposerFixture.Checkout + "/.capacitor/worktrees/warm-drum";
 
@@ -523,33 +479,16 @@ public class RemoteSessionViewSmokeTests {
         await host.SettleUntilAsync(() => host.Vm.Chat.Handoff!.ResumeOffered, "resume offered");
         await Assert.That(fixture.Ops.ResumeProbes.Single().Directory).IsEqualTo(ManagedWorktree);
 
-        Click(host, Named<Button>(view, "ResumeButton"));
+        Type(host, view, "carry on");
+        Click(host, Named<Button>(view, "HandoffSendButton"));
         await host.SettleUntilAsync(() => fixture.Launch.Requests.Count == 1, "the launch");
 
         var request = fixture.Launch.Requests.Single();
         await Assert.That(request.Resume).IsEqualTo(new ResumeLaunchPayload("s1", ManagedWorktree));
         await Assert.That(request.RepoPath).IsEqualTo(ManagedWorktree);
+        await Assert.That(request.Prompt).IsEqualTo("carry on");
+        await Assert.That(request.Handoff).IsNull();
     }, fixture => fixture.OfferResume(Machine), ResumableServerRow(ManagedWorktree));
-
-    [Test]
-    public Task Hand_off_opens_the_settings_and_Esc_closes_them() => WithHandoffAsync(async (host, fixture, view) => {
-        await host.SettleUntilAsync(() => host.Vm.Chat.Handoff!.ResumeOffered, "resume offered");
-
-        Click(host, Named<Button>(view, "HandoffButton"));
-        await Assert.That(Named<StackPanel>(view, "HandoffStrip").IsEffectivelyVisible).IsTrue();
-        await Assert.That(Named<Button>(view, "ResumeButton").IsEffectivelyVisible).IsFalse();
-        await Assert.That(Named<Button>(view, "CancelHandoffButton").IsEffectivelyVisible).IsTrue();
-
-        var input = Named<TextBox>(view, "HandoffInput");
-        input.Focus();
-        host.Settle();
-        host.Window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
-        host.Settle();
-
-        await Assert.That(Named<StackPanel>(view, "HandoffStrip").IsEffectivelyVisible).IsFalse();
-        await Assert.That(Named<Button>(view, "ResumeButton").IsEffectivelyVisible).IsTrue();
-        await Assert.That(fixture.Launch.Requests).IsEmpty();
-    }, fixture => fixture.OfferResume(Machine), ResumableServerRow());
 
     [Test]
     public Task Dropping_a_file_adds_it_to_the_tray() => WithHandoffAsync(async (host, _, view) => {
@@ -576,85 +515,22 @@ public class RemoteSessionViewSmokeTests {
     });
 
     [Test]
-    public Task Enter_in_the_box_does_not_launch() => WithHandoffAsync(async (host, fixture, view) => {
-        var input = Named<TextBox>(view, "HandoffInput");
-        input.Focus();
-        host.Settle();
-        host.Window.KeyTextInput("line one");
-        host.Window.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
-        host.Window.KeyReleaseQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+    public Task Enter_sends_and_Shift_Enter_adds_a_line() => WithHandoffAsync(async (host, fixture, view) => {
+        Type(host, view, "line one");
+        host.Window.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.Shift);
+        host.Window.KeyReleaseQwerty(PhysicalKey.Enter, RawInputModifiers.Shift);
         host.Window.KeyTextInput("line two");
         host.Settle();
-        await Task.Delay(50);
-        host.Settle();
-
         await Assert.That(fixture.Launch.Requests).IsEmpty();
-        await Assert.That(host.Vm.Chat.Handoff!.Text.ReplaceLineEndings("\n")).IsEqualTo("line one\nline two");
+
+        host.Window.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+        host.Window.KeyReleaseQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+        await host.SettleUntilAsync(() => fixture.Launch.Requests.Count == 1, "the launch");
+
+        var request = fixture.Launch.Requests.Single();
+        await Assert.That(request.Prompt!.ReplaceLineEndings("\n")).IsEqualTo("line one\nline two");
+        await Assert.That(request.Handoff!.SourceSessionId).IsEqualTo("s1");
     });
-
-    [Test]
-    public Task The_agent_chip_flyout_opens_from_the_strip() => WithHandoffAsync(async (host, _, view) => {
-        var chips = view.GetVisualDescendants().OfType<LaunchChipsView>().Single();
-        Click(host, Named<Button>(chips, "AgentChip"));
-
-        var menu = chips.OpenMenuForTesting;
-        await Assert.That(menu).IsNotNull();
-        await Assert.That(menu!.IsOpen).IsTrue();
-        menu.Hide();
-        host.Settle();
-    });
-
-    [Test]
-    public Task A_disabled_handoff_shows_its_reason_and_no_start() => WithHandoffAsync(async (host, _, view) => {
-        var notice = Named<TextBlock>(view, "HandoffNotice");
-        await Assert.That(notice.Text).IsEqualTo(HandoffComposerViewModel.ServerTooOld);
-        await Assert.That(notice.IsEffectivelyVisible).IsTrue();
-        await Assert.That(Named<Button>(view, "StartHandoffButton").IsEffectivelyVisible).IsFalse();
-        await Assert.That(host.Vm.Chat.Handoff!.StripLabel).IsEqualTo("");
-    }, arrange: fixture => fixture.Launch.Features = System.Collections.Frozen.FrozenSet<string>.Empty);
-
-    [Test]
-    public Task A_refusal_and_the_reprobes_reason_both_show() => WithHandoffAsync(async (host, fixture, view) => {
-        fixture.Launch.Next = new LaunchOutcome(false, null, "handoff_start_changed: feature/x moved");
-        fixture.Ops.Answer = request => request.LocalOnly
-            ? new HandoffProbeReplyDto(HandoffRefusals.InvalidTarget, null, null, null, null)
-            : FakeHandoffProbeOps.Reply(FakeHandoffProbeOps.AttachedStart);
-
-        Click(host, Named<Button>(view, "StartHandoffButton"));
-        await host.SettleUntilAsync(() => host.Vm.Chat.Handoff!.DisabledReason is not null, "the re-probe");
-
-        var error = Named<TextBlock>(view, "HandoffErrorText");
-        await Assert.That(error.Text).IsEqualTo(HandoffFailureText.StartChanged);
-        await Assert.That(error.IsEffectivelyVisible).IsTrue();
-        var notice = Named<TextBlock>(view, "HandoffNotice");
-        await Assert.That(notice.Text).IsEqualTo(HandoffComposerViewModel.InvalidTarget);
-        await Assert.That(notice.IsEffectivelyVisible).IsTrue();
-    });
-
-    [Test]
-    public Task An_unreadable_origin_shows_one_line_in_the_banner() => WithHandoffAsync(async (host, fixture, view) => {
-        fixture.Ops.Answer = request => request.LocalOnly
-            ? FakeHandoffProbeOps.Reply(FakeHandoffProbeOps.AttachedStart)
-            : new HandoffProbeReplyDto(null,
-                "fatal: Cannot prompt because user interactivity has been disabled.\n"
-              + "fatal: could not read Username for 'https://github.com': terminal prompts disabled", null, null, null);
-
-        Click(host, Named<Button>(view, "StartHandoffButton"));
-        await host.SettleUntilAsync(() => host.Vm.Chat.Handoff!.Error is not null, "the read of origin");
-
-        var error = Named<TextBlock>(view, "HandoffErrorText");
-        await Assert.That(error.Text).IsEqualTo(HandoffComposerViewModel.OriginSignInNeeded);
-        await Assert.That(error.IsEffectivelyVisible).IsTrue();
-        await Assert.That(Named<Button>(view, "StartHandoffButton").IsEffectivelyVisible).IsTrue();
-        await Assert.That(fixture.Launch.Requests).IsEmpty();
-    });
-
-    [Test]
-    public Task A_connecting_daemon_shows_why_start_waits() => WithHandoffAsync(async (_, _, view) => {
-        var progress = Named<TextBlock>(view, "HandoffProgress");
-        await Assert.That(progress.Text).IsEqualTo(HandoffComposerViewModel.WaitingForDaemon);
-        await Assert.That(progress.IsEffectivelyVisible).IsTrue();
-    }, arrange: fixture => fixture.Daemon.StatusSubject.OnNext(new AttachStatus(AttachState.Connecting, null, null)));
 
     [Test]
     public async Task A_remote_terminal_scrolls_locally_and_sends_keyboard_and_button_arrows() {

@@ -13,21 +13,12 @@ namespace Capacitor.App.ViewModels;
 /// and properties, and the session summary's link cards.
 public sealed partial class WorkContextViewModel {
     WorkContextCard _card = WorkContextCard.Empty(WorkContextPhase.WaitingForSession);
-    readonly AvaloniaList<WorkContextPartViewModel> _parts = new();
-    readonly AvaloniaList<WorkContextPartViewModel> _thisSessionParts = new();
-    readonly AvaloniaList<string> _blockedBy = new();
     readonly AvaloniaList<WorkContextLinkViewModel> _links = new();
     readonly AvaloniaList<WorkContextLinkViewModel> _issues = new();
     readonly List<WorkContextLinkViewModel> _summaryPrs = [];
     readonly AvaloniaList<WorkContextPersonViewModel> _contributors = new();
     string? PrimaryId => _card.PrimaryId;
 
-    public IAvaloniaReadOnlyList<WorkContextPartViewModel> Parts => _parts;
-    /// What the collapsed section lists: the parts this session is attached to, in part order.
-    public IAvaloniaReadOnlyList<WorkContextPartViewModel> ThisSessionParts => _thisSessionParts;
-    /// Open, this session, done: one entry per mark some part carries, so the numbers add up to the list.
-    public IReadOnlyList<WorkContextPartCount> PartCounts { get; private set; } = [];
-    public IAvaloniaReadOnlyList<string> BlockedBy => _blockedBy;
     public IAvaloniaReadOnlyList<WorkContextLinkViewModel> Links => _links;
     public IAvaloniaReadOnlyList<WorkContextLinkViewModel> Issues => _issues;
     public IAvaloniaReadOnlyList<WorkContextPersonViewModel> Contributors => _contributors;
@@ -35,6 +26,7 @@ public sealed partial class WorkContextViewModel {
     public string? Key => _card.Key;
     public string Title => _card.Title;
     public string DisplayTitle => _card.DisplayTitle;
+    public string WorkItemLabel => DisplayTitle.Length > 0 ? DisplayTitle : Key ?? "";
     /// The primary issue folded into the work-item title, so the section leaves it out.
     public bool HasInlineIssue => _card.SeparateIssues.Count < _card.Issues.Count;
     /// The card's separate issues as rows; the bound list itself unless one folded into the title.
@@ -61,24 +53,13 @@ public sealed partial class WorkContextViewModel {
         ? SeparateIssues.Count().ToString(CultureInfo.InvariantCulture)
         : SeparateIssue?.Key ?? "";
 
-    public KcapTip? WorkItemTip {
-        get {
-            var title = FirstNonBlank(DisplayTitle, Key);
-            if (title is null) return null;
-            var state = StateLabel?.ToLowerInvariant();
-            var status = string.IsNullOrEmpty(state) ? null : char.ToUpperInvariant(state[0]) + state[1..];
-            return new(title, status, IsClosed ? "danger" : state == "in flight" ? "active" : null,
-                KcapTipDetail.Present(string.Equals(title, Key, StringComparison.OrdinalIgnoreCase) ? null : KcapTipDetail.Note(Key)));
-        }
-    }
-
     public KcapTip? IssueHeaderTip => HasMultipleIssues
         ? new($"{IssueSectionMeta} linked issues")
         : SeparateIssue?.LinkTip;
 
     void NotifyIdentity() {
         this.RaisePropertyChanged(nameof(DisplayTitle));
-        this.RaisePropertyChanged(nameof(WorkItemTip));
+        this.RaisePropertyChanged(nameof(WorkItemLabel));
         this.RaisePropertyChanged(nameof(HasInlineIssue));
         this.RaisePropertyChanged(nameof(HasSeparateIssue));
         this.RaisePropertyChanged(nameof(SeparateIssue));
@@ -91,18 +72,6 @@ public sealed partial class WorkContextViewModel {
         this.RaisePropertyChanged(nameof(SeparateIssues));
         RaiseRelated();
     }
-    public string? Overview => _card.Overview;
-    /// The server may add kinds; an unknown one is shown as sent, in the in-flight look.
-    public string? StateLabel => _card.StateKind?.Replace('_', ' ').Trim().ToUpperInvariant() is { Length: > 0 } text ? text : null;
-    public bool IsShipped => _card.StateKind == "shipped";
-    public bool IsClosed => _card.StateKind == "closed";
-    public string? PartOfTitle => _card.PartOf?.Title;
-    public string? CycleNote => _card.Cycle switch {
-        "cyclic"        => "Dependencies form a cycle",
-        "indeterminate" => "Dependencies could not be fully resolved",
-        _               => null,
-    };
-
     public WorkContextLinkViewModel? Issue {
         get;
         private set {
@@ -112,15 +81,6 @@ public sealed partial class WorkContextViewModel {
         }
     }
 
-    public string PartsHeader => _parts.Count switch {
-        0     => "0",
-        var n => $"{SettledCount} of {n}",
-    };
-    int SettledCount => _parts.Count(p => p.IsSettled);
-    public bool HasParts => _parts.Count > 0;
-    public bool HasThisSessionParts => _thisSessionParts.Count > 0;
-    public bool HasBlockers => _blockedBy.Count > 0;
-    public bool HasTopologyNotes => HasBlockers || !string.IsNullOrEmpty(CycleNote);
     public bool HasContributors => _contributors.Count > 0;
     public bool ShowsPeople => HasAgent && (_card.Viewer is not { } viewer
         || (_card.Contributors.Count > 0
@@ -158,17 +118,6 @@ public sealed partial class WorkContextViewModel {
     string? _requesterAvatarUrl;
     public string? RequesterAvatarUrl { get => _requesterAvatarUrl; private set => this.RaiseAndSetIfChanged(ref _requesterAvatarUrl, value); }
 
-    public bool PartsExpanded {
-        get;
-        private set {
-            this.RaiseAndSetIfChanged(ref field, value);
-            this.RaisePropertyChanged(nameof(PartsAccessibleName));
-        }
-    }
-    /// The folded counts are told apart only by their marks, so the header names them in words.
-    public string PartsAccessibleName => PartsExpanded || PartCounts.Count == 0
-        ? $"Parts, {PartsHeader}"
-        : $"Parts, {string.Join(", ", PartCounts.Select(c => c.Label))}";
     public bool PeopleExpanded { get; private set => this.RaiseAndSetIfChanged(ref field, value); }
     public bool IssuesExpanded {
         get;
@@ -234,7 +183,6 @@ public sealed partial class WorkContextViewModel {
 
     public bool SubagentsExpanded { get; private set => this.RaiseAndSetIfChanged(ref field, value); }
 
-    public ReactiveCommand<Unit, Unit> TogglePartsCommand { get; private set; } = null!;
     public ReactiveCommand<Unit, Unit> TogglePeopleCommand { get; private set; } = null!;
     public ReactiveCommand<Unit, Unit> ToggleIssuesCommand { get; private set; } = null!;
     public ReactiveCommand<Unit, Unit> ToggleUsageCommand { get; private set; } = null!;
@@ -244,7 +192,6 @@ public sealed partial class WorkContextViewModel {
     public ReactiveCommand<Unit, Unit> ToggleSubagentsCommand { get; private set; } = null!;
 
     void InitializeProjections() {
-        TogglePartsCommand   = Toggle(() => PartsExpanded = !PartsExpanded);
         TogglePeopleCommand  = Toggle(() => PeopleExpanded = !PeopleExpanded);
         ToggleIssuesCommand  = Toggle(() => {
             if (IssuesOverflows) IssuesExpanded = !IssuesExpanded;
@@ -295,6 +242,7 @@ public sealed partial class WorkContextViewModel {
     /// A session change keeps who the viewer is: only a read, a reconnect or a sign-in replaces it.
     void ClearServerProjections(WorkContextPhase phase) {
         ShowCard(WorkContextCard.Empty(phase) with { Viewer = _card.Viewer });
+        ClearSuggestion();
         ClearLinks();
     }
 
@@ -308,8 +256,6 @@ public sealed partial class WorkContextViewModel {
     void ShowCard(WorkContextCard card, bool itemServed = false) {
         var was = _card;
         _card = card;
-        if (!ReferenceEquals(was.Parts, card.Parts))
-            Replace(_parts, [.. card.Parts.Select(p => new WorkContextPartViewModel(p.Title, p.Mark))], p => (p.Title, p.Mark));
         if (!ReferenceEquals(was.Issues, card.Issues)) {
             Replace(_issues, [.. card.Issues.Select(i => new WorkContextLinkViewModel("ISSUE", i.Key, i.Title, i.Url, _opener, identity: i.Identity, state: i.State))],
                 i => (i.Key, i.Title, i.Url, i.Identity));
@@ -321,7 +267,6 @@ public sealed partial class WorkContextViewModel {
             Replace(_contributors, [.. card.Contributors.Select(c => new WorkContextPersonViewModel(c.Name, c.AvatarUrl, c.LastActivityAt, now, c.UserId))],
                 c => (c.UserId, c.Name, c.AvatarUrl, c.LastActivityText));
         }
-        if (!ReferenceEquals(was.BlockedBy, card.BlockedBy)) Replace(_blockedBy, [.. card.BlockedBy.Select(b => b.Title)], b => b);
 
         if (!string.Equals(was.PrimaryId, card.PrimaryId, StringComparison.Ordinal)) {
             _canOpenWorkItem.OnNext(WorkContextIds.ValidWorkItemId(card.PrimaryId) is not null && _openWorkItem is not null);
@@ -334,20 +279,13 @@ public sealed partial class WorkContextViewModel {
             this.RaisePropertyChanged(nameof(IsReady));
             this.RaisePropertyChanged(nameof(ShowsSignIn));
             this.RaisePropertyChanged(nameof(ShowsRetry));
+            this.RaisePropertyChanged(nameof(HasSuggestion));
             this.RaisePropertyChanged(nameof(ShowsReadProgress));
         }
         if (was.IsStale != card.IsStale) this.RaisePropertyChanged(nameof(IsStale));
         if (!Equals(was.Viewer, card.Viewer)) this.RaisePropertyChanged(nameof(ViewerIdentity));
         if (was.Key != card.Key) this.RaisePropertyChanged(nameof(Key));
         if (was.Title != card.Title) this.RaisePropertyChanged(nameof(Title));
-        if (was.Overview != card.Overview) this.RaisePropertyChanged(nameof(Overview));
-        if (was.StateKind != card.StateKind) {
-            this.RaisePropertyChanged(nameof(StateLabel));
-            this.RaisePropertyChanged(nameof(IsShipped));
-            this.RaisePropertyChanged(nameof(IsClosed));
-        }
-        if (was.PartOf?.Title != card.PartOf?.Title) this.RaisePropertyChanged(nameof(PartOfTitle));
-        if (was.Cycle != card.Cycle) this.RaisePropertyChanged(nameof(CycleNote));
         if (was.SessionCount != card.SessionCount) this.RaisePropertyChanged(nameof(WhoCountText));
         Issue = _issues.FirstOrDefault();
         ResolveRequesterAvatar();
@@ -356,28 +294,8 @@ public sealed partial class WorkContextViewModel {
     }
 
     void RaiseCardCounts() {
-        SyncPartsFold();
-        this.RaisePropertyChanged(nameof(PartsHeader));
-        this.RaisePropertyChanged(nameof(PartsAccessibleName));
-        this.RaisePropertyChanged(nameof(HasParts));
-        this.RaisePropertyChanged(nameof(HasThisSessionParts));
-        this.RaisePropertyChanged(nameof(HasBlockers));
-        this.RaisePropertyChanged(nameof(HasTopologyNotes));
         this.RaisePropertyChanged(nameof(HasContributors));
         this.RaisePropertyChanged(nameof(ShowsPeople));
-    }
-
-    void SyncPartsFold() {
-        StableRows.Sync(_thisSessionParts, _parts.Where(p => p.IsThisSession));
-        WorkContextPartCount[] counts = [
-            new(WorkContextPartMark.Unknown, _parts.Count(p => p.Mark == WorkContextPartMark.Unknown)),
-            new(WorkContextPartMark.ThisSession, _thisSessionParts.Count),
-            new(WorkContextPartMark.Settled, SettledCount),
-        ];
-        var present = counts.Where(c => c.Count > 0).ToArray();
-        if (present.SequenceEqual(PartCounts)) return;
-        PartCounts = present;
-        this.RaisePropertyChanged(nameof(PartCounts));
     }
 
     void RaiseRelated() {

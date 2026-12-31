@@ -1,0 +1,113 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="clr-namespace:Capacitor.App.ViewModels"
+             xmlns:views="clr-namespace:Capacitor.App.Views"
+             x:Class="Capacitor.App.Views.SessionLimitsBar"
+             x:DataType="vm:ChatTabViewModel">
+    <Border BorderBrush="{StaticResource KcapBorderBrush}" BorderThickness="0,1,0,0">
+    <Button x:Name="AccountLimitsButton" Classes="kcapGhost" Height="30" MinHeight="30" Padding="20,0" CornerRadius="0"
+            HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center"
+            AutomationProperties.Name="Account limits"
+            AutomationProperties.HelpText="{Binding AccountLimitsHelp}"
+            ToolTip.Tip="{Binding AccountLabel, StringFormat='Account limits · {0}'}">
+        <views:LimitsBarPanel Spacing="16">
+            <DockPanel x:Name="LimitsAccount" ClipToBounds="True" HorizontalSpacing="6">
+                <ContentControl DockPanel.Dock="Left" VerticalAlignment="Center"
+                                Content="{Binding AccountVendor, Converter={x:Static views:VendorGlyphConverter.Instance}, ConverterParameter=12}" />
+                <views:AppIcon x:Name="AccountLimitHitMark" DockPanel.Dock="Left" Kind="CircleExclamationPoint" Size="12" VerticalAlignment="Center"
+                               Foreground="{StaticResource KcapDangerBrush}"
+                               IsVisible="{Binding AccountStripUsage.LimitHit, FallbackValue=False}" />
+                <TextBlock Text="{Binding AccountLabel}" FontSize="{StaticResource KcapFontSizeSmall}" VerticalAlignment="Center"
+                           Foreground="{StaticResource KcapMutedBrush}" TextTrimming="CharacterEllipsis" />
+            </DockPanel>
+            <StackPanel x:Name="LimitsUsage" Orientation="Horizontal" Spacing="14">
+                <ItemsControl ItemsSource="{Binding AccountStripUsage.Bars}" VerticalAlignment="Center"
+                              IsVisible="{Binding !!AccountStripUsage.Bars.Count, FallbackValue=False}">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate><StackPanel Orientation="Horizontal" Spacing="14" /></ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="vm:UsageBar">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <TextBlock Text="{Binding Label}" FontSize="{StaticResource KcapFontSizeSmall}" VerticalAlignment="Center"
+                                           Foreground="{StaticResource KcapMutedBrush}" />
+                                <Border Width="56" Height="4" CornerRadius="2" VerticalAlignment="Center" Background="{StaticResource KcapBorderBrush}">
+                                    <Border HorizontalAlignment="Left" CornerRadius="2"
+                                            Width="{Binding Converter={x:Static views:UsageBarFillConverter.Instance}, ConverterParameter=56}"
+                                            Background="{Binding Tone, Converter={x:Static views:UsageToneBrushConverter.Instance}}" />
+                                </Border>
+                                <TextBlock Text="{Binding PercentText}" FontSize="{StaticResource KcapFontSizeSmall}" VerticalAlignment="Center"
+                                           Foreground="{Binding Tone, Converter={x:Static views:UsageToneBrushConverter.Instance}, ConverterParameter=Text}" />
+                            </StackPanel>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <TextBlock Text="{Binding AccountLimitsStatus}" FontSize="{StaticResource KcapFontSizeSmall}" VerticalAlignment="Center"
+                           Foreground="{StaticResource KcapMutedBrush}"
+                           IsVisible="{Binding AccountLimitsStatus, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+            </StackPanel>
+            <Panel x:Name="LimitsReset" ClipToBounds="True">
+                <TextBlock Text="{Binding AccountStripUsage.BlockedText}" FontSize="{StaticResource KcapFontSizeSmall}" FontWeight="SemiBold"
+                           VerticalAlignment="Center" Foreground="{StaticResource KcapDangerBrush}"
+                           IsVisible="{Binding AccountStripUsage.BlockedText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                <TextBlock Text="{Binding AccountStripUsage.NextResetText}" FontSize="{StaticResource KcapFontSizeSmall}"
+                           VerticalAlignment="Center" Foreground="{StaticResource KcapMutedBrush}"
+                           IsVisible="{Binding AccountStripUsage.BlockedText, Converter={x:Static StringConverters.IsNullOrEmpty}, FallbackValue=False}" />
+            </Panel>
+        </views:LimitsBarPanel>
+        <Button.Flyout>
+            <Flyout Placement="TopEdgeAlignedLeft" VerticalOffset="-6" FlyoutPresenterClasses="kcapPanel"
+                    Opened="OnOpened">
+                <ScrollViewer x:Name="AccountLimitsScroll" MaxHeight="235" Width="300" HorizontalScrollBarVisibility="Disabled"
+                              VerticalScrollBarVisibility="Auto" Focusable="True"
+                              AutomationProperties.Name="Account limits and reset times"
+                              AutomationProperties.HelpText="Use Page Up and Page Down to scroll. Escape closes account limits.">
+                    <StackPanel Margin="12" Spacing="8">
+                        <TextBlock Text="Account limits" FontWeight="SemiBold"
+                                   FontSize="{StaticResource KcapFontSizeBody}"
+                                   AutomationProperties.HeadingLevel="2"
+                                   Foreground="{StaticResource KcapTextBrush}" />
+                        <TextBlock FontSize="{StaticResource KcapFontSizeBody}" Text="{Binding AccountLabel}" TextWrapping="Wrap" Foreground="{StaticResource KcapTextBrush}" />
+                        <TextBlock Text="{Binding AccountDirectory}" TextWrapping="WrapWithOverflow"
+                                   TextTrimming="CharacterEllipsis" MaxLines="2" ToolTip.Tip="{Binding AccountDirectory}"
+                                   FontSize="{StaticResource KcapFontSizeSmall}" Foreground="{StaticResource KcapMutedBrush}" />
+                        <TextBlock FontSize="{StaticResource KcapFontSizeBody}" Text="{Binding AccountStripUsage.BlockedText}" Foreground="{StaticResource KcapDangerBrush}"
+                                   TextWrapping="Wrap" IsVisible="{Binding AccountStripUsage.BlockedText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                        <views:UsageAwaitingReading x:Name="AccountAwaitingReading" Margin="0,4,0,0"
+                                                    IsVisible="{Binding AccountStripUsage.AwaitingReading, FallbackValue=False}" />
+                        <TextBlock FontSize="{StaticResource KcapFontSizeBody}" Text="{Binding AccountLimitsSummary}" TextWrapping="Wrap" Foreground="{StaticResource KcapMutedBrush}"
+                                   IsVisible="{Binding AccountLimitsSummary, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                        <ItemsControl ItemsSource="{Binding AccountStripUsage.Bars}">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate><StackPanel Spacing="8" /></ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="vm:UsageBar">
+                                    <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto,Auto" RowSpacing="4">
+                                        <TextBlock FontSize="{StaticResource KcapFontSizeBody}" Grid.Row="0" Grid.Column="0" Text="{Binding Label}" Foreground="{StaticResource KcapTextBrush}" />
+                                        <TextBlock FontSize="{StaticResource KcapFontSizeBody}" Grid.Row="0" Grid.Column="1" Text="{Binding PercentText}"
+                                                   Foreground="{Binding Tone, Converter={x:Static views:UsageToneBrushConverter.Instance}, ConverterParameter=Text}" />
+                                        <Border Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="2" Height="4" CornerRadius="2"
+                                                HorizontalAlignment="Left" Width="276" Background="{StaticResource KcapBorderBrush}">
+                                            <Border HorizontalAlignment="Left" CornerRadius="2"
+                                                    Width="{Binding Converter={x:Static views:UsageBarFillConverter.Instance}, ConverterParameter=276}"
+                                                    Background="{Binding Tone, Converter={x:Static views:UsageToneBrushConverter.Instance}}" />
+                                        </Border>
+                                        <TextBlock Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="2" Text="{Binding ResetText}" TextWrapping="Wrap"
+                                                   IsVisible="{Binding ResetText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                                                   FontSize="{StaticResource KcapFontSizeSmall}" Foreground="{StaticResource KcapMutedBrush}" />
+                                    </Grid>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <TextBlock FontSize="{StaticResource KcapFontSizeSmall}" Text="{Binding AccountStripUsage.PerModelText}" Foreground="{StaticResource KcapMutedBrush}"
+                                   TextWrapping="Wrap" IsVisible="{Binding AccountStripUsage.PerModelText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                        <TextBlock FontSize="{StaticResource KcapFontSizeSmall}" Text="{Binding AccountStripUsage.AgeText}" Foreground="{StaticResource KcapMutedBrush}"
+                                   TextWrapping="Wrap" IsVisible="{Binding AccountStripUsage.AgeText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                    </StackPanel>
+                </ScrollViewer>
+            </Flyout>
+        </Button.Flyout>
+    </Button>
+    </Border>
+</UserControl>

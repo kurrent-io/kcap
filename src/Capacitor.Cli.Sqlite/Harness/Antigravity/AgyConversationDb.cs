@@ -11,8 +11,6 @@ namespace Capacitor.Cli.Sqlite.Harness.Antigravity;
 /// read is best-effort: a missing, locked or unrecognised database reads as null.
 /// </summary>
 public static class AgyConversationDb {
-    static AgyConversationDb() => SqliteNativeResolver.Register();
-
     /// <summary>The model id of the newest generation that names one.</summary>
     public static string? LatestModel(string dbPath) =>
         SqliteReadOnly.Read(dbPath, cmd => {

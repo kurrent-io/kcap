@@ -24,6 +24,7 @@ public class HostedSessionEnvGlobalSetup {
         HostedAgent.CodexAutoReviewVar,
         HostedAgent.SkipVar,
         HostedAgent.DaemonAgentIdVar,
+        HostedAgent.ProjectIdVar,
         DaemonNameResolver.NameVar,
         ProfileOverrides.UrlVar,
         ProfileOverrides.ProfileVar,

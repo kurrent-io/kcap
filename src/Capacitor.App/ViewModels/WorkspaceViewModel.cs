@@ -208,6 +208,12 @@ public sealed class WorkspaceViewModel : ReactiveObject, ISessionWorkspace {
     /// The app's own move to the tab, which reports nothing; the tab commands are the user's.
     public void ShowArtefacts() { if (ShowsArtefactsTab) ActiveTab = WorkspaceTab.Artefacts; }
 
+    public void ShowChat() {
+        if (Chat is null) return;
+        CloseSubagent();
+        ActiveTab = WorkspaceTab.Chat;
+    }
+
     /// <inheritdoc cref="ShowArtefacts"/>
     public void ShowTerminal() => ActiveTab = WorkspaceTab.Terminal;
 
@@ -271,14 +277,16 @@ public sealed class WorkspaceViewModel : ReactiveObject, ISessionWorkspace {
             IPlanSource? plans = null, IPlanArtifactSource? planArtifacts = null, SessionRunActivity? commands = null,
             ComposerDrafts? drafts = null, ChatFindMemory? finds = null, Func<string, Action>? inputSending = null,
             Func<string, ResumeLedgerEntry?>? resumeLedger = null, LastReads<PullRequestSnapshot>? pullRequestSnapshots = null,
-            LocalTranscripts? transcripts = null, Action<string>? pullRequestLinksChanged = null, AccountReadings? readings = null,
+            LocalTranscripts? transcripts = null, Action<string>? pullRequestLinksChanged = null,
+            Action<PullRequestSubjectDto, PullRequestOverviewDto>? pullRequestRevealed = null, AccountReadings? readings = null,
             IMessageSenderSource? senders = null,
             IObservable<string?>? appSubject = null, IAppNotifier? notifier = null,
             IObservable<ServerLaneStatus>? serverLane = null, WorkContextLayout? workContextLayout = null,
             HandoffOutcomeReader? handoffOutcomes = null,
             IPageContentSource? pageContent = null, PageLinkRouter? pageLinks = null, IWebViewAvailability? webView = null,
             ComposerPickers? pickers = null,
-            Func<bool>? inAppPages = null, IObservable<SessionModelCatalog>? models = null,
+            IWorkItemPageApi? workItems = null, Action<string>? openWorkItem = null,
+            IObservable<SessionModelCatalog>? models = null,
             PendingWakeUps? wakeUps = null, ChatMarks? chatMarks = null, ChatReadingPositions? readingPositions = null,
             DesktopUsage? usage = null) {
         AgentId = agentId;
@@ -353,7 +361,7 @@ public sealed class WorkspaceViewModel : ReactiveObject, ISessionWorkspace {
         commands?.Track($"local:{agentId}", runs, () => Chat?.ReleaseFeed()).DisposeWith(_disposables);
         var planActivity = new PlanActivity();
         Artefacts = new ArtefactsTabViewModel(planArtifacts, planActivity, time, opener: opener,
-            pageContent: pageContent, pageLinks: pageLinks, webView: webView, inAppPages: inAppPages);
+            pageContent: pageContent, pageLinks: pageLinks, webView: webView);
         Artefacts.OpenRequested += ShowArtefacts;
         _disposables.Add(Disposable.Create(() => Artefacts.OpenRequested -= ShowArtefacts));
         // Keep the tab while a visible session's read is in flight; do not force it on for a
@@ -364,11 +372,11 @@ public sealed class WorkspaceViewModel : ReactiveObject, ISessionWorkspace {
                 if (!show && IsArtefactsActive) ActiveTab = WorkspaceTab.Chat;
             }).DisposeWith(_disposables);
         WorkContext = new WorkContextViewModel(presence.Select(p => p.Dto), workContext, time, opener, runs, requestSignIn, signInCompleted,
-            actions.OpenWorkItemInWeb, plans, planActivity, artefacts: Artefacts, serverLane: serverLane,
+            openWorkItem, plans, planActivity, artefacts: Artefacts, serverLane: serverLane,
             canSendToAgent: () => Chat is { ShowsComposer: true, CanSendText: true },
             sendToAgent: text => Chat?.SendTextAsync(text) ?? Task.FromResult(false),
             canDraftForAgent: () => Chat is { ShowsComposer: true }, draftForAgent: PrefillComposer, models: models,
-            layout: workContextLayout);
+            layout: workContextLayout, workItems: workItems, notifier: notifier);
         _showsProgressiveDisclosure = Observable.Switch(this.WhenAnyValue(w => w.IsChatActive, w => w.Chat, w => w.Subagent,
                 (active, chat, subagent) => active ? subagent?.Chat ?? chat : null)
             .Select(static chat => chat is null ? Observable.Return(false) : chat.WhenAnyValue(c => c.HasProgressiveDisclosureMarks)))
@@ -383,7 +391,7 @@ public sealed class WorkspaceViewModel : ReactiveObject, ISessionWorkspace {
             .Subscribe(_ => CloseSubagent()).DisposeWith(_disposables);
         PullRequests = pullRequests is null ? null : new PullRequestContextViewModel(presence.Select(p => p.Dto), pullRequests, time, opener,
             () => ActiveTab = WorkspaceTab.PullRequest, requestSignIn, linkGitHub, signInCompleted, () => WorkContext.PrimaryRepository,
-            snapshots: pullRequestSnapshots, linksChanged: pullRequestLinksChanged, requestFix: PrefillComposer, canRequestFix: () => Chat is { ShowsComposer: true });
+            snapshots: pullRequestSnapshots, linksChanged: pullRequestLinksChanged, overviewRevealed: pullRequestRevealed, requestFix: PrefillComposer, canRequestFix: () => Chat is { ShowsComposer: true });
         WorkContext.PullRequests = PullRequests;
         if (PullRequests is { } context)
             context.HasPullRequestChanges.CombineLatest(context.WhenAnyValueUnsafe(pr => pr.HasListed), (has, listed) => (has, listed))
@@ -566,7 +574,7 @@ public sealed class WorkspaceViewModel : ReactiveObject, ISessionWorkspace {
             var kind  = dto?.Kind ?? row?.Kind ?? UnresolvedKind;
             var label = dto?.Kind == AgentActionService.AttachedKind ? AttachedAgentCopy.SteeredSession
                       : dto is not null ? $"{dto.Kind} · {dto.Vendor} · {RepoLabel.Leaf(dto.RepoPath)}"
-                      : row is not null ? $"{row.Kind} · {row.Vendor} · {RepoLabel.Leaf(row.RepoPath)}"
+                      : row is not null ? AgentActionService.StopLabel(row)
                       : agentId;
             actions.RequestStop(agentId, label, kind);
         }, canStop);

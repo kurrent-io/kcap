@@ -73,6 +73,136 @@ public class DaemonLifecycleControllerTests {
     }
 
     [Test]
+    public async Task Idle_scheduled_task_after_update_starts_without_advancing_the_clock() {
+        await using var h = new Harness();
+        h.Controller.RestartExpected = () => true;
+        h.Controller.CheckUpdateTask = () => true;
+        h.Cli.StatusBehavior = _ => Task.FromResult<ServiceSnapshot?>(
+            Snap(unitPresent: true, state: "installed", supervisor: "windows_scheduled_task"));
+        h.Start();
+        h.PushUnreachable();
+
+        await WaitUntilAsync(() => h.Lane.Requests.Count == 1);
+        await Assert.That(h.Lane.Requests[0].Verb).IsEqualTo(MutationVerb.StartVerified);
+    }
+
+    [Test]
+    [Arguments("windows_service", "installed")]
+    [Arguments("windows_scheduled_task", "running")]
+    public async Task Update_waits_for_the_service_or_a_running_wrapper(string supervisor, string state) {
+        await using var h = new Harness();
+        h.Controller.RestartExpected = () => true;
+        h.Controller.CheckUpdateTask = () => true;
+        h.Cli.StatusBehavior = _ => Task.FromResult<ServiceSnapshot?>(
+            Snap(unitPresent: true, state: state, supervisor: supervisor));
+        h.Start();
+        h.PushUnreachable();
+
+        await WaitUntilAsync(() => h.Time.TimersCreated >= 1, what: "the restart wait");
+        await Assert.That(h.Lane.Requests).IsEmpty();
+    }
+
+    static ServiceSnapshot UpdateTask(string state = "installed") =>
+        Snap(unitPresent: true, state: state, supervisor: "windows_scheduled_task");
+
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task Connecting_during_update_probe_keeps_startup_open_until_attach_finishes(bool connects) {
+        await using var h = new Harness();
+        var probe = new TaskCompletionSource<ServiceSnapshot?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        h.Controller.RestartExpected = () => h.Client.StatusSubject.Value.State != AttachState.Connected;
+        h.Controller.CheckUpdateTask = h.Controller.RestartExpected;
+        h.Cli.StatusBehavior = _ => probe.Task;
+        h.Start();
+        h.PushUnreachable();
+        await WaitUntilAsync(() => h.Cli.StatusCallCount == 1);
+        h.PushConnecting();
+        probe.SetResult(UpdateTask());
+        await WaitUntilAsync(() => h.Time.TimersCreated > 0 || h.Controller.PhaseClosed.IsCompleted);
+        await Assert.That(h.Controller.PhaseClosed.IsCompleted).IsFalse();
+        await Assert.That(h.Lane.Requests).IsEmpty();
+
+        if (connects) h.PushConnected();
+        else h.PushUnreachable();
+        h.Clock.Advance(DaemonLifecycleController.UpdateTaskPoll);
+        await h.Controller.PhaseClosed.WaitAsync(TimeSpan.FromSeconds(5));
+        await Assert.That(h.Lane.Requests.Count).IsEqualTo(connects ? 0 : 1);
+    }
+
+    [Test]
+    public async Task Grace_expiring_during_reattach_preserves_startup_on_failure() {
+        await using var h = new Harness();
+        var expected = true;
+        h.Controller.RestartExpected = () => expected;
+        h.Controller.CheckUpdateTask = () => expected;
+        h.Cli.StatusBehavior = _ => Task.FromResult<ServiceSnapshot?>(UpdateTask("running"));
+        h.Start();
+        h.PushUnreachable();
+        await WaitUntilAsync(() => h.Time.TimersCreated > 0);
+        h.PushConnecting();
+        expected = false;
+        var timers = h.Time.TimersCreated;
+        h.Clock.Advance(ExpectedDaemonRestart.Grace);
+        await WaitUntilAsync(() => h.Time.TimersCreated > timers || h.Controller.PhaseClosed.IsCompleted);
+        await Assert.That(h.Controller.PhaseClosed.IsCompleted).IsFalse();
+        h.Cli.StatusBehavior = _ => Task.FromResult<ServiceSnapshot?>(UpdateTask());
+        h.PushUnreachable();
+        h.Clock.Advance(TimeSpan.FromSeconds(1));
+        await h.Controller.PhaseClosed.WaitAsync(TimeSpan.FromSeconds(5));
+        await Assert.That(h.Lane.Requests.Single().Verb).IsEqualTo(MutationVerb.StartVerified);
+    }
+
+    [Test]
+    [Arguments("status")]
+    [Arguments("profile")]
+    public async Task Restart_protection_arriving_during_update_start_defers_dispatch(string during) {
+        await using var h = new Harness();
+        var pending = false;
+        h.Controller.RestartExpected = () => true;
+        h.Controller.CheckUpdateTask = () => !pending;
+        h.Cli.StatusBehavior = _ => {
+            if (during == "status") pending = true;
+            return Task.FromResult<ServiceSnapshot?>(UpdateTask());
+        };
+        h.ResolveProfile = () => {
+            if (during == "profile") pending = true;
+            return Task.FromResult(h.ProfileName);
+        };
+        h.Start();
+        h.PushUnreachable();
+        await WaitUntilAsync(() => h.Time.TimersCreated > 0 || h.Controller.PhaseClosed.IsCompleted);
+        await Assert.That(h.Lane.Requests).IsEmpty();
+        await Assert.That(h.Controller.PhaseClosed.IsCompleted).IsFalse();
+        pending = false;
+        h.ResolveProfile = null;
+        h.Cli.StatusBehavior = _ => Task.FromResult<ServiceSnapshot?>(UpdateTask());
+        h.Clock.Advance(DaemonLifecycleController.UpdateTaskPoll);
+        await h.Controller.PhaseClosed.WaitAsync(TimeSpan.FromSeconds(5));
+        await Assert.That(h.Lane.Requests.Single().Verb).IsEqualTo(MutationVerb.StartVerified);
+    }
+
+    [Test]
+    [Arguments("running")]
+    [Arguments("failed")]
+    public async Task Update_rechecks_an_inconclusive_probe_before_grace_expires(string first) {
+        await using var h = new Harness();
+        h.Controller.RestartExpected = () => true;
+        h.Controller.CheckUpdateTask = () => true;
+        h.Cli.StatusBehavior = _ => first == "failed"
+            ? throw new IOException("status unavailable")
+            : Task.FromResult<ServiceSnapshot?>(UpdateTask("running"));
+        h.Start();
+        h.PushUnreachable();
+        await WaitUntilAsync(() => h.Time.TimersCreated > 0);
+        await Assert.That(h.Lane.Requests).IsEmpty();
+        h.Cli.StatusBehavior = _ => Task.FromResult<ServiceSnapshot?>(UpdateTask());
+        h.Clock.Advance(DaemonLifecycleController.UpdateTaskPoll);
+        await h.Controller.PhaseClosed.WaitAsync(TimeSpan.FromSeconds(5));
+        await Assert.That(h.Lane.Requests.Single().Verb).IsEqualTo(MutationVerb.StartVerified);
+    }
+
+    [Test]
     public async Task Row2_loaded_inactive_plist_present_daemonPid_null_starts_verified() {
         await using var h = new Harness();
         h.Cli.StatusBehavior = _ => Task.FromResult<ServiceSnapshot?>(Snap(unitPresent: true, state: "installed"));
@@ -2598,6 +2728,7 @@ public class DaemonLifecycleControllerTests {
         public readonly DaemonLifecycleController Controller;
         public readonly string? CanonicalServer;
 
+        public Func<Task<string?>>? ResolveProfile;
         public string? ProfileName = "default";
         public bool NeedsAppRestart;
         public bool OffersSupervision = true;
@@ -2608,8 +2739,9 @@ public class DaemonLifecycleControllerTests {
             CanonicalServer = canonicalServer;
             Time  = new TimerCountingTimeProvider(Clock);
             Controller = new DaemonLifecycleController(
-                Client, Cli, Probe, Surface, () => Task.FromResult<string?>(ProfileName), Time,
+                Client, Cli, Probe, Surface, () => ResolveProfile?.Invoke() ?? Task.FromResult<string?>(ProfileName), Time,
                 CanonicalServer, Lane.RunAsync, autoActionsPermanentlyClosed, () => NeedsAppRestart) {
+                RunUpdateStart = Lane.RunAsync,
                 OffersSupervision = () => OffersSupervision,
                 ReplacesOutsideDaemon = () => ReplacesOutsideDaemon,
             };
@@ -2733,13 +2865,29 @@ sealed class FakeKcapCli : IKcapCli {
         return DetachedStartBehavior(ct);
     }
 
+    public readonly List<bool> DaemonStopCalls = [];
+    public Func<bool, CancellationToken, Task<ProcessResult>> DaemonStopBehavior = (_, _) => Task.FromResult(new ProcessResult(0, "", "", false));
+    public Task<ProcessResult> DaemonStopAsync(bool supervised, CancellationToken ct) {
+        DaemonStopCalls.Add(supervised);
+        return DaemonStopBehavior(supervised, ct);
+    }
+
     public int PluginInstallCallCount;
     public readonly List<string?> PluginInstallCalls = []; // call-order proof for sequential-install tests
     public readonly List<IReadOnlyList<string>> PluginInstallOptions = [];
     public Func<string?, CancellationToken, Task<ProcessResult>> PluginInstallBehavior =
         (_, _) => Task.FromResult(new ProcessResult(0, "", "", false));
     public Func<string?, CancellationToken, Task<ProcessResult>> PluginRemoveBehavior = (_, _) => throw new NotSupportedException();
-    public Task<ProcessResult> PluginRemoveAsync(string? vendorFlag, CancellationToken ct) => PluginRemoveBehavior(vendorFlag, ct);
+    public readonly List<string?> PluginRemoveCalls = [];
+    public Task<ProcessResult> PluginRemoveAsync(string? vendorFlag, CancellationToken ct) {
+        PluginRemoveCalls.Add(vendorFlag);
+        return PluginRemoveBehavior(vendorFlag, ct);
+    }
+    public readonly List<(string Vendor, bool Enabled)> PluginRecordingCalls = [];
+    public Task<ProcessResult> PluginRecordingAsync(string vendorFlag, bool enabled, CancellationToken ct) {
+        PluginRecordingCalls.Add((vendorFlag, enabled));
+        return enabled ? PluginInstallBehavior(vendorFlag, ct) : PluginRemoveBehavior(vendorFlag, ct);
+    }
 
     public Task<ProcessResult> PluginInstallAsync(string? vendorFlag, CancellationToken ct, IReadOnlyList<string>? options = null) {
         PluginInstallCallCount++;

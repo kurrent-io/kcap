@@ -1,3 +1,6 @@
+using System.Buffers;
+using System.Text;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using Capacitor.Models.Transcripts.Harness.Codex;
 
@@ -16,6 +19,8 @@ public static class ToolDetail {
     const int MaxQuestionLength = 400;
     const string WorktreesSegment = "/.capacitor/worktrees/";
 
+    static readonly JsonWriterOptions Readable = new() { Indented = true, NewLine = "\n", Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+
     static readonly string[] Keys = [
         "description", "command", "cmd", "file_path", "path", "notebook_path", "pattern", "query", "url", "skill", "prompt", "input",
     ];
@@ -24,6 +29,22 @@ public static class ToolDetail {
 
     public static string From(string? inputJson, string? root = null, ToolCategory category = ToolCategory.Other) =>
         Read(inputJson, root, category, elidePaths: true).Text;
+
+    /// What a person approving a call reads on its card. An MCP tool's arguments have no known key that says what
+    /// the call does, so all of them show, whole: a cut could take the part that matters. As JSON, because an
+    /// argument's own line breaks could otherwise pass for another argument.
+    public static string ForPermission(string toolName, string? inputJson, string? root = null) {
+        if (!toolName.StartsWith("mcp__", StringComparison.Ordinal) || string.IsNullOrEmpty(inputJson)) return From(inputJson, root);
+        try {
+            using var doc = JsonDocument.Parse(inputJson);
+            if (!doc.RootElement.IsObject || !doc.RootElement.EnumerateObject().Any()) return "";
+            var buffer = new ArrayBufferWriter<byte>();
+            using (var writer = new Utf8JsonWriter(buffer, Readable)) doc.RootElement.WriteTo(writer);
+            return Encoding.UTF8.GetString(buffer.WrittenSpan);
+        } catch (JsonException) {
+            return "";
+        }
+    }
 
     /// Chat trims paths against the row's measured width; notification and permission summaries
     /// use From's character budget instead.

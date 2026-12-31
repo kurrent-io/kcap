@@ -5,7 +5,8 @@ namespace Capacitor.Cli.Services;
 
 /// <summary>PID-file owner, live identity-validated via the daemon's start token.</summary>
 public static class DaemonPidProbe {
-    internal readonly record struct PidEntry(int Pid, string? StartToken);
+    /// <param name="InstanceId">Null from a daemon that does not write it.</param>
+    internal readonly record struct PidEntry(int Pid, string? StartToken, string? InstanceId = null);
 
     /// <summary>
     /// Validated live owner of <paramref name="daemonName"/>, or null when the PID file is
@@ -40,7 +41,7 @@ public static class DaemonPidProbe {
 
         var startToken = lines.Length > 1 ? lines[1] : null;
 
-        return new PidEntry(pid, startToken);
+        return new PidEntry(pid, startToken, lines.Length > 2 ? lines[2] : null);
     }
 
     /// <summary>

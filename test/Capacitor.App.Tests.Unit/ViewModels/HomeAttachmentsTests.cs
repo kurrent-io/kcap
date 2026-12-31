@@ -682,6 +682,36 @@ public class HomeAttachmentsTests {
         });
     }
 
+    /// <summary>Picking the local machine again while the way back to a remote one is checked keeps it, off the task's
+    /// checkout.</summary>
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task Keeping_the_local_machine_while_a_dropped_task_is_undone_wins_over_the_way_back() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            using var tmp = TempDir.WithPathTo("app-state.json", out var path);
+            using var rig = new Rig();
+            var vm = rig.Start(path);
+            var local = vm.SelectedMachine;
+            rig.Daemons.OnNext([Machine("studio", null)]);
+            await vm.SelectMachineAsync("studio", isLocal: false);
+            await vm.SelectRepositoryAsync("/studio/prior");
+            await vm.FillFromNextWorkAsync(new("wi:a", "A-1 Fix it", "A-1 Fix it", local, true, "/repo/task", "Recorded context"));
+            await Assert.That((vm.SelectedMachine, vm.SelectedRepoPath)).IsEqualTo((local, "/repo/task"));
+            var viewer = new TaskCompletionSource();
+            rig.ViewerGate = viewer.Task;
+
+            vm.ForgetNextWork();
+            await vm.SelectMachineAsync(local, isLocal: true);
+            viewer.SetResult();
+
+            // Nobody awaits the way back.
+            var started = System.Diagnostics.Stopwatch.StartNew();
+            while (vm.SelectedRepoPath == "/repo/task" && started.Elapsed < TimeSpan.FromSeconds(5)) await Task.Delay(10);
+            await Assert.That(vm.RemoteMachineSelected).IsFalse();
+            await Assert.That((vm.SelectedMachine, vm.SelectedRepoPath)).IsEqualTo((local, HomeViewModel.ScratchRepoPath));
+        });
+    }
+
     /// <summary>A dropped pick puts the launcher back, but never pairs one machine with another's repository.</summary>
     [Test]
     [NotInParallel("AvaloniaSession")]

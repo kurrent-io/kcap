@@ -9,8 +9,10 @@
             <StackPanel Spacing="6">
                 <views:ChatKindHeader Label="Permission" IconKind="{x:Static views:ToolCategoryIcons.PermissionIcon}" />
                 <TextBlock Text="{Binding ToolName}" FontSize="{StaticResource KcapFontSizeBody}" TextWrapping="Wrap" Foreground="{StaticResource KcapTextBrush}" />
-                <TextBlock Text="{Binding Detail}" FontSize="{StaticResource KcapFontSizeSmall}" Foreground="{StaticResource KcapMutedBrush}"
-                           TextTrimming="{x:Static views:ChatTrimming.MiddleEllipsis}" />
+                <ScrollViewer MaxHeight="160" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+                    <TextBlock Text="{Binding Detail}" FontSize="{StaticResource KcapFontSizeSmall}" Foreground="{StaticResource KcapMutedBrush}"
+                               TextWrapping="Wrap" />
+                </ScrollViewer>
                 <TextBlock Text="{Binding WaitingOn}" FontSize="{StaticResource KcapFontSizeSmall}" Foreground="{StaticResource KcapMutedBrush}" TextWrapping="Wrap"
                            IsVisible="{Binding WaitingOn, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
                 <TextBlock Text="{x:Static vm:AttachedAgentCopy.AlsoWaitingInSession}" FontSize="{StaticResource KcapFontSizeSmall}" Foreground="{StaticResource KcapMutedBrush}"
@@ -31,9 +33,9 @@
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
                     <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right" IsVisible="{Binding !HasOptions}">
-                        <Button Classes="kcapChip" Content="Deny" Command="{Binding DenyCommand}" Padding="10,4" FontSize="{StaticResource KcapFontSizeSmall}" CornerRadius="7" />
-                        <Button Classes="kcapChip" Content="Allow always" Command="{Binding AllowAlwaysCommand}" IsVisible="{Binding ShowsAllowAlways}" Padding="10,4" FontSize="{StaticResource KcapFontSizeSmall}" CornerRadius="7" />
-                        <Button Classes="kcapPrimary" Content="Allow" Command="{Binding AllowCommand}" Padding="12,4" FontSize="{StaticResource KcapFontSizeSmall}" FontWeight="SemiBold" />
+                        <Button Classes="kcapChip kcapCompact" Content="Deny" Command="{Binding DenyCommand}" />
+                        <Button Classes="kcapChip kcapCompact" Content="Allow always" Command="{Binding AllowAlwaysCommand}" IsVisible="{Binding ShowsAllowAlways}" />
+                        <Button Classes="kcapPrimary kcapCompact" Content="Allow" Command="{Binding AllowCommand}" />
                     </StackPanel>
                 </StackPanel>
             </StackPanel>
@@ -213,7 +215,6 @@
                                 <DockPanel IsVisible="{Binding #QuestionCard.((vm:QuestionCardViewModel)DataContext).OffersAnswers, FallbackValue=True}">
                                     <Button DockPanel.Dock="Right" Content="Answer" Command="{Binding EnterCommand}"
                                             IsVisible="{Binding ShowsOtherAnswer}" Margin="6,0,0,0"
-                                            Padding="12,5" FontSize="{StaticResource KcapFontSizeBody}"
                                             Classes="kcapPrimary" />
                                     <TextBox Classes="kcapField" Text="{Binding OtherText}" PlaceholderText="Other…"
                                              IsEnabled="{Binding #QuestionCard.((vm:QuestionCardViewModel)DataContext).CanAnswer, FallbackValue=True}"
@@ -264,13 +265,10 @@
                         </MultiBinding>
                     </DockPanel.IsVisible>
                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8">
-                        <Button Content="Back" Classes="kcapGhost" Command="{Binding BackCommand}" IsVisible="{Binding ShowsSteps}"
-                                Padding="12,5" FontSize="{StaticResource KcapFontSizeBody}" CornerRadius="7" />
+                        <Button Content="Back" Classes="kcapGhost" Command="{Binding BackCommand}" IsVisible="{Binding ShowsSteps}" />
                         <Button Content="{Binding NextLabel}" Command="{Binding NextCommand}" IsVisible="{Binding ShowsNext}"
-                                Padding="14,5" FontSize="{StaticResource KcapFontSizeBody}" FontWeight="SemiBold"
                                 Classes="kcapPrimary" />
                         <Button Content="Submit" Command="{Binding SubmitCommand}" IsVisible="{Binding ShowsSubmit}"
-                                Padding="14,5" FontSize="{StaticResource KcapFontSizeBody}" FontWeight="SemiBold"
                                 Classes="kcapPrimary" />
                     </StackPanel>
                     <TextBlock Text="{Binding StepLabel}" FontSize="{StaticResource KcapFontSizeSmall}" Foreground="{StaticResource KcapMutedBrush}" VerticalAlignment="Center" />
@@ -324,7 +322,6 @@
                         </MultiBinding>
                     </StackPanel.IsVisible>
                     <Button Content="Submit" Command="{Binding SubmitCommand}"
-                            Padding="14,5" FontSize="{StaticResource KcapFontSizeBody}" FontWeight="SemiBold"
                             Classes="kcapPrimary" />
                 </StackPanel>
             </StackPanel>

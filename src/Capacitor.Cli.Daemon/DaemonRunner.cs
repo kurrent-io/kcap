@@ -88,9 +88,12 @@ public static partial class DaemonRunner {
          && CliDirectoryOnPath.Appended(Environment.GetEnvironmentVariable("PATH"), Path.Combine(userHome.Path, ".local", "bin"), ':') is { } withVendors)
             Environment.SetEnvironmentVariable("PATH", withVendors);
 
-        // launchd may carry a restricted PATH captured during setup. A live probe shares the
-        // refreshed environment with child processes; other platforms keep their startup snapshot.
-        var agentEnvironment = OperatingSystem.IsMacOS() ? new AgentPathEnvironment(new ProcessRunner(time), time) : null;
+        // A service unit carries the PATH captured when it was installed. Refreshing it live shares
+        // the user's current one with child processes; Linux keeps its startup snapshot.
+        IAgentPathEnvironment? agentEnvironment =
+            OperatingSystem.IsMacOS()   ? new AgentPathEnvironment(new ProcessRunner(time), time)
+          : OperatingSystem.IsWindows() ? new WindowsAgentPathEnvironment(new WindowsPathProbe(), Environment.GetEnvironmentVariable("PATH"))
+          : null;
         var binaries = agentEnvironment is null ? BinaryProbe.FromEnvironment()
             : BinaryProbe.Tracking(() => Environment.GetEnvironmentVariable("PATH"));
 
@@ -116,7 +119,12 @@ public static partial class DaemonRunner {
         CaptureBootCarriers(config, Environment.GetEnvironmentVariable, k => Environment.SetEnvironmentVariable(k, null));
 
         // Shell startup can spawn children too, so ask only after scrubbing the boot-only carriers.
-        if (agentEnvironment is not null) await agentEnvironment.RefreshAsync(CancellationToken.None);
+        try {
+            if (agentEnvironment is not null) await agentEnvironment.RefreshAsync(CancellationToken.None);
+        } catch (Exception ex) when (OperatingSystem.IsWindows()
+                                      && ex is IOException or UnauthorizedAccessException or System.Security.SecurityException) {
+            await Console.Error.WriteLineAsync($"Warning: could not refresh the Windows PATH. Using the startup PATH. {ex.Message}");
+        }
 
         // Below the carrier scrub: this reads every vendor's override variable, and the scrub above
         // must run before anything reads the environment.
@@ -627,7 +635,9 @@ public static partial class DaemonRunner {
 
         builder.Services.AddSingleton(sp => DaemonRecorder.Compose(
             config, sp.GetRequiredService<CapacitorServer>(), sp.GetRequiredService<ServerConnection>(), sp.GetRequiredService<ICapacitorHttpClient>(),
-            harnesses, sp.GetRequiredService<ILoggerFactory>(), time));
+            harnesses, sp.GetRequiredService<ILoggerFactory>(), time,
+            sp.GetRequiredService<MachineAuth>(),
+            sp.GetRequiredService<TokenStore>()));
         builder.Services.AddSingleton<IHostedSubagents, HostedVibeSubagents>();
         builder.Services.AddSingleton<AgentOrchestrator>();
         builder.Services.AddSingleton<EvalContextCache>();
@@ -1944,16 +1954,14 @@ public static partial class DaemonRunner {
     /// descendant that inherited the pipe is holding it open.</summary>
     const int DrainGraceMs = 1_500;
 
+    internal static ProcessStartInfo NewVersionProbeStartInfo(string cliPath) =>
+        ProcessRunner.StartInfo(cliPath, ["--version"], new RunOptions());
+
     static string? ProbeCliVersionOnce(string cliPath, int timeoutMs) {
         Process? process = null;
         try {
-            process = Process.Start(WindowsLaunchCommand.Apply(new ProcessStartInfo {
-                FileName = cliPath,
-                UseShellExecute = false,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                ArgumentList = { "--version" }
-            }, BinaryProbe.FromEnvironment()));
+            process = Process.Start(WindowsLaunchCommand.Apply(
+                NewVersionProbeStartInfo(cliPath), BinaryProbe.FromEnvironment()));
             if (process is null) return null;
 
             // Drain both pipes WHILE the child runs. A --version that writes more than the OS pipe

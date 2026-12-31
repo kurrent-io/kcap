@@ -91,21 +91,13 @@ public sealed class LinuxSingleInstanceLock : SingleInstanceLock {
         }
     }
 
-    // Whatever the launch wrote before closing its end: nothing from one that only asks for the window.
+    // Nothing from a launch that only asks for the window.
     static async Task<string?> ReadLinkAsync(Socket client) {
-        using var timeout = new CancellationTokenSource(LinkTimeout, TimeProvider.System);
-        var buffer = new byte[MaxLinkBytes + 1];
-        var length = 0;
         try {
-            while (length < buffer.Length) {
-                var read = await client.ReceiveAsync(buffer.AsMemory(length), SocketFlags.None, timeout.Token);
-                if (read == 0) break;
-                length += read;
-            }
+            return await ReadLinkAsync((buffer, cancel) => client.ReceiveAsync(buffer, SocketFlags.None, cancel), LinkTimeout);
         } catch (Exception ex) when (ex is OperationCanceledException or SocketException) {
             return null;
         }
-        return length is 0 or > MaxLinkBytes ? null : Encoding.UTF8.GetString(buffer, 0, length);
     }
 
     public override void Dispose() {

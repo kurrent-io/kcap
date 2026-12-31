@@ -37,7 +37,8 @@ public class LocalTerminalKeysTests {
         await server.SendAttachedReadOnlyAsync(AgentId, "held by the desktop app", []);
 
         await Assert.That(await press.WithinDeadlineAsync("the press")).IsEqualTo("read_only");
-        await server.InboundDrained.WithinDeadlineAsync("the server to drain the attach");
+        // The daemon stops reading at Detach. Windows AF_UNIX can leave a subsequent EOF read pending.
+        await server.WaitForReceivedAsync(FrameType.Detach);
         await Assert.That(server.SnapshotReceived().Any(f => f.Type == FrameType.Stdin)).IsFalse();
     }
 

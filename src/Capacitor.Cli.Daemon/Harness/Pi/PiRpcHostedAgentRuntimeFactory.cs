@@ -21,14 +21,13 @@ namespace Capacitor.Cli.Daemon.Harness.Pi;
 /// global Pi extension loads in every <c>pi</c> process and would capture the session a second time.</para>
 /// <para>A reviewer keeps the daemon's <c>HOME</c>, so its result channel authenticates from the
 /// daemon's own token store.</para>
-/// <para>Advertisement and launch read one ladder (<see cref="ReviewerRefusal()"/>): consent, platform,
+/// <para>Advertisement and launch read one ladder (<see cref="ReviewerRefusal()"/>): consent,
 /// binary and two version floors. Consent gates the reviewer only.</para>
 /// </summary>
 /// <param name="processSource">Test seam; null spawns the real <see cref="PiRpcProcess"/>.</param>
 /// <param name="binaryExists">Test seam; null probes the registry's search path.</param>
 /// <param name="readyDeadline">Test seam; null uses <see cref="PiRpcHostedAgentRuntime.DefaultReadyDeadline"/>.</param>
 /// <param name="resolveVersion">Test seam; null asks the configured binary.</param>
-/// <param name="posixHost">Test seam; null reads the ambient OS.</param>
 /// <param name="paths">Pi's layout, whose auth and models files fingerprint the model catalog. Null
 /// publishes no fingerprint paths.</param>
 /// <param name="requestInteraction">Where an interactive launch asks its viewers a Pi dialog. Null
@@ -41,7 +40,6 @@ internal sealed partial class PiRpcHostedAgentRuntimeFactory(
         Func<string, bool>?                                           binaryExists = null,
         TimeSpan?                                                     readyDeadline = null,
         Func<string, string?>?                                        resolveVersion = null,
-        bool?                                                         posixHost = null,
         PiPaths?                                                      paths = null,
         Func<AcpInteractionRequest, CancellationToken, Task<AcpInteractionDecision>>? requestInteraction = null
     ) : IHostedAgentRuntimeFactory {
@@ -57,7 +55,6 @@ internal sealed partial class PiRpcHostedAgentRuntimeFactory(
     readonly Func<string, string?> _resolveVersion =
         resolveVersion ?? (path => new VendorVersionResolver(config.Binaries).Resolve(path));
 
-    readonly bool _posixHost = posixHost ?? !OperatingSystem.IsWindows();
 
     public string Vendor => "pi";
 
@@ -90,6 +87,8 @@ internal sealed partial class PiRpcHostedAgentRuntimeFactory(
     /// registers for this harness and the task as its first message.</summary>
     public bool SupportsPrReview => true;
 
+    public IReviewerModelResolver ReviewerModelResolver { get; } = new PiReviewerModelResolver(config);
+
     public bool SupportsRestartResume(string? runtimeTransport) => true;
 
     public IReadOnlyList<string> CatalogFingerprintPaths =>
@@ -110,15 +109,13 @@ internal sealed partial class PiRpcHostedAgentRuntimeFactory(
         new(config.Store.StateDirectory(config.Name), DaemonRunner.PiVendor);
 
     /// <summary>Null when this daemon may launch a Pi reviewer, else the coded refusal. Consulted for
-    /// advertisement and for a review-flow launch only; an interactive launch never asks. Consent and
-    /// platform are decided with no probe and no file read — mirrors
-    /// <see cref="Antigravity.AntigravityHostedAgentRuntimeFactory.LaunchRefusal(bool)"/>.</summary>
+    /// advertisement and for a review-flow launch only; an interactive launch never asks. Disabled reviewers never probe Pi.</summary>
     internal string? ReviewerRefusal() => ReviewerRefusal(out _);
 
     string? ReviewerRefusal(out bool probeFailed) {
         probeFailed = false;
         var beforeProbe = PiReviewerCapability.Decide(
-            _posixHost, config.PiUnattendedReviewerEnabled, installedVersion: null, minimumVersion: null);
+            config.PiUnattendedReviewerEnabled, installedVersion: null, minimumVersion: null);
 
         if (beforeProbe != PiReviewerDecision.VersionUnresolved)
             return PiReviewerCapability.DenialReason(beforeProbe, null, null, config.PiPath);
@@ -130,7 +127,7 @@ internal sealed partial class PiRpcHostedAgentRuntimeFactory(
         var installed = _resolveVersion(config.PiPath);
         probeFailed = string.IsNullOrEmpty(installed);
         var minimum   = VersionStoreFor(config).Affirmed;
-        var decision  = PiReviewerCapability.Decide(_posixHost, config.PiUnattendedReviewerEnabled, installed, minimum);
+        var decision  = PiReviewerCapability.Decide(config.PiUnattendedReviewerEnabled, installed, minimum);
 
         return decision == PiReviewerDecision.Allowed
             ? null
@@ -250,7 +247,15 @@ internal sealed partial class PiRpcHostedAgentRuntimeFactory(
     /// <see cref="PiReviewerReapedException"/>, whose message the orchestrator forwards as the launch
     /// failure.</summary>
     async Task<HostedRuntimeStart> StartReviewerAsync(RuntimeStartContext ctx, CancellationToken ct) {
-        var servers = ValidateReviewerContext(ref ctx);          // throws before anything is created
+        var servers = ValidateReviewerContext(ref ctx);
+        if (ctx.ExplicitReviewerModel is { } pin) {
+            var resolved = ReviewerModelResolver.Resolve(pin.LaunchModel);
+            if (resolved.Disposition != ReviewerModelDisposition.Accept || resolved.LaunchModel != ctx.Model
+                || pin.LaunchModel != ctx.Model || pin.PolicyVersion != ReviewerModelResolver.PolicyVersion
+                || pin.EquivalenceKey != resolved.EquivalenceKey)
+                throw new InvalidOperationException("pi_reviewer_model_unavailable: the selected Pi model is no longer available. Select a model from the current Pi catalog.");
+        }
+
         var tools   = PiReviewerToolSurface.For(servers);
         var state   = config.Store.StateDirectory(config.Name);
         var paths   = PiReviewerLaunchDir.Create(
@@ -277,6 +282,9 @@ internal sealed partial class PiRpcHostedAgentRuntimeFactory(
             // Ready first: Pi answers get_state only after the extension's factory and session_start
             // have run, so its readiness report is on disk by now.
             await runtime.WaitForSessionReadyAsync(ct).ConfigureAwait(false);
+
+            if (ctx.ExplicitReviewerModel is { } selected && runtime.ConfirmedProviderModel != selected.LaunchModel)
+                throw new InvalidOperationException("pi_reviewer_model_mismatch: Pi did not confirm the selected provider and model.");
 
             if (PiReviewerReadiness.Verify(paths.Ready, tools) is { } mismatch)
                 throw new InvalidOperationException(mismatch);

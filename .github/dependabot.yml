@@ -18,14 +18,22 @@ updates:
     labels: [dependencies]
     commit-message:
       prefix: chore
-    # A package joins the first group it matches. The first two take every update type, since a major
-    # split across PRs cannot build.
+    # nuget-other excludes what the groups above it match: with a bare "*" its PR takes their packages
+    # too and closes their PRs. The first two take every update type, since a major split across PRs
+    # cannot build.
     groups:
-      # Every PR here needs Native/AvaloniaNative/build.sh rerun on a Mac: the patched
-      # libAvaloniaNative.dylib is stamped with the Avalonia version. Libraries built on Avalonia are
-      # members because they drag Avalonia into whichever group they land in.
+      # Libraries built on Avalonia are members because they drag Avalonia into whichever group they
+      # land in.
       avalonia:
-        patterns: ["Avalonia*", "*.Avalonia", "*.Avalonia.*", "ReactiveUI*", "DynamicData"]
+        patterns:
+          - "Avalonia*"
+          - "*.Avalonia"
+          - "*.Avalonia.*"
+          - "ReactiveUI*"
+          - "DynamicData"
+          - "SvcSystems.UI.Terminal"
+          - "XTerm.NET"
+          - "Markdig"
       # TUnit and the Microsoft.Testing extensions share one platform version line.
       testing:
         patterns:
@@ -40,12 +48,31 @@ updates:
         patterns:
           - "Microsoft.AspNetCore.*"
           - "Microsoft.Extensions.*"
-          - "Microsoft.Data.Sqlite"
+          - "Microsoft.Data.Sqlite*"
           - "SQLitePCLRaw.*"
           - "System.*"
         update-types: [minor, patch]
       nuget-other:
         patterns: ["*"]
+        exclude-patterns:
+          - "Avalonia*"
+          - "*.Avalonia"
+          - "*.Avalonia.*"
+          - "ReactiveUI*"
+          - "DynamicData"
+          - "SvcSystems.UI.Terminal"
+          - "XTerm.NET"
+          - "Markdig"
+          - "TUnit*"
+          - "Microsoft.Testing.*"
+          - "WireMock.Net*"
+          - "NSubstitute*"
+          - "Testcontainers*"
+          - "Microsoft.AspNetCore.*"
+          - "Microsoft.Extensions.*"
+          - "Microsoft.Data.Sqlite*"
+          - "SQLitePCLRaw.*"
+          - "System.*"
         update-types: [minor, patch]
 
   # Monthly: rollForward latestFeature means every later SDK of the pinned major already satisfies it, so raising

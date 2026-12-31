@@ -21,23 +21,6 @@ public class SessionRailFilterTests {
 
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public async Task Filters_start_closed_and_toggle() {
-        await AvaloniaSession.WithImmediateRxScheduler(async () => {
-            using var directory = new FakeAgentDirectory();
-            using var rail = Build(directory);
-            var raised = new List<string?>();
-            rail.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
-            await Assert.That(rail.FiltersOpen).IsFalse();
-            await rail.ToggleFiltersCommand.Execute();
-            await Assert.That(rail.FiltersOpen).IsTrue();
-            await rail.ToggleFiltersCommand.Execute();
-            await Assert.That(rail.FiltersOpen).IsFalse();
-            await Assert.That(raised.Count(n => n == nameof(SessionRailViewModel.FiltersOpen))).IsEqualTo(2);
-        });
-    }
-
-    [Test]
-    [NotInParallel("AvaloniaSession")]
     public async Task Settings_differ_when_any_control_differs_from_the_defaults() {
         await AvaloniaSession.WithImmediateRxScheduler(async () => {
             using var directory = new FakeAgentDirectory();
@@ -86,8 +69,20 @@ public class SessionRailFilterTests {
         });
     }
 
+    /// A grouping stored as Work item, which older versions wrote, reads as the default Repository and is not a custom setting.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_stored_work_item_grouping_reads_as_repository() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            using var directory = new FakeAgentDirectory();
+            using var rail = Build(directory, preferences: RailPreferences.Default with { Grouping = RailGrouping.WorkItem });
+            await Assert.That(rail.Grouping).IsEqualTo(RailGrouping.Repository);
+            await Assert.That(rail.FiltersDiffer).IsFalse();
+        });
+    }
+
     /// Unchecking a harness hides its rows; the All row brings every harness back, and from all shown
-    /// it hides every one. The open session stays whatever the filter says.
+    /// it hides every one.
     [Test]
     [NotInParallel("AvaloniaSession")]
     public async Task Harness_checks_narrow_the_rows_and_all_toggles_every_harness() {
@@ -114,9 +109,6 @@ public class SessionRailFilterTests {
             await Assert.That(rail.AllHarnessesChecked).IsFalse();
             await Assert.That(rail.HarnessLabel).IsEqualTo("None");
             await Assert.That(rail.Harnesses.Any(h => h.IsChecked)).IsFalse();
-
-            rail.SelectedSessionKey = directory.Rows.Items.Single(r => r.Id == "x1").Key;
-            await Assert.That(Shown(rail)).IsEqualTo("x1");
 
             await rail.ToggleAllHarnessesCommand.Execute();
             await Assert.That(rail.Harnesses.All(h => h.IsChecked)).IsTrue();
@@ -201,11 +193,42 @@ public class SessionRailFilterTests {
 
             rail.ApplyPreferences(RailPreferences.Default with { HiddenHarnesses = ["Grok", "not-a-harness"] });
             await Assert.That(Option(rail, "grok").IsChecked).IsFalse();
-            await Assert.That(rail.Preferences.HiddenHarnesses).IsEquivalentTo(["grok"]);
+            await Assert.That(rail.Preferences.HiddenHarnesses).IsEquivalentTo(["cursor", "grok"]);
 
             using var reopened = Build(directory, preferences: rail.Preferences);
             await Assert.That(Option(reopened, "grok").IsChecked).IsFalse();
             await Assert.That(reopened.AllHarnessesChecked).IsNull();
+        });
+    }
+
+    /// Cursor and Grok sessions sit behind one Cursor/Grok Build option: it counts both, hiding it hides both,
+    /// and a set saved with either token alone reads as hidden and is written back with both.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    [Arguments("grok")]
+    [Arguments("cursor")]
+    public async Task One_option_filters_both_cursor_and_grok_sessions(string stored) {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            using var directory = new FakeAgentDirectory();
+            directory.Rows.AddOrUpdate([Row("c1", "claude"), Row("u1", "cursor"), Row("g1", "grok")]);
+            var persisted = new List<RailPreferences>();
+            using var rail = Build(directory, persist: persisted.Add);
+            var option = rail.Harnesses.Single(h => h.Label == "Cursor/Grok Build");
+
+            await Assert.That(rail.Harnesses.Count(h => h.Vendors.Contains("cursor") || h.Vendors.Contains("grok"))).IsEqualTo(1);
+            await Assert.That(option.Count).IsEqualTo(2);
+
+            option.IsChecked = false;
+            await Assert.That(Shown(rail)).IsEqualTo("c1");
+            await Assert.That(persisted[^1].HiddenHarnesses).IsEquivalentTo(["cursor", "grok"]);
+
+            await option.OnlyCommand.Execute();
+            await Assert.That(Shown(rail)).IsEqualTo("g1,u1");
+
+            using var reopened = Build(directory, preferences: RailPreferences.Default with { HiddenHarnesses = [stored] });
+            await Assert.That(reopened.Harnesses.Single(h => h.Label == "Cursor/Grok Build").IsChecked).IsFalse();
+            await Assert.That(Shown(reopened)).IsEqualTo("c1");
+            await Assert.That(reopened.Preferences.HiddenHarnesses).IsEquivalentTo(["cursor", "grok"]);
         });
     }
 }
