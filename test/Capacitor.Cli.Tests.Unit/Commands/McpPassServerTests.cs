@@ -74,22 +74,26 @@ public class McpPassServerTests {
     /// the refresh for them too.</summary>
     [Test]
     public async Task Initialize_is_answered_while_the_offer_check_is_pending_and_its_budget_ends_the_wait() {
-        var time = new FakeTimeProvider();
+        var time   = new ArmedTimeProvider();
+        var budget = TimeSpan.FromSeconds(10);
         await using var output = new McpLoopOutput();
-        var asked  = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var api    = new FakePassesApi { OfferedHangs = true, OfferedAsked = asked };
+        var api    = new FakePassesApi { OfferedHangs = true };
         var server = new McpPassServer(api, Url, time, () => SendingSession);
 
         var serving = ServeAsync(server, output, Request(1, "tools/list"), Request(2, "initialize"));
-        await asked.Task;
         await output.WaitForAsync(1);
         await Assert.That(output.Ids.Single()).IsEqualTo("2");
 
-        time.Advance(TimeSpan.FromSeconds(10));
-        await serving;
+        await BudgetArmedAsync().WithinDeadlineAsync("the offer check to be waited on");
+        time.Advance(budget);
+        await serving.WithinDeadlineAsync("the server to stop");
 
         await Assert.That(output.To(1)["result"]!["tools"]!.AsArray().Count).IsEqualTo(0);
         await Assert.That(api.OfferedToken.IsCancellationRequested).IsFalse();
+
+        async Task BudgetArmedAsync() {
+            while (!time.ArmedSince(0, budget)) await Task.Delay(5);
+        }
     }
 
     /// <summary>A tool's description is the only text sure to reach the agent with the tool, so each rule stands on the tool
