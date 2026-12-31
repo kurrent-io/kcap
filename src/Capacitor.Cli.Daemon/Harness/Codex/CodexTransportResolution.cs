@@ -14,6 +14,8 @@ namespace Capacitor.Cli.Daemon.Harness.Codex;
 /// <param name="ByDefault">The profile never set the switch and the platform defaults it on.</param>
 internal sealed record CodexTransportResolution(
         long Generation, bool SwitchOn, string? CliVersion, bool Active, string? InactiveReason, bool ByDefault = false) {
+    public bool MxcEnabled { get; init; }
+
     public static CodexTransportResolution Unresolved { get; } = new(0, false, null, false, null);
 
     public string InteractiveTransport => Active ? CodexTransportDecision.AppServer : CodexTransportDecision.Pty;
@@ -62,7 +64,8 @@ internal sealed record CodexTransportResolution(
             if (!after.Readable) return unreadable(ProblemOf(after));
             // Bounded so a file rewritten faster than Codex answers cannot hold the pass forever; the
             // watcher's next trigger picks up whatever it settles on.
-            if (SwitchOf(after, platformDefault) == saved || pass == MaxPasses) return resolution;
+            if (SwitchOf(after, platformDefault) == saved || pass == MaxPasses)
+                return resolution with { MxcEnabled = OperatingSystem.IsWindows() && after.IsOn(ExperimentalFeatures.CodexMxc) };
         }
     }
 

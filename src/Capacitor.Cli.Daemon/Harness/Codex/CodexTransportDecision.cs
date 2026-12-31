@@ -23,9 +23,9 @@ internal static class CodexTransportDecision {
     /// <summary>True when <paramref name="cliVersion"/> parses and is >= <see cref="VersionFloor"/>.
     /// Tolerant of surrounding text (e.g. <c>"codex-cli 0.146.0"</c>) — it extracts the first
     /// dotted numeric token.</summary>
-    public static bool MeetsFloor(string? cliVersion) {
+    public static bool MeetsFloor(string? cliVersion, string minimum = VersionFloor) {
         var actual = ParseSemver(cliVersion);
-        var floor  = ParseSemver(VersionFloor);
+        var floor  = ParseSemver(minimum);
         if (actual is null || floor is null) return false;
 
         var (aMaj, aMin, aPat) = actual.Value;

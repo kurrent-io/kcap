@@ -6,6 +6,40 @@ namespace Capacitor.App.Tests.Unit.ViewModels;
 
 [NotInParallel("AvaloniaSession")]
 public class ExperimentalSettingsViewModelTests {
+    [Test]
+    public Task Mxc_requires_a_capable_daemon_and_can_be_switched_off_after_downgrade() => AvaloniaSession.RunOnUiAsync(async () => {
+        var feature = ExperimentalFeatures.CodexMxc;
+        var store = new ExperimentalSettingsStore(Config.Root);
+        var service = Connected();
+        using var vm = new ExperimentalSettingsViewModel(store, "work", service, [feature]);
+        await vm.Loaded;
+        var row = vm.Features.Single();
+        await Assert.That(row.CanChange).IsFalse();
+        await Assert.That(row.IsEnabled).IsFalse();
+
+        void Report(string? reason) => service.SnapshotsSubject.OnNext(FakeDaemonClientService.Snap() with {
+            Experimental = [new ExperimentalFeatureStatusDto(feature.Id, false, false, 1, true, reason)]
+        });
+        Report("Update Windows");
+        await WorkspaceFixtures.WaitUntilAsync(() => row.StatusText == "Update Windows", what: "host check");
+        await Assert.That(row.StatusIsWarning).IsFalse();
+        row.IsEnabled = true;
+        await Assert.That(row.IsEnabled).IsFalse();
+
+        Report(null);
+        await WorkspaceFixtures.WaitUntilAsync(() => row.CanChange, what: "supported host");
+        row.IsEnabled = true;
+        await WorkspaceFixtures.WaitUntilAsync(() => store.Load("work").IsOn(feature), what: "MXC saved");
+        await Assert.That(store.Load("other").IsOn(feature)).IsFalse();
+        Report("Update Codex");
+        await WorkspaceFixtures.WaitUntilAsync(() => row.StatusText == "Update Codex", what: "CLI downgrade");
+        await Assert.That(row.StatusIsWarning).IsTrue();
+        row.IsEnabled = false;
+        await WorkspaceFixtures.WaitUntilAsync(() => !store.Load("work").IsOn(feature), what: "MXC disabled");
+        await Assert.That(row.StatusIsWarning).IsFalse();
+        await Assert.That(row.CanChange).IsFalse();
+    });
+
     const string Id = "codex-app-server";
 
     // These tests are about saving and status, and start from a switch that reads off on every platform.

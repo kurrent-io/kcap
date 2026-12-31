@@ -411,6 +411,43 @@ public class AgentOrchestratorCapabilityRefreshTests {
         await Assert.That(server.RegisterDaemonCalls).IsEqualTo(1);
     }
 
+    [Test]
+    public async Task MXC_only_refresh_pulses_local_status_without_republishing_the_transport() {
+        var (orch, server, config) = BuildWithCatalog(new StubCatalogFactory("pi", models: null), initial: null, supported: false);
+        await using var lifetime = orch;
+        config.CodexPath = "/definitely/missing/codex";
+        var store = new ExperimentalSettingsStore(config.ConfigRoot);
+        var profile = config.Profiles.Name;
+        var before = orch.StatusNotifierForTest.Version;
+        var generation = config.CodexResolution.Generation;
+        await store.SetAsync(profile, ExperimentalFeatures.CodexMxc.Id, true, CancellationToken.None);
+        orch.RefreshExperimentalSettings("MXC enabled");
+        await orch.CapabilityRefreshForTest;
+
+        await Assert.That(config.CodexResolution.MxcEnabled).IsEqualTo(OperatingSystem.IsWindows());
+        await Assert.That(config.CodexResolution.Generation).IsEqualTo(generation);
+        await Assert.That(orch.StatusNotifierForTest.Version > before).IsEqualTo(OperatingSystem.IsWindows());
+        await Assert.That(server.RegisterDaemonCalls).IsEqualTo(0);
+        await Assert.That(server.CapabilityUpdates.Count).IsEqualTo(0);
+
+        var saved = File.ReadAllText(store.Path);
+        File.WriteAllText(store.Path, "{");
+        orch.RefreshExperimentalSettings("unreadable file");
+        await orch.CapabilityRefreshForTest;
+        await Assert.That(config.CodexResolution.MxcEnabled).IsEqualTo(OperatingSystem.IsWindows());
+        await Assert.That(config.CodexResolution.Generation).IsEqualTo(generation);
+        File.WriteAllText(store.Path, saved);
+
+        await store.SetAsync(profile, ExperimentalFeatures.CodexMxc.Id, false, CancellationToken.None);
+        await store.SetAsync(profile, ExperimentalFeatures.CodexAppServer.Id, true, CancellationToken.None);
+        orch.RefreshExperimentalSettings("transport and MXC changed");
+        await orch.CapabilityRefreshForTest;
+        await Assert.That(config.CodexResolution.MxcEnabled).IsFalse();
+        await Assert.That(config.CodexResolution.SwitchOn).IsTrue();
+        await Assert.That(config.CodexResolution.Generation).IsEqualTo(generation + 1);
+        await Assert.That(server.RegisterDaemonCalls).IsEqualTo(1);
+    }
+
     /// <summary>A switch flip says nothing about any vendor's models, so the refresh it triggers re-resolves
     /// Codex without spawning a catalog probe.</summary>
     [Test]

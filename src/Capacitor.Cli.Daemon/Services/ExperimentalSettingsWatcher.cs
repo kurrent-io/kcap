@@ -35,10 +35,12 @@ internal sealed partial class ExperimentalSettingsWatcher : BackgroundService {
         _logger                    = logger;
     }
 
-    static bool SavedDiffers(DaemonConfig config) {
+    internal static bool SavedDiffers(DaemonConfig config) {
         var committed = config.CodexResolution;
-        return Harness.Codex.CodexTransportResolution.SwitchOf(config.ReadExperimentalSettings(), config.CodexAppServerByDefault)
-            != (committed.SwitchOn, committed.ByDefault);
+        var read = config.ReadExperimentalSettings();
+        return Harness.Codex.CodexTransportResolution.SwitchOf(read, config.CodexAppServerByDefault)
+            != (committed.SwitchOn, committed.ByDefault)
+            || (OperatingSystem.IsWindows() && read.IsOn(ExperimentalFeatures.CodexMxc) != committed.MxcEnabled);
     }
 
     internal static ExperimentalSettingsWatcher ForTest(

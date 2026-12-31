@@ -1,5 +1,6 @@
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Commands;
+using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Core.Harness.Codex;
 using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Daemon.Harness.Codex;
@@ -11,6 +12,54 @@ namespace Capacitor.Cli.Daemon.Tests.Unit.Harness.Codex;
 
 public class CodexLauncherTests {
     [TempHome] public required TempHome Home { get; init; }
+
+    [Test]
+    public async Task Mxc_requires_both_the_host_API_and_a_tested_Codex_release() {
+        await Assert.That(CodexMxc.Check("codex-cli 0.180.0", true)).IsNull();
+        await Assert.That(CodexMxc.Check("0.181.0", false)).Contains("Windows");
+        await Assert.That(CodexMxc.Check("0.179.0", true)).Contains("0.180.0");
+        await Assert.That(CodexMxc.Check("0.180.0-rc.1", true)).IsNotNull();
+        await Assert.That(CodexMxc.Check(null, true)).IsNotNull();
+        await Assert.That(ExperimentalFeatures.All.Contains(ExperimentalFeatures.CodexMxc)).IsEqualTo(OperatingSystem.IsWindows());
+    }
+
+    [Test]
+    public async Task Mxc_is_per_launch_and_preserves_review_resume_and_full_access() {
+        var root = new ConfigRoot(Home.PathTo("mxc-config"), ManagedSource.None);
+        var config = new DaemonConfig {
+            ConfigRoot = root,
+            Profiles = new ProfileContext(new(null, "default", null, null), new ProfileConfig()),
+        };
+        var launcher = new CodexLauncher(config, TestHarnesses.Under(Home), NullLogger<CodexLauncher>.Instance);
+        var store = new ExperimentalSettingsStore(root);
+        var id = ExperimentalFeatures.CodexMxc.Id;
+        const string option = "windows.sandbox=\"mxc\"";
+        var ctx = NewCtx();
+        var original = launcher.BuildAppServerLaunchArgs(ctx, "0.180.0");
+        await Assert.That(original.Contains(option)).IsFalse();
+        await store.SetAsync("default", id, true, CancellationToken.None);
+        await Assert.That(CodexMxc.Eligible(ctx with { IsReviewFlow = true })).IsFalse();
+        await Assert.That(CodexMxc.Eligible(ctx with { IsReview = true })).IsFalse();
+        await Assert.That(launcher.BuildAppServerLaunchArgs(ctx with { IsReview = true }, "0.179.0").SequenceEqual(original)).IsTrue();
+        await Assert.That(CodexMxc.Eligible(ctx with { Work = WorkLocation.BorrowedCwd })).IsFalse();
+        await Assert.That(CodexMxc.Eligible(ctx with { ResumeSessionId = "resume" })).IsFalse();
+        await Assert.That(CodexMxc.Eligible(ctx with { CodexPosture = new("danger-full-access", "never") })).IsFalse();
+        if (OperatingSystem.IsWindows()) {
+            await Assert.That(() => launcher.BuildAppServerLaunchArgs(ctx, "0.179.0")).Throws<InvalidOperationException>();
+            var args = launcher.BuildAppServerLaunchArgs(ctx, "0.180.0", mxcHostAvailable: true);
+            await Assert.That(args.SequenceEqual(original.Concat(["-c", option]))).IsTrue();
+            await Assert.That(() => launcher.BuildAppServerLaunchArgs(ctx, "0.180.0", mxcHostAvailable: false))
+                .Throws<InvalidOperationException>().WithMessageContaining("Windows");
+            if (Environment.GetEnvironmentVariable("KCAP_TEST_MXC_HOST") == "1") {
+                await Assert.That(CodexMxc.HostAvailable()).IsTrue();
+                await Assert.That(launcher.BuildAppServerLaunchArgs(ctx, "0.180.0").SequenceEqual(args)).IsTrue();
+            }
+        } else {
+            await Assert.That(launcher.BuildAppServerLaunchArgs(ctx, "0.180.0").SequenceEqual(original)).IsTrue();
+        }
+        await store.SetAsync("default", id, false, CancellationToken.None);
+        await Assert.That(launcher.BuildAppServerLaunchArgs(ctx, "0.180.0").SequenceEqual(original)).IsTrue();
+    }
 
     // Review-flow arg tests must be deterministic w.r.t. the developer's real
     // ~/.codex/config.toml, so the inherited-server seam defaults to empty. Tests that

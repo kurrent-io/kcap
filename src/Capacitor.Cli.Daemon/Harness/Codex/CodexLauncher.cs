@@ -255,8 +255,15 @@ internal sealed partial class CodexLauncher(
     /// overrides (with the per-whitelisted-server approval-mode arm). Sandbox, approval, model and
     /// effort are per-turn protocol parameters on the app-server transport, not argv, so none appear
     /// here.</summary>
-    public IReadOnlyList<string> BuildAppServerLaunchArgs(LauncherContext ctx) {
+    public IReadOnlyList<string> BuildAppServerLaunchArgs(LauncherContext ctx, string? version = null, bool? mxcHostAvailable = null) {
         var args = new List<string> { "--disable", "apps" };
+
+        if (OperatingSystem.IsWindows() && CodexMxc.Eligible(ctx)) {
+            // A launch may race the settings watcher. Honor the latest readable opt-in.
+            var settings = config.ReadExperimentalSettings();
+            if (settings.Readable ? settings.IsOn(ExperimentalFeatures.CodexMxc) : config.CodexResolution.MxcEnabled)
+                CodexMxc.AddOverride(args, CodexMxc.Check(version, mxcHostAvailable ?? CodexMxc.HostAvailable()));
+        }
 
         if (ctx.IsReviewFlow) AppendMcpIsolationArgs(args, ctx, appServer: true);
 

@@ -83,7 +83,7 @@ internal sealed class DaemonStatusIpc(
         return JsonSerializer.Serialize(dto, StatusIpcJsonContext.Default.DaemonStatusDto);
     }
 
-    internal static List<ExperimentalFeatureStatusDto> ExperimentalForStatus(DaemonConfig config) {
+    internal static List<ExperimentalFeatureStatusDto> ExperimentalForStatus(DaemonConfig config, bool? mxcHostAvailable = null) {
         var committed = config.CodexResolution;
         var acknowledged = config.AcknowledgedCodexResolution;
         var told = acknowledged.Generation >= committed.Generation;
@@ -94,7 +94,21 @@ internal sealed class DaemonStatusIpc(
             : !told ? "the server has not been told yet"
             : null);
 
-        return [new(ExperimentalFeatures.CodexAppServer.Id, committed.SwitchOn, committed.Active, committed.Generation, told, reason, failed, on)];
+        List<ExperimentalFeatureStatusDto> features = [
+            new(ExperimentalFeatures.CodexAppServer.Id, committed.SwitchOn, committed.Active, committed.Generation, told, reason, failed, on)
+        ];
+        if (OperatingSystem.IsWindows()) {
+            var mxc = ExperimentalFeatures.CodexMxc;
+            var enabled = committed.MxcEnabled;
+            var unavailable = !on ? "Enable the Codex app-server for this profile to use MXC."
+                : Harness.Codex.CodexMxc.Check(committed.CliVersion, mxcHostAvailable ?? Harness.Codex.CodexMxc.HostAvailable());
+            // Unpinned launches keep the last acknowledged transport during registration.
+            if (unavailable is null && !acknowledged.Active)
+                unavailable = failed ? "Codex app-server registration failed. MXC is waiting for the daemon to reconnect."
+                    : "Waiting for the server to acknowledge the Codex app-server.";
+            features.Add(new(mxc.Id, enabled, enabled && unavailable is null, committed.Generation, told, unavailable, failed, ResolvedOn: enabled));
+        }
+        return features;
     }
 
     /// Wire spelling of <see cref="HubConnectionState"/>. Internal (not private) so

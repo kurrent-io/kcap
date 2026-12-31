@@ -11,6 +11,21 @@ public class ExperimentalSettingsWatcherTests {
     [TempConfigRoot] public required TempConfigRoot Config { get; init; }
 
     [Test]
+    public async Task Startup_detects_MXC_only_changes_on_Windows() {
+        var config = new DaemonConfig {
+            ConfigRoot = Config.Root,
+            Profiles = new ProfileContext(new(null, "default", null, null), new ProfileConfig()),
+        };
+        var store = new ExperimentalSettingsStore(Config.Root);
+        await store.SetAsync("default", ExperimentalFeatures.CodexMxc.Id, true, CancellationToken.None);
+        await Assert.That(ExperimentalSettingsWatcher.SavedDiffers(config)).IsEqualTo(OperatingSystem.IsWindows());
+        config.CodexResolution = config.CodexResolution with { MxcEnabled = OperatingSystem.IsWindows() };
+        await Assert.That(ExperimentalSettingsWatcher.SavedDiffers(config)).IsFalse();
+        await store.SetAsync("default", ExperimentalFeatures.CodexMxc.Id, false, CancellationToken.None);
+        await Assert.That(ExperimentalSettingsWatcher.SavedDiffers(config)).IsEqualTo(OperatingSystem.IsWindows());
+    }
+
+    [Test]
     public async Task Watcher_triggers_refresh_on_store_write() {
         var root      = Config.Root;
         var refreshed = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);

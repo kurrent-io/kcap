@@ -95,6 +95,18 @@ public class CodexTransportResolutionTests {
         await Assert.That(resolution.ByDefault).IsTrue();
     }
 
+    [Test]
+    public async Task Read_keeps_the_latest_MXC_choice_across_unreadable_settings() {
+        var enabled = new ExperimentalSettingsRead(true, new Dictionary<string, bool> {
+            ["codex-app-server"] = true, ["codex-mxc"] = true
+        }.ToFrozenDictionary(), null);
+        var reads = 0;
+        var committed = CodexTransportResolution.Read(1, () => reads++ == 0 ? On : enabled, () => "0.180.0", _ => Kept);
+        await Assert.That(committed.MxcEnabled).IsEqualTo(OperatingSystem.IsWindows());
+        var retained = CodexTransportResolution.Read(2, () => Broken, () => null, _ => committed);
+        await Assert.That(retained).IsEqualTo(committed);
+    }
+
     static readonly ExperimentalSettingsRead On =
         new(true, new Dictionary<string, bool> { ["codex-app-server"] = true }.ToFrozenDictionary(), null);
 

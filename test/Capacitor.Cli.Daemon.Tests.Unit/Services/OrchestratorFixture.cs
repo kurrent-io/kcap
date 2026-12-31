@@ -35,6 +35,7 @@ sealed class OrchestratorFixture : IAsyncDisposable {
 
         Config = new DaemonConfig {
             Name         = name,
+            Profiles     = Resolutions.None(configRoot.Root),
             ServerUrl    = serverUrl,
             Store        = Daemons.Store,
             WorktreeRoot = Daemons.PathTo("worktrees"),

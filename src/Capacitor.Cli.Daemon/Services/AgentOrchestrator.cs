@@ -1956,7 +1956,13 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
 
         if (problem is not null && problem != _config.ExperimentalSettingsProblem) LogUnreadableSettings(_logger, problem);
         _config.ExperimentalSettingsProblem = problem;
-        if (resolved.SameStateAs(committed)) return committed;
+        // MXC changes only local launch arguments. Keep the server registration generation.
+        if (resolved.SameStateAs(committed with { MxcEnabled = resolved.MxcEnabled })) {
+            if (resolved.MxcEnabled == committed.MxcEnabled) return committed;
+            _config.CodexResolution = committed with { MxcEnabled = resolved.MxcEnabled };
+            _statusNotifier.Pulse();
+            return _config.CodexResolution;
+        }
 
         _config.CodexResolution = resolved;
         LogCodexResolution(_logger, resolved.Generation, resolved.SwitchOn, resolved.ByDefault, resolved.Active, resolved.InactiveReason ?? "");

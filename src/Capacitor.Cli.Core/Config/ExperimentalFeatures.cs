@@ -8,6 +8,12 @@ public static class ExperimentalFeatures {
         AppliesLive: true,
         OnByDefault: true);
 
+    public static ExperimentalFeature CodexMxc { get; } = new(
+        "codex-mxc",
+        "Use MXC for Codex on Windows",
+        "Run new sandboxed Codex chats in separate Microsoft Execution Containers to avoid proxy conflicts. Applies to this profile's app-server sessions only.",
+        AppliesLive: true);
+
     public static ExperimentalFeature LauncherNextWork { get; } = new(
         "launcher-next-work",
         "What to do next in the launcher",
@@ -40,7 +46,11 @@ public static class ExperimentalFeatures {
         DesktopAppOnly: true,
         OnByDefault: true);
 
-    public static IReadOnlyList<ExperimentalFeature> All { get; } = [CodexAppServer, LauncherNextWork, ChatMarks, SimplifiedSidebar, UnifiedPullRequestReader];
+    public static IReadOnlyList<ExperimentalFeature> All { get; } = [
+        CodexAppServer,
+        .. OperatingSystem.IsWindows() ? new[] { CodexMxc } : [],
+        LauncherNextWork, ChatMarks, SimplifiedSidebar, UnifiedPullRequestReader,
+    ];
 
     /// <summary>Ids are matched exactly, case included.</summary>
     public static ExperimentalFeature? Find(string id) =>
