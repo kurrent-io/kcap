@@ -52,6 +52,8 @@ public sealed class DaemonMutationLane : IAsyncDisposable {
     readonly List<ActionSlot> _queue = [];
     readonly HashSet<string> _retiredServiceIds = new(StringComparer.Ordinal);
     bool _restartRequired;
+    // Set once the daemon was stopped for a quit: a start still queued, or admitted late, would undo it.
+    bool _stoppedForQuit;
     TaskCompletionSource _quiescent = CompletedSignal();
     bool _disposed;
 
@@ -75,6 +77,14 @@ public sealed class DaemonMutationLane : IAsyncDisposable {
         _time            = time;
         _lifetimeToken   = _lifetime.Token;
         Classify         = ClassifyOutcomeAsync;
+    }
+
+    internal const string UpdateStartDeferred = "update_start_deferred";
+
+    internal Task<MutationOutcome> RunUpdateStartAsync(MutationRequest request, ExpectedDaemonRestart restart, CancellationToken ct) {
+        if (request.Verb != MutationVerb.StartVerified) throw new ArgumentException("Expected a verified start", nameof(request));
+        var slot = Admit(new ActionSlot(request) { WaiterCount = 1, UpdateRestart = restart, WaiterToken = ct });
+        return slot.Completion.Task.WaitAsync(ct);
     }
 
     public async Task<MutationOutcome> RunAsync(MutationRequest request, CancellationToken waiterCt) {
@@ -185,7 +195,8 @@ public sealed class DaemonMutationLane : IAsyncDisposable {
                 return refused;
             }
 
-            var existing = _owned is { Body: null } owned && owned.Request == request ? owned : _queue.Find(s => s.Body is null && s.Request == request);
+            var existing = _owned is { Body: null, UpdateRestart: null } owned && owned.Request == request
+                ? owned : _queue.Find(s => s.Body is null && s.UpdateRestart is null && s.Request == request);
             if (existing is not null) {
                 existing.WaiterCount++;
                 return existing;
@@ -256,7 +267,8 @@ public sealed class DaemonMutationLane : IAsyncDisposable {
 
         // Detach BEFORE resolving the outcome below: closes the window where a fresh RunAsync for
         // the SAME request could coalesce onto a slot whose result is already decided.
-        var next = DetachAndAdmitNext(slot, latches);
+        var next = DetachAndAdmitNext(slot, latches,
+            stoppedForQuit: slot.Request.Verb == MutationVerb.StopForQuit && outcome is MutationOutcome.Succeeded);
 
         if (outcome is not null) Deliver(slot, outcome);
         else if (cancelled is not null) DeliverCancelled(slot, cancelled);
@@ -267,12 +279,13 @@ public sealed class DaemonMutationLane : IAsyncDisposable {
         if (next is not null) StartAction(next);
     }
 
-    // The latch is set in the same critical section that detaches the switch, so no request can coalesce onto
-    // its finished slot after the latch.
-    ActionSlot? DetachAndAdmitNext(ActionSlot finished, bool latchRestart = false) {
+    // The latches are set in the same critical section that detaches the finished action, so no request can coalesce
+    // onto its slot or start behind it unseen.
+    ActionSlot? DetachAndAdmitNext(ActionSlot finished, bool latchRestart = false, bool stoppedForQuit = false) {
         ActionSlot? next = null;
         lock (_gate) {
             if (latchRestart) _restartRequired = true;
+            if (stoppedForQuit) _stoppedForQuit = true;
             Debug.Assert(ReferenceEquals(_owned, finished), "DetachAndAdmitNext: the finishing action must still be the owned slot.");
             _owned = null;
             if (_queue.Count > 0) {
@@ -293,7 +306,7 @@ public sealed class DaemonMutationLane : IAsyncDisposable {
 
     void Deliver(ActionSlot slot, MutationOutcome outcome) {
         var isSuccess = outcome is MutationOutcome.Succeeded or MutationOutcome.SucceededAfterTimeout;
-        if (!isSuccess && ReachesChannel(slot)) {
+        if (!isSuccess && ReachesChannel(slot) && outcome is not MutationOutcome.Refused { Reason: UpdateStartDeferred }) {
             _channel.Enqueue(new OutcomeEnvelope(slot.Request, outcome));
             slot.Completion.TrySetResult(outcome);
             return;
@@ -327,10 +340,16 @@ public sealed class DaemonMutationLane : IAsyncDisposable {
     async Task<MutationOutcome> ExecuteBodyAsync(
             MutationRequest request, Func<CancellationToken, Task<MutationOutcome>> body, CancellationToken ct) {
         ct.ThrowIfCancellationRequested();
+        ThrowIfStoppedForQuit();
         if (RestartRequired) return ProfileSwitchedRefusal();
         if (IsRetired(request.DaemonName))
             return new MutationOutcome.Refused("daemon_renamed_restart_app", RecoverySurface.Attention);
         return await body(ct).ConfigureAwait(false);
+    }
+
+    // Cancelled rather than refused: the app is quitting, so there is nobody to show an outcome to.
+    void ThrowIfStoppedForQuit() {
+        lock (_gate) if (_stoppedForQuit) throw new OperationCanceledException("The daemon was stopped for the app to quit.");
     }
 
     static MutationOutcome ProfileSwitchedRefusal() => new MutationOutcome.Refused("profile_switched_restart_app", RecoverySurface.Attention);
@@ -343,6 +362,7 @@ public sealed class DaemonMutationLane : IAsyncDisposable {
     async Task<MutationOutcome> ExecuteVerbAsync(ActionSlot slot, CancellationToken ct) {
         var request = slot.Request;
         ct.ThrowIfCancellationRequested(); // a disposed lane's cancelled token must stop admission before any spawn
+        ThrowIfStoppedForQuit();
 
         if (RestartRequired) return ProfileSwitchedRefusal();
 
@@ -376,6 +396,24 @@ public sealed class DaemonMutationLane : IAsyncDisposable {
         var predecessor = request.Verb is MutationVerb.Reload or MutationVerb.Repoint
             ? await observation.ObserveAsync(request, ct).ConfigureAwait(false)
             : null;
+
+        // A queued automatic start must still be safe after the preceding mutation and CLI probes.
+        if (slot.UpdateRestart is { } restart) {
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, slot.WaiterToken);
+            var start = await executor.PrepareVerifiedStartAsync(ct).ConfigureAwait(false);
+            ServiceSnapshot? fresh;
+            try {
+                fresh = await executor.ServiceStatusAsync(linked.Token).ConfigureAwait(false);
+            } catch (Exception ex) when (ex is not OperationCanceledException) {
+                Console.Error.WriteLine($"kcap: cannot confirm the scheduled task is idle: {ex.Message}");
+                fresh = null;
+            }
+            linked.Token.ThrowIfCancellationRequested();
+            var child = DaemonLifecycleController.IsIdleUpdateTask(fresh) ? restart.TryStartAfterUpdate(start) : null;
+            if (child is null) return new MutationOutcome.Refused(UpdateStartDeferred, RecoverySurface.Attention);
+            slot.Dispatched = true;
+            return await Classify(request, await child.ConfigureAwait(false), executor, observation, null, null, ct).ConfigureAwait(false);
+        }
 
         // The runner starts the child before consulting ct, and an already-exited child's own wait
         // can return normally under a cancelled token — this is the last gate before a real spawn.
@@ -756,6 +794,7 @@ public sealed class DaemonMutationLane : IAsyncDisposable {
         public MutationRequest Request { get; } = request;
         /// The request reached the executor's spawn.
         public bool Dispatched;
+        public ExpectedDaemonRestart? UpdateRestart { get; init; }
         public ActivationEvidence Activation = ActivationEvidence.NotActivated;
         public TaskCompletionSource<MutationOutcome> Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public int WaiterCount;

@@ -100,10 +100,9 @@ if (InteractiveLifetime.IsInteractiveCommand(command) && detachedImport is null)
 // Vendor-aware: only Claude and Cursor get the early exit. Codex's hook
 // parser rejects empty stdout on SessionStart / Stop ("invalid hook JSON
 // output") and requires {"continue":true}, which CodexHookCommand emits.
-// Returning 0 with no body would break kcap-launched headless Codex flows
-// (CodexCliRunner.cs sets KCAP_SKIP=1) whenever ~/.codex/hooks.json is
-// populated, so `kcap hook --codex` runs its handler regardless of
-// KCAP_SKIP and the handler owns the output contract.
+// Returning 0 with no body would fail any Codex hook that inherits KCAP_SKIP=1,
+// so `kcap hook --codex` runs its handler regardless and the handler owns the
+// output contract.
 //
 // Runs before ResolveForRepo/update-check so a skipped hook does no work:
 // ResolveForRepo can shell out to `git remote -v` and emit warnings, and
@@ -674,13 +673,7 @@ switch (command) {
             case "knowledge":
                 return await Run<McpKnowledgeServer>().RunAsync();
             case "pass":
-            {
-                // The local read, as for `logged_in` on every other run: never a request on the start-up path.
-                var loggedIn = false;
-                try { loggedIn = await sp.GetRequiredService<TokenStore>().LoadForProfileAsync(profiles.Name) is not null; } catch { /* ignored */ }
-
-                return await Run<McpPassServer>().RunAsync(config, telemetryStartup, loggedIn);
-            }
+                return await Run<McpPassServer>().RunAsync(sp.GetRequiredService<McpHostServices>());
             default:
                 Console.Error.WriteLine($"Unknown mcp subcommand: {args[1]}");
 

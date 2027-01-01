@@ -33,6 +33,9 @@ sealed class FakePassesApi : IPassesApi {
     /// Never answers the offer check; only the caller's token ends the wait.
     public bool OfferedHangs { get; init; }
 
+    /// The token the offer check was given.
+    public CancellationToken OfferedToken { get; private set; }
+
     public Exception? SendFails { get; init; }
 
     /// Thrown by approve and decline once the call is recorded.
@@ -41,8 +44,11 @@ sealed class FakePassesApi : IPassesApi {
     /// Approve and decline never answer; only the caller's token ends the wait.
     public bool AnswerHangs { get; init; }
 
-    public Task<bool> PassesOfferedAsync(CancellationToken ct = default) =>
-        OfferedHangs ? HangAsync<bool>(ct) : OfferedFails is { } fails ? Task.FromException<bool>(fails) : Task.FromResult(Offered);
+    public Task<bool> PassesOfferedAsync(CancellationToken ct = default) {
+        OfferedToken = ct;
+
+        return OfferedHangs ? HangAsync<bool>(ct) : OfferedFails is { } fails ? Task.FromException<bool>(fails) : Task.FromResult(Offered);
+    }
 
     public Task<IReadOnlyList<UserCandidateDto>> SearchColleaguesAsync(string query, CancellationToken ct = default) =>
         Task.FromResult<IReadOnlyList<UserCandidateDto>>(Colleagues);

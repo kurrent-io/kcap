@@ -13,7 +13,7 @@
                      Background="{StaticResource KcapCanvasBrush}"
                      ExtendClientAreaToDecorationsHint="True">
     <Panel>
-        <Border Height="32" VerticalAlignment="Top" Background="Transparent"
+        <Border Height="40" VerticalAlignment="Top" Background="Transparent"
                 PointerPressed="OnChromePointerPressed" />
 
         <Grid Margin="36,44,36,28" RowDefinitions="Auto,*,Auto">
@@ -58,7 +58,7 @@
                                         <Grid ColumnDefinitions="Auto,*">
                                             <views:AppIcon Kind="Check" Size="14" Margin="0,2,10,0" VerticalAlignment="Top"
                                                            Foreground="{StaticResource KcapSuccessBrush}" IsVisible="{Binding Done}" />
-                                            <views:AppIcon Kind="CircleAlert" Size="14" Margin="0,2,10,0" VerticalAlignment="Top"
+                                            <views:AppIcon Kind="CircleExclamationPoint" Size="14" Margin="0,2,10,0" VerticalAlignment="Top"
                                                            Foreground="{StaticResource KcapMutedBrush}" IsVisible="{Binding !Done}" />
                                             <TextBlock Grid.Column="1" Text="{Binding Text}" TextWrapping="Wrap"
                                                        FontSize="{StaticResource KcapFontSizeBody}" LineHeight="19"
@@ -89,8 +89,7 @@
                         Command="{Binding ToggleDetailsCommand}" AutomationProperties.Name="{Binding DetailsLabel}">
                     <StackPanel Orientation="Horizontal" Spacing="6">
                         <TextBlock Text="{Binding DetailsLabel}" />
-                        <views:AppIcon Kind="ChevronDown" Size="12" VerticalAlignment="Center" IsVisible="{Binding !DetailsExpanded}" />
-                        <views:AppIcon Kind="ChevronUp" Size="12" VerticalAlignment="Center" IsVisible="{Binding DetailsExpanded}" />
+                        <views:FoldChevron Size="12" VerticalAlignment="Center" IsOpen="{Binding DetailsExpanded}" />
                     </StackPanel>
                 </Button>
                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">

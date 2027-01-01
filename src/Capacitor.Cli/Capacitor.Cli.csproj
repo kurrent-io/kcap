@@ -36,7 +36,6 @@
         <Using Include="Capacitor.Models.Transcripts" />
     </ItemGroup>
     <ItemGroup>
-        <PackageReference Include="DotNext" />
         <PackageReference Include="Microsoft.AspNetCore.SignalR.Client" />
         <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
         <PackageReference Include="Spectre.Console" />

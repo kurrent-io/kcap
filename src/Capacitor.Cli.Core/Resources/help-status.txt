@@ -18,6 +18,9 @@ Reports:
   Auth       Stored credentials and token expiry. While the server gives no
              answer, a missing or expired token is not reported as a login
              to run: a sign-in cannot reach it either
+  Storage    Shown only when kcap can't write its data: the disk is full, or
+             the named folder refuses writes. --json always carries it as
+             storage, null when nothing is wrong
   Hooks      Per-agent integration state: Claude plugin, Codex / Cursor /
              Copilot / Gemini / Kiro hooks, the Pi / OpenCode live-ingest
              extensions, and the Antigravity hooks block (✓ installed,

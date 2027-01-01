@@ -32,7 +32,7 @@
                             <Grid RowDefinitions="40,*">
                                 <!-- The page title shrinks into this strip once its large title scrolls away. -->
                                 <Panel Grid.Row="0" ZIndex="4" IsHitTestVisible="False">
-                                    <views:BackdropBlur Name="PART_CompactHeaderBlur" Kind="TopEdge" Margin="0,0,0,-24" TintOpacity="0.64" Opacity="0" />
+                                    <views:BackdropBlur Name="PART_CompactHeaderBlur" Kind="TopEdge" Margin="0,0,0,-24" Opacity="0" />
                                     <Border Name="PART_CompactHeader" BorderBrush="{StaticResource KcapBorderBrush}" BorderThickness="0,0,0,1"
                                             IsHitTestVisible="False">
                                         <TextBlock Name="PART_CompactTitle" Margin="32,0" VerticalAlignment="Center"
@@ -428,10 +428,6 @@
     <Style Selector="ToggleButton.settingsDetailsToggle:pointerover TextBlock">
         <Setter Property="TextDecorations" Value="Underline" />
     </Style>
-    <Style Selector="Button.settingsCompact">
-        <Setter Property="Padding" Value="10,5" />
-        <Setter Property="FontSize" Value="{StaticResource KcapFontSizeSmall}" />
-    </Style>
 
     <!-- Fields: one outline and one focus treatment for every input on these pages. -->
     <Style Selector="TabControl.settingsSidebar TextBox.kcapField,
@@ -463,37 +459,6 @@
         <Setter Property="FontSize" Value="{StaticResource KcapFontSizeSmall}" />
     </Style>
 
-    <!-- The search choices are shared with setup, whose radio rows use setup's palette. -->
-    <Style Selector="TabControl.settingsSidebar RadioButton.onboardingOption">
-        <Setter Property="CornerRadius" Value="6" />
-    </Style>
-    <Style Selector="TabControl.settingsSidebar RadioButton.onboardingOption:pointerover">
-        <Setter Property="Background" Value="{StaticResource KcapControlHoverBrush}" />
-    </Style>
-    <Style Selector="TabControl.settingsSidebar RadioButton.onboardingOption:checked">
-        <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
-    </Style>
-    <Style Selector="TabControl.settingsSidebar RadioButton.onboardingOption /template/ Ellipse#Ring">
-        <Setter Property="Stroke" Value="{StaticResource KcapFieldBorderBrush}" />
-    </Style>
-    <Style Selector="TabControl.settingsSidebar RadioButton.onboardingOption:checked /template/ Ellipse#Ring">
-        <Setter Property="Stroke" Value="{StaticResource KcapTextBrush}" />
-    </Style>
-    <Style Selector="TabControl.settingsSidebar RadioButton.onboardingOption /template/ Ellipse#Dot">
-        <Setter Property="Fill" Value="{StaticResource KcapTextBrush}" />
-    </Style>
-    <Style Selector=":is(TopLevel).modern TabControl.settingsSidebar RadioButton.onboardingOption">
-        <Setter Property="CornerRadius" Value="8" />
-    </Style>
-    <Style Selector=":is(TopLevel).modern TabControl.settingsSidebar RadioButton.onboardingOption:checked">
-        <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
-    </Style>
-    <Style Selector=":is(TopLevel).modern TabControl.settingsSidebar RadioButton.onboardingOption:checked /template/ Ellipse#Ring">
-        <Setter Property="Stroke" Value="{StaticResource KcapTextBrush}" />
-    </Style>
-    <Style Selector=":is(TopLevel).modern TabControl.settingsSidebar RadioButton.onboardingOption /template/ Ellipse#Dot">
-        <Setter Property="Fill" Value="{StaticResource KcapTextBrush}" />
-    </Style>
     <Style Selector=":is(TopLevel).modern TabControl.settingsSidebar RadioButton.onboardingOption:checked TextBlock.kcapLabel,
                      :is(TopLevel).modern TabControl.settingsSidebar RadioButton.onboardingOption:checked StackPanel > TextBlock:nth-child(1)">
         <Setter Property="FontWeight" Value="SemiBold" />
@@ -524,22 +489,6 @@
     <Style Selector="ListBox.appearancePicker TextBlock.appearanceCaption">
         <Setter Property="Foreground" Value="{StaticResource KcapMutedBrush}" />
         <Setter Property="FontSize" Value="{StaticResource KcapFontSizeBody}" />
-    </Style>
-    <Style Selector="ListBox.appearancePicker Border.appearanceBetaBadge">
-        <Setter Property="Padding" Value="6,1" />
-        <Setter Property="CornerRadius" Value="999" />
-        <Setter Property="VerticalAlignment" Value="Center" />
-        <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
-    </Style>
-    <Style Selector="ListBox.appearancePicker Border.appearanceBetaBadge TextBlock">
-        <Setter Property="FontSize" Value="{StaticResource KcapFontSizeCaption}" />
-        <Setter Property="FontWeight" Value="SemiBold" />
-        <Setter Property="LineHeight" Value="14" />
-        <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
-        <Setter Property="VerticalAlignment" Value="Center" />
-    </Style>
-    <Style Selector="ListBox#LookAndFeelPicker ListBoxItem:nth-child(2)">
-        <Setter Property="AutomationProperties.Name" Value="Modern (Beta)" />
     </Style>
     <Style Selector="ListBox.appearancePicker ListBoxItem:pointerover Border.appearanceFrame">
         <Setter Property="BorderBrush" Value="{StaticResource KcapChoiceBorderBrush}" />

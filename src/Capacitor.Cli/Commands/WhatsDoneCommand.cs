@@ -14,13 +14,7 @@ sealed class WhatsDoneCommand(
         ConfigRoot config, ProfileContext profiles, HarnessRegistry harnesses, ICapacitorHttpClient http, TimeProvider time,
         LocalIntelligenceGate intelligence) {
     public async Task<int> HandleGenerateWhatsDone(string baseUrl, string sessionId, string vendor = "claude") {
-        // Redirect output to log file (same pattern as WatchCommand)
-        var logDir = config.Path("logs");
-        Directory.CreateDirectory(logDir);
-        var logPath   = Path.Combine(logDir, $"{sessionId}-whatsdone.log");
-        var logWriter = new StreamWriter(logPath, append: true) { AutoFlush = true };
-        Console.SetOut(logWriter);
-        Console.SetError(logWriter);
+        var logWriter = SessionLog.Redirect(config, $"{sessionId}-whatsdone");
 
         try {
             return await GenerateForSessionAsync(baseUrl, sessionId, Log, vendor);

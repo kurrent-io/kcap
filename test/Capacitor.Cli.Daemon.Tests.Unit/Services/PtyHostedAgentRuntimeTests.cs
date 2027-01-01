@@ -1268,10 +1268,13 @@ public class PtyHostedAgentRuntimeTests {
 
     const string FollowUpSubmitted = PastedAndSubmitted + "|\e[200~and test it\e[201~|\r";
 
-    static async Task<(PtyHostedAgentRuntime Runtime, RecordingScriptedPtyProcess Pty)> SubmittedConfirmingFollowUpAsync(FakeTimeProvider time) {
+    /// <param name="composer">What the prompt box reads as the message is pasted; null leaves the box unread.</param>
+    static async Task<(PtyHostedAgentRuntime Runtime, RecordingScriptedPtyProcess Pty)> SubmittedConfirmingFollowUpAsync(
+            FakeTimeProvider time, string? composer = null) {
         var (runtime, pty) = await SubmittedConfirmingLaunchAsync(time);
         runtime.NoteTurnRelayed();
         await runtime.LaunchPromptDelivery!.WaitAsync(TimeSpan.FromSeconds(5));
+        if (composer is not null) runtime.NotePromptShown(true, composer);
 
         var send = runtime.SendUserInputAsync("and test it");
         await StepAsync(time, TimeSpan.FromSeconds(2), () => send.IsCompleted);
@@ -1412,7 +1415,54 @@ public class PtyHostedAgentRuntimeTests {
         pty.Exit();
     }
 
-    /// <summary>Holds raw writes until released, so a test can keep the input lane busy.</summary>
+    /// <summary>A prompt box that reads as it did before the paste holds nothing to submit: the paste went to
+    /// whatever holds the keyboard, such as a menu drawn above the box, and a second Enter would answer it.</summary>
+    [Test]
+    public async Task A_message_the_prompt_box_never_showed_gets_no_second_enter() {
+        var time = new FakeTimeProvider();
+        var (runtime, pty) = await SubmittedConfirmingFollowUpAsync(time, composer: "ok");
+
+        await StepAsync(time, PtyHostedAgentRuntime.FollowUpConfirmWait * 3, () => runtime.FollowUpConfirmation!.IsCompleted);
+        var outcome = await runtime.FollowUpConfirmation!.WaitAsync(TimeSpan.FromSeconds(5));
+
+        await Assert.That(outcome).IsEqualTo(LaunchPromptOutcome.NotConfirmed);
+        await Assert.That(string.Join("|", pty.Writes)).IsEqualTo(FollowUpSubmitted);
+        pty.Exit();
+    }
+
+    /// <summary>A paste the prompt box still shows is there to submit, so the second Enter goes.</summary>
+    [Test]
+    public async Task A_message_the_prompt_box_still_holds_is_submitted_once_more() {
+        var time = new FakeTimeProvider();
+        var (runtime, pty) = await SubmittedConfirmingFollowUpAsync(time, composer: "ok");
+        runtime.NotePromptShown(true, "and test it");
+
+        await StepAsync(time, PtyHostedAgentRuntime.FollowUpConfirmWait + TimeSpan.FromSeconds(1), () => pty.Writes.Count >= 5);
+
+        await Assert.That(string.Join("|", pty.Writes)).IsEqualTo(FollowUpSubmitted + "|\r");
+        pty.Exit();
+    }
+
+    /// <summary>A message Claude put back in its box after an interrupt is cleared ahead of the next paste, so what the
+    /// box read before says nothing about that paste: the same text sent again still gets its second Enter.</summary>
+    [Test]
+    public async Task A_message_resent_after_an_interrupt_restored_it_is_submitted_once_more() {
+        var time = new FakeTimeProvider();
+        var (runtime, pty) = await SubmittedConfirmingFollowUpAsync(time, composer: "");
+        await runtime.SendSpecialKeyAsync("Escape");
+        runtime.NotePromptShown(true, "and test it");
+
+        var resend = runtime.SendUserInputAsync("and test it");
+        await StepAsync(time, TimeSpan.FromSeconds(2), () => resend.IsCompleted);
+        await resend;
+        var enters = pty.Writes.Count(w => w == "\r");
+        await StepAsync(time, PtyHostedAgentRuntime.FollowUpConfirmWait + TimeSpan.FromSeconds(1), () => pty.Writes.Count(w => w == "\r") > enters);
+
+        await Assert.That(pty.Writes.Count(w => w == "\r")).IsEqualTo(enters + 1);
+        pty.Exit();
+    }
+
+        /// <summary>Holds raw writes until released, so a test can keep the input lane busy.</summary>
     sealed class GatedRawPty : IPtyProcess {
         readonly TaskCompletionSource _entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
         readonly TaskCompletionSource _release = new(TaskCreationOptions.RunContinuationsAsynchronously);

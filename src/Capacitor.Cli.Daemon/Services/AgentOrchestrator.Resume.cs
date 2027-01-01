@@ -524,6 +524,7 @@ internal partial class AgentOrchestrator {
             WorktreeOwnsBranch:     agent.Worktree.OwnsBranch,
             ApprovalsReviewer:      agent.ApprovalsReviewer,
             AccountLabel:           agent.Account?.Label,
+            ProjectId:              cmd?.ProjectId ?? prior?.Launch.ProjectId,
             HandoffSource:          agent.HandoffSource);
 
         return NewRunningEntry(agent.Id, agent.Vendor, agent.ResumeTransport, agent.SessionId, agent.VendorSession, launch, prior) with {
@@ -601,6 +602,7 @@ internal partial class AgentOrchestrator {
             WorktreeOwnsBranch:     worktree.OwnsBranch,
             ApprovalsReviewer:      cmd.CodexPosture?.ApprovalsReviewer,
             AccountLabel:           account?.Label,
+            ProjectId:              cmd.ProjectId,
             HandoffSource:          cmd.Handoff?.Source);
 
         return NewRunningEntry(cmd.AgentId, cmd.Vendor, PreStartTransport, null, pinnedSessionId ?? cmd.ResumeSessionId, launch, prior: null)
@@ -1365,8 +1367,15 @@ internal partial class AgentOrchestrator {
                 // A stop while the entry waited for the lane withdrew it.
                 if (!_resumeCandidates.ContainsKey(entry.AgentId)) return;
 
-                attempt = new ResumeAttempt(ct);
-                _resumeAttempts[entry.AgentId] = attempt;
+                // The stop that killed the predecessor can mark the entry after this daemon has read it.
+                if (TryReadLedger(entry.AgentId) is not { State: ResumeState.Interrupted, LastError: ResumeLedgerStore.StoppedByOperatorReason })
+                    _resumeAttempts[entry.AgentId] = attempt = new ResumeAttempt(ct);
+            }
+
+            if (attempt is null) {
+                LogResumeOutcome(entry.AgentId, DescribeResume(ResumeOutcome.Interrupted, ResumeLedgerStore.StoppedByOperatorReason));
+                if (!entry.Launch.IsPrivate) await ReportResumeFailedAsync(entry, ResumeLedgerStore.StoppedByOperatorReason, null, ct);
+                return;
             }
 
             var outcome = await ResumeEntryAsync(entry, attempt.Token);
@@ -1982,7 +1991,8 @@ internal partial class AgentOrchestrator {
             // A prompt cut re-sent as the caller's title would outrank the one the session has since been given.
             TitleDerived:        launch.TitleDerived ?? true,
             AccountId:           launch.AccountId,
-            ScratchWorkspace:    launch.ScratchWorkspace == true);
+            ScratchWorkspace:    launch.ScratchWorkspace == true,
+            ProjectId:           launch.ProjectId);
     }
 
     /// <summary>The session a launch reopens as the daemon's resume of its own agent: the vendor process restarts

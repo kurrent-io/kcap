@@ -44,7 +44,7 @@ public sealed class HistoryImportBannerViewModel : ReactiveObject {
     public string Status => $"{Headline} · {Detail}";
     public double Progress => _run.Progress;
     public LucideIconKind Icon => Running ? LucideIconKind.LoaderCircle
-        : _run.State is ImportRunState.Failed or ImportRunState.Cancelled ? LucideIconKind.CircleAlert
+        : _run.State is ImportRunState.Failed or ImportRunState.Cancelled ? LucideIconKind.CircleExclamationPoint
         : LucideIconKind.Check;
     public ReactiveCommand<Unit, Unit> DismissCommand { get; }
     public ReactiveCommand<Unit, Unit> CancelCommand { get; }

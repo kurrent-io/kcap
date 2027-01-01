@@ -10,9 +10,8 @@ namespace Capacitor.Cli.Core.Harness.Claude;
 /// so no model API call is made. A probe that fails returns null rather than throwing, so a caller can tell it
 /// from a Claude that lists no commands, and the launch is never touched.
 ///
-/// <para><c>KCAP_SKIP=1</c> stops the probe's SessionStart hooks from recording a phantom session (the
-/// kcap hook no-ops on it) — <c>--bare</c> would skip hooks too but also drops the plugins whose
-/// commands the picker exists to show. An empty strict MCP config keeps the probe from spawning the
+/// <para>Hooks are off by setting, not by <c>--bare</c>, which also drops the plugins whose commands the
+/// picker exists to show. An empty strict MCP config keeps the probe from spawning the
 /// worktree's MCP servers, which contribute none of the built-in / plugin / project commands.</para></summary>
 public static class ClaudeCommandProbe {
     const string InitializeRequest =
@@ -107,6 +106,7 @@ public static class ClaudeCommandProbe {
         foreach (var arg in new[] {
                      "-p", "--input-format", "stream-json", "--output-format", "stream-json",
                      "--verbose", "--strict-mcp-config", "--mcp-config", """{"mcpServers":{}}""",
+                     "--settings", ClaudeCliRunner.NoHooksSettings,
                  })
             psi.ArgumentList.Add(arg);
 

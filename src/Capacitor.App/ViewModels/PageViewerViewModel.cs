@@ -1,5 +1,6 @@
 using System.Reactive;
 using System.Reactive.Concurrency;
+using System.Text.Json;
 using Capacitor.App.Services;
 using Capacitor.Cli.Core.Http;
 using Capacitor.Cli.Core.Pages;
@@ -51,6 +52,7 @@ public sealed class PageViewerViewModel : ReactiveObject {
             this.RaisePropertyChanged(nameof(IsReady));
             this.RaisePropertyChanged(nameof(CanRetry));
             this.RaisePropertyChanged(nameof(Notice));
+            this.RaisePropertyChanged(nameof(Byline));
         }
     }
 
@@ -58,7 +60,6 @@ public sealed class PageViewerViewModel : ReactiveObject {
     public bool CanRetry => State is PageViewerState.Unreachable or PageViewerState.SignedOut;
 
     public string? Notice => State switch {
-        PageViewerState.Loading     => "Loading page…",
         PageViewerState.NotFound    => "This page is gone, or you can't see it.",
         PageViewerState.SignedOut   => "Sign in to see this page.",
         PageViewerState.Unreachable => "Couldn't reach the server for this page.",
@@ -67,6 +68,10 @@ public sealed class PageViewerViewModel : ReactiveObject {
     };
 
     public string Title { get; private set => this.RaiseAndSetIfChanged(ref field, value); } = "";
+
+    /// Who published the page being shown; null unless one is. Drawn by the app, outside the page's reach.
+    public string? Byline => IsReady && !IsClosed ? _byline : null;
+    string? _byline;
 
     /// The host document for the WebView; null after a read that found no page.
     public string? Html { get; private set => this.RaiseAndSetIfChanged(ref field, value); }
@@ -86,6 +91,17 @@ public sealed class PageViewerViewModel : ReactiveObject {
             this.RaiseAndSetIfChanged(ref field, value);
             this.RaisePropertyChanged(nameof(PendingPrompt));
             this.RaisePropertyChanged(nameof(HasPending));
+        }
+    }
+
+    /// The answer the page last asked to send, held until the user sends or discards it: a page's script must never
+    /// answer in the user's name by itself.
+    public PageAnswerViewModel? PendingAnswer {
+        get;
+        private set {
+            if (field == value) return;
+            field?.Dispose();
+            this.RaiseAndSetIfChanged(ref field, value);
         }
     }
 
@@ -110,6 +126,7 @@ public sealed class PageViewerViewModel : ReactiveObject {
         var generation = ++_generation;
         var previous = State;
         PendingExternalUrl = null;
+        ReleaseBridge();
         State = PageViewerState.Loading;
         PageContentRead read;
         try {
@@ -145,6 +162,7 @@ public sealed class PageViewerViewModel : ReactiveObject {
             Access = access;
             Nonce = PageHostDocument.NewNonce();
             Title = found.Page.Title;
+            _byline = PageByline.For(found.Page, found.Published);
             Html = PageHostDocument.Build(found.Html, Nonce);
             State = PageViewerState.Ready;
             return;
@@ -178,8 +196,10 @@ public sealed class PageViewerViewModel : ReactiveObject {
     public void Close() {
         if (IsClosed) return;
         IsClosed = true;
+        this.RaisePropertyChanged(nameof(Byline));
         _generation++;
         PendingExternalUrl = null;
+        PendingAnswer = null;
         Page = null;
         Nonce = null;
         Html = null;
@@ -191,6 +211,7 @@ public sealed class PageViewerViewModel : ReactiveObject {
         if (IsClosed || State == PageViewerState.NoWebView) return;
         _generation++;
         PendingExternalUrl = null;
+        PendingAnswer = null;
         Page = null;
         Nonce = null;
         Html = null;
@@ -200,6 +221,7 @@ public sealed class PageViewerViewModel : ReactiveObject {
     /// The WebView cannot be made safe for a page here, so the page is offered in the browser.
     public void WebViewUnusable() {
         _generation++;
+        PendingAnswer = null;
         Nonce = null;
         Html = null;
         State = PageViewerState.NoWebView;
@@ -207,11 +229,36 @@ public sealed class PageViewerViewModel : ReactiveObject {
 
     /// The bridge for the page this load found, answering only messages carrying its nonce; null
     /// when no page is loaded. The caller starts and disposes it.
-    public PageBridge? CreateBridge(Func<string, Task> postToPage) =>
-        Page is { } page && Nonce is { } nonce
-            ? new PageBridge(_source, page, Version, Access, nonce, postToPage,
-                () => RxSchedulers.MainThreadScheduler.Schedule(SignedOut), Time)
-            : null;
+    public PageBridge? CreateBridge(Func<string, Task> postToPage) {
+        ReleaseBridge();
+        if (Page is not { } page || Nonce is not { } nonce) return null;
+        PageBridge? bridge = null;
+        bridge = _bridge = new PageBridge(_source, page, Version, Access, nonce, postToPage,
+            payload => RxSchedulers.MainThreadScheduler.Schedule(() => Stage(bridge!, payload)),
+            () => RxSchedulers.MainThreadScheduler.Schedule(SignedOut), Time);
+        return bridge;
+    }
+
+    PageBridge? _bridge;
+
+    /// Stops taking answers from the current bridge and drops one still waiting: nothing is left to send it.
+    public void ReleaseBridge() {
+        _bridge = null;
+        PendingAnswer = null;
+    }
+
+    void Stage(PageBridge bridge, JsonElement payload) {
+        if (bridge != _bridge || Page is null) return;
+        PendingAnswer = new PageAnswerViewModel(payload, Time,
+            send: answer => {
+                PendingAnswer = null;
+                _ = bridge.SendAnswerAsync(answer);
+            },
+            discard: () => {
+                PendingAnswer = null;
+                _ = bridge.DiscardAnswerAsync();
+            });
+    }
 
     /// True when the WebView must not perform this navigation. Only the host document and its
     /// frames' srcdoc load in place; any other target, in any frame, is offered for the browser.

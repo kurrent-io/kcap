@@ -26,13 +26,20 @@ public sealed record HistoryIdentity(string Profile, string Server, string Accou
         return account.Length == 0 ? null : new(profile, server, $"{tokens.Provider}:{account}");
     }
 
-    /// <summary>Who is signed in to <paramref name="server"/> now, from what this machine holds alone, so it answers offline.</summary>
+    /// <summary>Who this process records to <paramref name="server"/> as now, from what this machine holds alone, so it
+    /// answers offline. It has to name whoever the credentials sent to the server do.</summary>
     /// <exception cref="HistoryException">What it holds cannot be read.</exception>
-    public static async Task<HistoryIdentity?> CurrentAsync(CapacitorServer server, TokenStore tokens) {
+    public static async Task<HistoryIdentity?> CurrentAsync(
+            CapacitorServer server,
+            MachineAuth machine,
+            TokenStore tokens) {
         var profile = server.Profiles.Name;
 
         // Such a server asks for no sign-in, whatever login the profile still has for another.
         if (server.Profiles.Resolution.SendsNoBearer) return WithoutAccount(profile, server.Url);
+
+        // A machine credential is used instead of a login, never beside one, and half of one signs nobody in.
+        if (machine.Intended) return AsksForNoSignIn(server) ? WithoutAccount(profile, server.Url) : OfMachine(profile, server.Url, machine);
 
         try {
             if (await tokens.LoadForProfileAsync(profile).ConfigureAwait(false) is { } signedIn) return Of(profile, server.Url, signedIn);
@@ -40,11 +47,18 @@ public sealed record HistoryIdentity(string Profile, string Server, string Accou
             throw new HistoryException(HistoryBlockReason.StorageUnavailable, $"Who is signed in cannot be read: {e.Message}", e);
         }
 
-        return server.Profiles.Effective?.AuthProvider is { Provider: AuthProvider.None } stamp
-            && ServerIdentity.Canonicalize(stamp.ServerUrl) is { } known && known == ServerIdentity.Canonicalize(server.Url)
-                ? WithoutAccount(profile, server.Url)
-                : null;
+        return AsksForNoSignIn(server) ? WithoutAccount(profile, server.Url) : null;
     }
+
+    static bool AsksForNoSignIn(CapacitorServer server) =>
+        server.Profiles.Effective?.AuthProvider is { Provider: AuthProvider.None } stamp
+     && ServerIdentity.Canonicalize(stamp.ServerUrl) is { } known && known == ServerIdentity.Canonicalize(server.Url);
+
+    // The client id outlives a new secret.
+    static HistoryIdentity? OfMachine(string profile, string serverUrl, MachineAuth machine) =>
+        machine.TryRead(out _) is { } credential && ServerIdentity.Canonicalize(serverUrl) is { } server
+            ? new(profile, server, $"machine:{credential.ClientId}")
+            : null;
 
     static HistoryIdentity? WithoutAccount(string profile, string serverUrl) =>
         ServerIdentity.Canonicalize(serverUrl) is { } server ? new(profile, server, AuthProvider.None) : null;

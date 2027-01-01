@@ -12,6 +12,7 @@ namespace Capacitor.App.Views;
 public partial class UpdateFinishWindow : ReactiveWindow<UpdateFinishViewModel> {
     public UpdateFinishWindow() {
         InitializeComponent();
+        WindowChrome.UseTitle(this);
         Opened += (_, _) => FitToScreen();
         ScalingChanged += (_, _) => FitToScreen();
     }

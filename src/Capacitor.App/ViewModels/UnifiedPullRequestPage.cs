@@ -130,7 +130,7 @@ public sealed class UnifiedPullRequestPage : ReactiveObject {
             var reload = refresh || renewSinglePages && singlePage || staleSinglePage
                 || group.Section == "checks" && (checksChanged || state is { StaleReason: not null }
                 || state?.Pages.Any(page => page.Rows.Any(row => row.Outcome == "pending")) == true);
-            if (state is null || reload || state is { Stopped: false, Error: not null, Pages.Count: 0 })
+            if (state is null || reload || state is { Error: not null, Pages.Count: 0 })
                 group.LoadFirst(refresh: reload || state is not null);
         }
     }

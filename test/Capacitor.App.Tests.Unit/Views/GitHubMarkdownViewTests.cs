@@ -69,6 +69,7 @@ public class GitHubMarkdownViewTests {
     [Arguments("[![badge](https://h/b.png)](https://outer.example)", "https://outer.example", "badge")]
     [Arguments("<a href=\"https://outer.example\"><img src=\"https://h/b.png\" alt=\"badge\"></a>", "https://outer.example", "badge")]
     [Arguments("**[![badge](https://h/b.png)](https://outer.example)**", "https://outer.example", "badge")]
+    [Arguments("See [![badge](https://h/b.png)](https://outer.example) here.", "https://outer.example", "badge")]
     public async Task A_linked_image_opens_its_anchor_through_the_command(string markdown, string target, string label) {
         await RunOnUiAsync(async () => {
             var (window, root, opened) = Show(markdown, MarkdownFlavor.GitHub);
@@ -327,7 +328,7 @@ public class GitHubMarkdownViewTests {
                 await Assert.That(texts).Contains("<!-- c -->");
                 await Assert.That(texts).Contains("![alt](https://h/x.png)");
                 await Assert.That(texts.Any(t => t.StartsWith("<details>", StringComparison.Ordinal))).IsTrue();
-                await Assert.That(All<Button>(root)).IsEmpty();
+                await Assert.That(Buttons(root)).IsEmpty();
             } finally { window.Close(); }
         });
     }

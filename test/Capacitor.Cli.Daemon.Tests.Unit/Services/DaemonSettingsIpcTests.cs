@@ -35,7 +35,7 @@ public class DaemonSettingsIpcTests {
         var consentIpc  = new LaunchConsentIpc(new LaunchConsentBroker(), new LaunchConsentStore(stateRoot, NullLogger.Instance, TimeProvider.System), config, NullLogger<LaunchConsentIpc>.Instance);
         var permissionIpc = new PermissionIpc(new PermissionPromptBroker(), NullLogger<PermissionIpc>.Instance);
         var notifier    = new DaemonStatusNotifier();
-        var statusIpc   = new DaemonStatusIpc(config, orchestrator, server, notifier, TimeProvider.System);
+        var statusIpc   = new DaemonStatusIpc(config, orchestrator, server, notifier, TestStorage.Watch(notifier), TimeProvider.System);
         var settingsIpc = new DaemonSettingsIpc(config, orchestrator, notifier, NullLogger<DaemonSettingsIpc>.Instance);
         var restart     = RestartCoordinator.ForTest(config.Store, config.Name, "test", new NoopRestartStrategy(), TimeProvider.System);
         var socket      = new LocalControlSocket(config);

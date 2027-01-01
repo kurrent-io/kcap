@@ -56,13 +56,15 @@ public sealed class EditionStepViewModel : ReactiveObject, IWizardStep {
     }
 
     public WizardStepId Id                => WizardStepId.Edition;
-    public string       Title             => "Set up kcap";
+    public string       Title             => "Welcome to kcap";
     public string       Eyebrow           => "Get started";
+    public string       Lede              => "kcap captures your coding-agent sessions in real time so you can revisit decisions, review the work, and bring that context into your next task.";
     public bool         Applicable        => true;
     public bool         Satisfied         => true;
     public bool         Skippable         => false;
     public bool         OwnsPrimaryAction => true;
     public bool         PassThrough       => _locked();
+    public bool         CountsInProgress  => false;
 
     public EditionChoice? Choice {
         get;

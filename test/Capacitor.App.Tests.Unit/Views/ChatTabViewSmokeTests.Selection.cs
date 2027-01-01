@@ -60,7 +60,7 @@ public partial class ChatTabViewSmokeTests {
             var first = host.Chat.Items.OfType<AssistantTextItem>().Single();
             var last = host.Chat.Items.OfType<UserTurnItem>().Last();
             var summary = OnlyGroup(host).Summary;
-            var jump = host.View.FindControl<Button>("JumpToLatest")!;
+            var jump = JumpToLatest(host.View);
             var items = host.View.FindControl<ItemsControl>("ChatItems")!;
             var clipboard = host.Window.Clipboard!;
             var expected = $"Alpha café.\n{summary}\nYou 👩🏽‍💻";
@@ -136,7 +136,7 @@ public partial class ChatTabViewSmokeTests {
         try {
             await host.LoadAsync(Tmp.CreateFile("keyboard-selection.jsonl", [SelectionFirst, SelectionSecond]));
             var list = host.View.FindControl<ItemsControl>("ChatItems")!;
-            var jump = host.View.FindControl<Button>("JumpToLatest")!;
+            var jump = JumpToLatest(host.View);
             var clipboard = host.Window.Clipboard!;
 
             void FocusFirst() {
@@ -334,7 +334,7 @@ public partial class ChatTabViewSmokeTests {
             host.Scroll.ScrollToEnd();
             host.Settle();
             var list = host.View.FindControl<ItemsControl>("ChatItems")!;
-            var jump = host.View.FindControl<Button>("JumpToLatest")!;
+            var jump = JumpToLatest(host.View);
             var text = host.Chat.Selection.Read(first);
             host.Chat.Selection.Set(ChatSelection.Point.At(first, text, 0), ChatSelection.Point.At(first, text, text.Length));
             host.Settle();
@@ -441,7 +441,7 @@ public partial class ChatTabViewSmokeTests {
             Dispatcher.UIThread.RunJobs();
             window.UpdateLayout();
             var message = view.GetVisualDescendants().OfType<MarkdownView>().First(m => m.DataContext is AssistantTextItem);
-            var codeCopy = message.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("markdown-code-copy"));
+            var codeCopy = message.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("kcap-code-copy"));
             var clipboard = window.Clipboard!;
             message.SelectAll();
             await message.CopySelectionAsync();
@@ -473,7 +473,7 @@ public partial class ChatTabViewSmokeTests {
             reading.Apply(new());
             await host.LoadAsync(Tmp.CreateFile("code-copy.jsonl", [Reply(@"Before\n\n```\nreadable code\n```")]));
             var message = host.View.GetVisualDescendants().OfType<MarkdownView>().First(m => m.DataContext is AssistantTextItem);
-            var codeCopy = message.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("markdown-code-copy"));
+            var codeCopy = message.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("kcap-code-copy"));
             var clipboard = host.Window.Clipboard!;
             await clipboard.SetTextAsync("sentinel");
 

@@ -45,6 +45,9 @@ enum ClaudeCliFailure {
 }
 
 static class ClaudeCliRunner {
+    /// <summary>The user's own hooks (a notification on Stop, say) are for their sessions, not kcap's helper runs.</summary>
+    internal const string NoHooksSettings = """{"disableAllHooks":true}""";
+
     /// <summary>Adapts <see cref="RunDetailedAsync"/> to the legacy null-on-any-failure contract
     /// used by title generation, <c>whats-done</c> summaries and the retrospective judge, none of
     /// which distinguish failure kinds.</summary>
@@ -442,6 +445,9 @@ static class ClaudeCliRunner {
         //     permission restrictions, degrading verdicts to "unable to
         //     investigate".
         args.Add("--strict-mcp-config");
+
+        args.Add("--settings");
+        args.Add(NoHooksSettings);
 
         // Lock down the built-in tool surface in BOTH modes:
         //   - `--tools ""` disables every built-in tool (Read/Bash/Agent/…).

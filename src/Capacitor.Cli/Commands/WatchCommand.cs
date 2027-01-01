@@ -34,7 +34,10 @@ namespace Capacitor.Cli.Commands;
 class WatchCommand(
         ConfigRoot config, ProfileContext profiles, HarnessRegistry harnesses,
         ICapacitorHttpClient http, ICredentialSource credentials, WatcherManager watchers,
-        GitProviderRouter router, TimeProvider time, AccountStore accounts, UserHome home, CapacitorServer server, TokenStore tokens) {
+        GitProviderRouter router, TimeProvider time, AccountStore accounts, UserHome home, CapacitorServer server,
+        HistoryWhereabouts whereabouts,
+        MachineAuth machine,
+        TokenStore tokens) {
     readonly WatcherPaths _paths = WatcherPaths.FromEnvironment(config);
 
     string Url => profiles.Resolution.ServerUrl!;
@@ -208,13 +211,8 @@ class WatchCommand(
         }
 
         // Redirect all output to a log file so we don't hold parent's pipe FDs open
-        var logDir = config.Path("logs");
-        Directory.CreateDirectory(logDir);
         var logKey    = agentId is not null ? $"{sessionId}-{agentId}" : sessionId;
-        var logPath   = Path.Combine(logDir, $"{logKey}.log");
-        var logWriter = new StreamWriter(logPath, append: true) { AutoFlush = true };
-        Console.SetOut(logWriter);
-        Console.SetError(logWriter);
+        var logWriter = SessionLog.Redirect(config, logKey);
 
         // logKey is the same key WatcherManager uses for the pid file, so it doubles as the heartbeat
         // key. A hook-side staleness probe reads it to tell a wedged watcher from a healthy one, which
@@ -283,7 +281,7 @@ class WatchCommand(
 
         using var recorder = new TranscriptRecorder(source, transport, new NoStamps(), time, new RecorderContext(
             server, housekeeping, time, message => Log(time, message), TouchHeartbeat) {
-            History = LocalHistory.IsOn ? new(config, () => HistoryIdentity.CurrentAsync(server, tokens), path => new SqliteSessionHistory(path, time)) : null,
+            History = LocalHistory.IsOn ? new(config, () => HistoryIdentity.CurrentAsync(server, machine, tokens), whereabouts, path => new SqliteSessionHistory(path, time)) : null,
         });
 
         var state = recorder.State;

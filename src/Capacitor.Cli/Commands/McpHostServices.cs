@@ -6,7 +6,7 @@ using Capacitor.Cli.Core.Telemetry;
 
 namespace Capacitor.Cli.Commands;
 
-/// <summary>What <see cref="McpServerHost"/> needs from the command's container.</summary>
+/// <summary>What <see cref="McpServerHost"/> and <see cref="McpToolset.Http"/> need from the command's container.</summary>
 sealed record McpHostServices(
     ConfigRoot Config,
     ProfileContext Profiles,

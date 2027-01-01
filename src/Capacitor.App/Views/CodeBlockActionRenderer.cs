@@ -56,20 +56,20 @@ public sealed class CodeBlockActionRenderer(MarkdownView view, CodeBlockActions 
             HorizontalAlignment = HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Top,
         };
-        strip.Classes.Add("markdown-code-actions");
+        strip.Classes.Add("kcap-code-actions");
         strip.Children.Add(CopyButton(text, guard: view.CopyGuard));
         // A view with no RunCode — the pull request reader — has nowhere to run one.
         if (view.RunCode is { } command && IsRunnable(text)) strip.Children.Add(RunButton(command, text));
         actions.Track(strip, text);
 
         var host = new Panel { Children = { block, strip } };
-        host.Classes.Add("markdown-code-host");
+        host.Classes.Add("kcap-code-host");
         FocusVisibleWithin.SetIsEnabled(host, true);
         return host;
     }
 
     internal static Button CopyButton(string text, string label = "Copy", Func<Func<bool>>? guard = null) {
-        var button = ActionButton(label, "markdown-code-copy");
+        var button = ActionButton(label, "kcap-code-copy");
         var copies = 0;
         button.Click += async (_, _) => {
             if (TopLevel.GetTopLevel(button)?.Clipboard is not { } clipboard) return;
@@ -100,7 +100,7 @@ public sealed class CodeBlockActionRenderer(MarkdownView view, CodeBlockActions 
     /// whose click does nothing. The button unsubscribes when it leaves the tree, so a render per
     /// streamed delta leaves nothing behind on a command the view model owns for the session.
     internal static Button RunButton(ICommand command, string text) {
-        var button = ActionButton("Run it", "markdown-code-run");
+        var button = ActionButton("Run it", "kcap-code-run");
         button.Command = command;
         button.CommandParameter = text;
         return button;
@@ -108,7 +108,7 @@ public sealed class CodeBlockActionRenderer(MarkdownView view, CodeBlockActions 
 
     static Button ActionButton(string label, string kind) {
         var button = new Button { Content = label };
-        button.Classes.Add("markdown-code-action");
+        button.Classes.Add("kcap-code-action");
         button.Classes.Add(kind);
         return button;
     }

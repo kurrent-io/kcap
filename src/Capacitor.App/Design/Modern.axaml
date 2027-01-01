@@ -1,6 +1,8 @@
 <Styles xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        xmlns:views="clr-namespace:Capacitor.App.Views">
+        xmlns:views="clr-namespace:Capacitor.App.Views"
+        xmlns:rail="clr-namespace:Capacitor.App.Views.Rail"
+        xmlns:pages="clr-namespace:Capacitor.App.Views.Pages">
     <Styles.Resources>
         <ResourceDictionary>
             <ResourceDictionary.ThemeDictionaries>
@@ -127,7 +129,7 @@
         <Setter Property="Background" Value="Transparent" />
     </Style>
     <Style Selector="Border.modernDragStrip">
-        <Setter Property="Height" Value="34" />
+        <Setter Property="Height" Value="52" />
         <Setter Property="IsHitTestVisible" Value="False" />
     </Style>
     <Style Selector=":is(TopLevel).modern Border.modernDragStrip">
@@ -140,7 +142,7 @@
     <!-- Level 0 — Floating islands: 16-DIP outer, 15-DIP inner clip. -->
     <Style Selector=":is(TopLevel).modern Border.railChrome,
                      :is(TopLevel).modern Border.workContextChrome">
-        <Setter Property="Margin" Value="5,34,5,10" />
+        <Setter Property="Margin" Value="5,52,5,10" />
         <Setter Property="CornerRadius" Value="16" />
         <Setter Property="BorderThickness" Value="1" />
         <Setter Property="BorderBrush" Value="{StaticResource KcapPaneRimBrush}" />
@@ -155,33 +157,57 @@
         <Setter Property="BorderThickness" Value="0" />
     </Style>
 
-    <Style Selector="views|SessionRailView.simplified Button.railRepoHeader:pointerover views|AppIcon.chevron">
-        <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
+    <Style Selector="Border.workItemIslandShadow">
+        <Setter Property="Background" Value="{StaticResource KcapReadingPaneBrush}" />
     </Style>
-
+    <Style Selector="Border.workItemIslandShadow.starter">
+        <Setter Property="BorderBrush" Value="{StaticResource KcapBorderBrush}" />
+        <Setter Property="BorderThickness" Value="0,0,1,0" />
+    </Style>
+    <!-- The line between a chat and the work item docked beside it; Modern has the gap between islands. -->
+    <Style Selector="Border.dockedPage">
+        <Setter Property="BorderBrush" Value="{StaticResource KcapBorderBrush}" />
+        <Setter Property="BorderThickness" Value="1,0,0,0" />
+    </Style>
+    <Style Selector=":is(TopLevel).modern Border.dockedPage">
+        <Setter Property="BorderThickness" Value="0" />
+    </Style>
     <Style Selector=":is(TopLevel).modern Border.workspaceIslandShadow,
-                     :is(TopLevel).modern Border.launcherIslandShadow">
-        <Setter Property="Margin" Value="5,34,5,10" />
+                     :is(TopLevel).modern Border.launcherIslandShadow,
+                     :is(TopLevel).modern Border.workItemIslandShadow,
+                     :is(TopLevel).modern pages|ListPage /template/ Border#PART_IslandShadow">
+        <Setter Property="Margin" Value="5,52,5,10" />
         <Setter Property="CornerRadius" Value="16" />
         <Setter Property="BorderThickness" Value="1" />
         <Setter Property="BorderBrush" Value="{StaticResource KcapPaneRimBrush}" />
         <Setter Property="Background" Value="{StaticResource KcapReadingPaneBrush}" />
     </Style>
     <Style Selector=":is(TopLevel).modernGlass Border.workspaceIslandShadow,
-                     :is(TopLevel).modernGlass Border.launcherIslandShadow">
+                     :is(TopLevel).modernGlass Border.launcherIslandShadow,
+                     :is(TopLevel).modernGlass Border.workItemIslandShadow,
+                     :is(TopLevel).modernGlass pages|ListPage /template/ Border#PART_IslandShadow">
         <Setter Property="BoxShadow" Value="{DynamicResource KcapModernIslandShadow}" />
     </Style>
     <Style Selector=":is(TopLevel).modern Border.workspaceIsland,
-                     :is(TopLevel).modern Border.launcherIsland">
+                     :is(TopLevel).modern Border.launcherIsland,
+                     :is(TopLevel).modern pages|ListPage /template/ Border#PART_Island">
         <Setter Property="CornerRadius" Value="15" />
         <Setter Property="ClipToBounds" Value="True" />
+    </Style>
+    <!-- The fade at the list's edge separates it from the header here. -->
+    <Style Selector=":is(TopLevel).modern pages|ListPage /template/ Border#PART_Header">
+        <Setter Property="BorderThickness" Value="0" />
+    </Style>
+    <!-- With no divider, the header's own padding is the whole gap. -->
+    <Style Selector=":is(TopLevel).modern pages|ListPage /template/ pages|ListPageToolbar#PART_Toolbar">
+        <Setter Property="Margin" Value="20,0,20,8" />
     </Style>
     <Style Selector=":is(TopLevel).modern Grid#LauncherPane">
         <Setter Property="Margin" Value="24,14,24,20" />
     </Style>
 
     <Style Selector=":is(TopLevel).modern TabControl.settingsSidebar /template/ Border#PART_SidebarBorder">
-        <Setter Property="Margin" Value="10,34,5,10" />
+        <Setter Property="Margin" Value="10,52,5,10" />
         <Setter Property="CornerRadius" Value="16" />
         <Setter Property="BorderThickness" Value="1" />
         <Setter Property="BorderBrush" Value="{StaticResource KcapPaneRimBrush}" />
@@ -195,7 +221,7 @@
         <Setter Property="Margin" Value="0,10,0,0" />
     </Style>
     <Style Selector=":is(TopLevel).modern TabControl.settingsSidebar /template/ Border#PART_ContentIslandShadow">
-        <Setter Property="Margin" Value="5,34,10,10" />
+        <Setter Property="Margin" Value="5,52,10,10" />
         <Setter Property="CornerRadius" Value="16" />
         <Setter Property="BorderThickness" Value="1" />
         <Setter Property="BorderBrush" Value="{StaticResource KcapPaneRimBrush}" />
@@ -211,14 +237,18 @@
 
     <!-- Scrollbar corner clearance and feathered scroll-edge opacity masks inside rounded islands & overlays. -->
     <Style Selector=":is(TopLevel).modern views|WorkContextView ScrollBar:vertical,
-                     :is(TopLevel).modern views|SessionRailView ScrollBar:vertical,
+                     :is(TopLevel).modern rail|SessionRailView ScrollBar:vertical,
                      :is(TopLevel).modern TabControl.settingsSidebar ScrollBar:vertical,
-                     :is(TopLevel).modern views|LauncherPaneView ScrollBar:vertical">
+                     :is(TopLevel).modern views|LauncherPaneView ScrollBar:vertical,
+                     :is(TopLevel).modern ScrollViewer#WorkItemScroll /template/ ScrollBar#PART_VerticalScrollBar,
+                     :is(TopLevel).modern pages|ListPage /template/ ScrollViewer#PART_Scroll /template/ ScrollBar#PART_VerticalScrollBar">
         <Setter Property="Margin" Value="0,12,1,12" />
     </Style>
-    <Style Selector=":is(TopLevel).modern views|SessionRailView ScrollViewer#RailScroll,
+    <Style Selector=":is(TopLevel).modern rail|SessionRailView ScrollViewer#RailScroll,
                      :is(TopLevel).modern views|WorkContextView ScrollViewer#PaneScroll,
                      :is(TopLevel).modern views|LauncherPaneView > ScrollViewer,
+                     :is(TopLevel).modern ScrollViewer#WorkItemScroll,
+                     :is(TopLevel).modern pages|ListPage /template/ ScrollViewer#PART_Scroll,
                      :is(TopLevel).modern TabControl.settingsSidebar /template/ ScrollViewer#PART_SidebarScroll,
                      :is(TopLevel).modern ScrollViewer#InboxList">
         <Setter Property="views:ScrollEdgeFade.FadeLength" Value="22" />
@@ -291,13 +321,6 @@
     <Style Selector=":is(TopLevel).modern Button.settingsProfileCard.selected TextBlock.profileManageLabel">
         <Setter Property="FontWeight" Value="SemiBold" />
     </Style>
-    <Style Selector="ListBox.appearancePicker Border.appearanceBetaBadge">
-        <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
-    </Style>
-    <Style Selector=":is(TopLevel).modern ListBox.appearancePicker Border.appearanceBetaBadge">
-        <Setter Property="CornerRadius" Value="5" />
-    </Style>
-
     <!-- Borderless scroll-under headers (iOS progressive backblur) with opaque fallback when glass is off. -->
     <Style Selector=":is(TopLevel).modern Border.workspaceHeader,
                      :is(TopLevel).modern Border.subagentHeader">
@@ -544,9 +567,6 @@
                      :is(TopLevel).modern MenuFlyoutPresenter.kcapPanel">
         <Setter Property="CornerRadius" Value="12" />
     </Style>
-    <Style Selector=":is(TopLevel).modern FlyoutPresenter.kcapPanel Button.kcapGhost">
-        <Setter Property="CornerRadius" Value="8" />
-    </Style>
     <Style Selector=":is(TopLevel).modern ComboBox.kcapField /template/ Border#PopupBorder">
         <Setter Property="CornerRadius" Value="12" />
     </Style>
@@ -587,23 +607,38 @@
                      :is(TopLevel).modern NumericUpDown.kcapField">
         <Setter Property="CornerRadius" Value="10" />
     </Style>
-    <Style Selector=":is(TopLevel).modern Button.kcapGhost.kcapIcon">
+    <Style Selector=":is(TopLevel).modern Button.kcapGhost.kcapIcon,
+                     :is(TopLevel).modern Button.kcapGhost.kcapQuiet">
         <Setter Property="CornerRadius" Value="8" />
     </Style>
     <Style Selector=":is(TopLevel).modern TextBox.kcapField /template/ Border#PART_BorderElement,
                      :is(TopLevel).modern ComboBox.kcapField /template/ Border#Background">
         <Setter Property="CornerRadius" Value="10" />
     </Style>
-    <!-- Declared after standalone 10-DIP controls so nested cards and the composer keep concentric inner radii. -->
-    <Style Selector=":is(TopLevel).modern Border.settingsCard Button.kcapChip,
+    <!-- Declared after standalone 10-DIP controls so nested cards, flyouts and the composer keep concentric inner radii. -->
+    <Style Selector=":is(TopLevel).modern FlyoutPresenter.kcapPanel Button.kcapPrimary,
+                     :is(TopLevel).modern FlyoutPresenter.kcapPanel Button.kcapChip,
+                     :is(TopLevel).modern FlyoutPresenter.kcapPanel Button.kcapGhost,
+                     :is(TopLevel).modern FlyoutPresenter.kcapPanel Button.kcapDanger,
+                     :is(TopLevel).modern FlyoutPresenter.kcapPanel Button.kcapDangerFill,
+                     :is(TopLevel).modern Border.settingsCard Button.kcapChip,
                      :is(TopLevel).modern Border.settingsCard Button.kcapPrimary,
+                     :is(TopLevel).modern Border.settingsCard Button.kcapGhost,
+                     :is(TopLevel).modern Border.settingsCard Button.kcapDanger,
+                     :is(TopLevel).modern Border.settingsCard Button.kcapDangerFill,
                      :is(TopLevel).modern Border.settingsCard TextBox.kcapField,
                      :is(TopLevel).modern Border.settingsCard ComboBox.kcapField,
                      :is(TopLevel).modern Border.settingsCard NumericUpDown.kcapField,
                      :is(TopLevel).modern Border.composerTrayCard Button.kcapChip,
                      :is(TopLevel).modern Border.composerTrayCard Button.kcapPrimary,
+                     :is(TopLevel).modern Border.composerTrayCard Button.kcapGhost,
+                     :is(TopLevel).modern Border.composerTrayCard Button.kcapDanger,
+                     :is(TopLevel).modern Border.composerTrayCard Button.kcapDangerFill,
                      :is(TopLevel).modern Border.chatPromptCard Button.kcapChip,
-                     :is(TopLevel).modern Border.chatPromptCard Button.kcapPrimary">
+                     :is(TopLevel).modern Border.chatPromptCard Button.kcapPrimary,
+                     :is(TopLevel).modern Border.chatPromptCard Button.kcapGhost,
+                     :is(TopLevel).modern Border.chatPromptCard Button.kcapDanger,
+                     :is(TopLevel).modern Border.chatPromptCard Button.kcapDangerFill">
         <Setter Property="CornerRadius" Value="8" />
     </Style>
     <Style Selector=":is(TopLevel).modern Border.settingsCard TextBox.kcapField /template/ Border#PART_BorderElement,
@@ -613,6 +648,8 @@
     <Style Selector=":is(TopLevel).modern Border.composerCard Button.kcapPrimary,
                      :is(TopLevel).modern Border.composerCard Button.kcapChip,
                      :is(TopLevel).modern Border.composerCard Button.kcapGhost,
+                     :is(TopLevel).modern Border.composerCard Button.kcapDanger,
+                     :is(TopLevel).modern Border.composerCard Button.kcapDangerFill,
                      :is(TopLevel).modern Border.composerCard Button.kcapGhost.kcapIcon.composerIcon,
                      :is(TopLevel).modern Button.launchOptionChip">
         <Setter Property="CornerRadius" Value="{DynamicResource KcapModernComposerInnerRadius}" />
@@ -634,11 +671,29 @@
                      :is(TopLevel).modern TabItem.settingsNav">
         <Setter Property="FocusAdorner" Value="{x:Null}" />
     </Style>
+    <!-- A templated control clips to its bounds by default, which cuts a shadow or ring drawn outside a rounded rim
+         down to slivers in the corners. A button is let out only while it draws one. -->
+    <Style Selector=":is(TopLevel).modern TextBox.kcapField,
+                     :is(TopLevel).modern TextBox.kcapField /template/ DataValidationErrors,
+                     :is(TopLevel).modern ComboBox.kcapField,
+                     :is(TopLevel).modern ComboBox.kcapField /template/ DataValidationErrors,
+                     :is(TopLevel).modern Button:focus-visible,
+                     :is(TopLevel).modern ToggleButton:focus-visible,
+                     :is(TopLevel).modern Button.kcapPrimary,
+                     :is(TopLevel).modern views|WorkContextView Button.toggle,
+                     :is(TopLevel).modern ContentControl.pendingCard,
+                     :is(TopLevel).modern NotificationCard,
+                     :is(TopLevel).modern views|ChatTurnNavigator,
+                     :is(TopLevel).modern views|LaunchComposerView,
+                     :is(TopLevel).modern views|PullRequestCard,
+                     :is(TopLevel).modern TabControl.settingsSidebar :is(UserControl)">
+        <Setter Property="ClipToBounds" Value="False" />
+    </Style>
     <!-- A BoxShadow, not an Effect: an Effect renders the button's text in an offscreen layer, which shifts the glyphs on hover. Declared before the focus rings so they win. -->
     <Style Selector=":is(TopLevel).modernGlass Button.kcapPrimary:not(:disabled):not(.sendIdle):pointerover /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="BoxShadow" Value="{DynamicResource KcapModernPrimaryGlow}" />
     </Style>
-    <Style Selector=":is(TopLevel).modern Button:not(.toggle):not(.kcapPrimary):not(.kcapDangerFill):focus-visible /template/ ContentPresenter#PART_ContentPresenter,
+    <Style Selector=":is(TopLevel).modern Button:not(.toggle):not(.kcapPrimary):not(.kcapDangerFill):not(.onboardingPrimary):not(.onboardingEditionCard):focus-visible /template/ ContentPresenter#PART_ContentPresenter,
                      :is(TopLevel).modern ToggleButton:focus-visible /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="BorderBrush" Value="{StaticResource KcapFocusRimBrush}" />
         <Setter Property="BoxShadow" Value="{DynamicResource KcapModernFocusRing}" />
@@ -663,32 +718,32 @@
     </Style>
 
     <!-- Grey status badges would melt into the tinted side panes; coloured ones already carry their own fill. -->
-    <Style Selector="views|SessionRailView Border.kcapBadge.inflight:not(.success):not(.neutral),
-                     views|SessionRailView Border.kcapBadge.neutral,
+    <Style Selector="rail|SessionRailView Border.kcapBadge.inflight:not(.success):not(.neutral),
+                     rail|SessionRailView Border.kcapBadge.neutral,
                      views|WorkContextView Border.kcapBadge.inflight:not(.success):not(.neutral),
                      views|WorkContextView Border.kcapBadge.neutral">
         <Setter Property="Background" Value="{StaticResource KcapSideBadgeBrush}" />
         <Setter Property="BorderBrush" Value="{StaticResource KcapBorderBrush}" />
     </Style>
     <!-- Side-pane controls share state fills across the pane, cards and flyouts. -->
-    <Style Selector="views|SessionRailView Button.kcapChip:not(:disabled):not(.narrowed):not(:pointerover):not(:pressed) /template/ ContentPresenter#PART_ContentPresenter,
+    <Style Selector="rail|SessionRailView Button.kcapChip:not(:disabled):not(.narrowed):not(:pointerover):not(:pressed) /template/ ContentPresenter#PART_ContentPresenter,
                      views|WorkContextView Button.kcapChip:not(:disabled):not(.narrowed):not(:pointerover):not(:pressed) /template/ ContentPresenter#PART_ContentPresenter,
                      FlyoutPresenter.sidePaneFlyout Button.kcapChip:not(:disabled):not(.narrowed):not(:pointerover):not(:pressed) /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="Background" Value="{StaticResource KcapSideChipBrush}" />
     </Style>
-    <Style Selector="views|SessionRailView Button.kcapChip:not(:disabled):not(:focus-visible) /template/ ContentPresenter#PART_ContentPresenter,
+    <Style Selector="rail|SessionRailView Button.kcapChip:not(:disabled):not(:focus-visible) /template/ ContentPresenter#PART_ContentPresenter,
                      views|WorkContextView Button.kcapChip:not(:disabled):not(:focus-visible) /template/ ContentPresenter#PART_ContentPresenter,
                      FlyoutPresenter.sidePaneFlyout Button.kcapChip:not(:disabled):not(:focus-visible) /template/ ContentPresenter#PART_ContentPresenter,
-                     views|SessionRailView Button.kcapField.kcapLauncher:not(:disabled):not(:focus-visible) /template/ ContentPresenter#PART_ContentPresenter">
+                     rail|SessionRailView Button.kcapField.kcapLauncher:not(:disabled):not(:focus-visible) /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="BorderBrush" Value="{StaticResource KcapSideRimBrush}" />
     </Style>
-    <Style Selector="views|SessionRailView Button.kcapField.kcapLauncher:not(:disabled):not(:pointerover):not(:pressed) /template/ ContentPresenter#PART_ContentPresenter">
+    <Style Selector="rail|SessionRailView Button.kcapField.kcapLauncher:not(:disabled):not(:pointerover):not(:pressed) /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="Background" Value="{StaticResource KcapSideFieldBrush}" />
     </Style>
-    <Style Selector="views|SessionRailView Button.sectionHeader.expandable:not(:disabled):pointerover /template/ ContentPresenter#PART_ContentPresenter,
-                     views|SessionRailView Button.kcapGhost:not(:disabled):pointerover /template/ ContentPresenter#PART_ContentPresenter,
-                     views|SessionRailView Button.kcapChip:not(.narrowed):not(:disabled):pointerover /template/ ContentPresenter#PART_ContentPresenter,
-                     views|SessionRailView Button.kcapField.kcapLauncher:not(:disabled):pointerover /template/ ContentPresenter#PART_ContentPresenter,
+    <Style Selector="rail|SessionRailView Button.sectionHeader.expandable:not(:disabled):pointerover /template/ ContentPresenter#PART_ContentPresenter,
+                     rail|SessionRailView Button.kcapGhost:not(:disabled):pointerover /template/ ContentPresenter#PART_ContentPresenter,
+                     rail|SessionRailView Button.kcapChip:not(.narrowed):not(:disabled):pointerover /template/ ContentPresenter#PART_ContentPresenter,
+                     rail|SessionRailView Button.kcapField.kcapLauncher:not(:disabled):pointerover /template/ ContentPresenter#PART_ContentPresenter,
                      views|WorkContextView Button.sectionHeader.expandable:not(:disabled):pointerover /template/ ContentPresenter#PART_ContentPresenter,
                      views|WorkContextView Button.kcapGhost:not(:disabled):pointerover /template/ ContentPresenter#PART_ContentPresenter,
                      views|WorkContextView Button.kcapChip:not(.narrowed):not(:disabled):pointerover /template/ ContentPresenter#PART_ContentPresenter,
@@ -697,10 +752,10 @@
                      views|WorkContextView Button.prStatusRow:not(:disabled):pointerover /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="Background" Value="{StaticResource KcapSideHoverBrush}" />
     </Style>
-    <Style Selector="views|SessionRailView Button.sectionHeader.expandable:not(:disabled):pressed /template/ ContentPresenter#PART_ContentPresenter,
-                     views|SessionRailView Button.kcapGhost:not(:disabled):pressed /template/ ContentPresenter#PART_ContentPresenter,
-                     views|SessionRailView Button.kcapChip:not(.narrowed):not(:disabled):pressed /template/ ContentPresenter#PART_ContentPresenter,
-                     views|SessionRailView Button.kcapField.kcapLauncher:not(:disabled):pressed /template/ ContentPresenter#PART_ContentPresenter,
+    <Style Selector="rail|SessionRailView Button.sectionHeader.expandable:not(:disabled):pressed /template/ ContentPresenter#PART_ContentPresenter,
+                     rail|SessionRailView Button.kcapGhost:not(:disabled):pressed /template/ ContentPresenter#PART_ContentPresenter,
+                     rail|SessionRailView Button.kcapChip:not(.narrowed):not(:disabled):pressed /template/ ContentPresenter#PART_ContentPresenter,
+                     rail|SessionRailView Button.kcapField.kcapLauncher:not(:disabled):pressed /template/ ContentPresenter#PART_ContentPresenter,
                      views|WorkContextView Button.sectionHeader.expandable:not(:disabled):pressed /template/ ContentPresenter#PART_ContentPresenter,
                      views|WorkContextView Button.kcapGhost:not(:disabled):pressed /template/ ContentPresenter#PART_ContentPresenter,
                      views|WorkContextView Button.kcapChip:not(.narrowed):not(:disabled):pressed /template/ ContentPresenter#PART_ContentPresenter,

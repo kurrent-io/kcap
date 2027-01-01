@@ -55,13 +55,12 @@ public class PiReviewerLaunchTests {
     }
 
     static PiRpcHostedAgentRuntimeFactory Factory(
-            DaemonConfig config, FakePiRpcProcess process, string? installed = "0.86.0", bool posix = true, bool binary = true) =>
+            DaemonConfig config, FakePiRpcProcess process, string? installed = "0.86.0", bool binary = true) =>
         new(config, NullLoggerFactory.Instance, TimeProvider.System,
             processSource: (_, _) => Task.FromResult<IPiRpcProcess>(process),
             binaryExists:  _ => binary,
             readyDeadline: TimeSpan.FromSeconds(2),
-            resolveVersion: _ => installed,
-            posixHost: posix);
+            resolveVersion: _ => installed);
 
     // The fake answers get_state on its own; this writes ready.json when it sees the get_state line,
     // because in production the reviewer extension has written it by then.
@@ -145,20 +144,31 @@ public class PiReviewerLaunchTests {
     }
 
     [Test]
-    [Arguments(false, true,  true,  "0.86.0", "pi_reviewer_disabled")]
-    [Arguments(true,  false, true,  "0.86.0", "pi_reviewer_unsupported_platform")]
-    [Arguments(true,  true,  false, "0.86.0", "pi_reviewer_binary_missing")]
-    [Arguments(true,  true,  true,  "0.84.0", "pi_reviewer_below_verified_floor")]
-    [Arguments(true,  true,  true,  null,     "pi_reviewer_version_unresolved")]
-    public async Task Withholds_with_a_coded_reason(bool enabled, bool posix, bool binary, string? installed, string code) {
+    public async Task Installed_pi_is_advertised_after_version_seeding() {
+        Skip.Unless(Environment.GetEnvironmentVariable("KCAP_PI_REVIEWER_CONTAINMENT") == "1", "Requires Pi on PATH.");
+        var config = ConfigWithState();
+        config.Binaries = Core.Setup.BinaryProbe.FromEnvironment();
+        DaemonRunner.SeedReviewerAffirmation(config.Store.StateDirectory(config.Name), DaemonRunner.PiVendor,
+            enabled: true, config.PiPath, config.Binaries);
+        var factory = new PiRpcHostedAgentRuntimeFactory(config, NullLoggerFactory.Instance, TimeProvider.System);
+
+        await Assert.That(factory.DescribeUnattendedSupport().WithheldReason).IsNull();
+    }
+
+    [Test]
+    [Arguments(false, true,  "0.86.0", "pi_reviewer_disabled")]
+    [Arguments(true,  false, "0.86.0", "pi_reviewer_binary_missing")]
+    [Arguments(true,  true,  "0.84.0", "pi_reviewer_below_verified_floor")]
+    [Arguments(true,  true,  null,     "pi_reviewer_version_unresolved")]
+    public async Task Withholds_with_a_coded_reason(bool enabled, bool binary, string? installed, string code) {
         var config = ConfigWithState(reviewerEnabled: enabled);
         PiRpcHostedAgentRuntimeFactory.VersionStoreFor(config).Affirm("0.85.1");
 
-        var support = Factory(config, new FakePiRpcProcess(), installed, posix, binary).DescribeUnattendedSupport();
+        var support = Factory(config, new FakePiRpcProcess(), installed, binary).DescribeUnattendedSupport();
 
         await Assert.That(support.Supported).IsFalse();
         await Assert.That(support.WithheldReason!).StartsWith(code);
-        await Assert.That(support.ProbeFailed).IsEqualTo(enabled && posix && binary && installed is null);
+        await Assert.That(support.ProbeFailed).IsEqualTo(enabled && binary && installed is null);
     }
 
     [Test]
@@ -166,7 +176,7 @@ public class PiReviewerLaunchTests {
         var probed = false;
         var config = ConfigWithState(reviewerEnabled: false);
         var factory = new PiRpcHostedAgentRuntimeFactory(config, NullLoggerFactory.Instance, TimeProvider.System,
-            binaryExists: _ => true, resolveVersion: _ => { probed = true; return "0.86.0"; }, posixHost: true);
+            binaryExists: _ => true, resolveVersion: _ => { probed = true; return "0.86.0"; });
 
         factory.DescribeUnattendedSupport();
 
@@ -177,9 +187,8 @@ public class PiReviewerLaunchTests {
 
     [Test]
     public async Task An_interactive_launch_succeeds_with_every_reviewer_gate_closed() {
-        Skip.Unless(!OperatingSystem.IsWindows(), "The interactive launch itself is exercised on POSIX.");
         var process = new FakePiRpcProcess();
-        var factory = Factory(ConfigWithState(reviewerEnabled: false), process, installed: "0.1.0", posix: false);
+        var factory = Factory(ConfigWithState(reviewerEnabled: false), process, installed: "0.1.0");
 
         var start = await factory.StartAsync(Ctx(), CancellationToken.None);
 
@@ -289,7 +298,6 @@ public class PiReviewerLaunchTests {
     /// the reviewer must be able to read the whole of it, so its tools are rooted at the snapshot root.</summary>
     [Test]
     public async Task A_borrowed_snapshot_review_roots_the_reviewer_at_the_snapshot_and_offers_the_review_context() {
-        Skip.Unless(!OperatingSystem.IsWindows(), "Owner-only launch directory.");
         var (config, process) = ReadyConfigAndProcess(
             """{"active":["git_diff","git_log","git_show","kcap_review_context_get_branch_authored_mcp_configs","list_directory","read_file","search_files","send_flow_message","submit_review_result"]}""");
         string? manifest = null;
@@ -322,9 +330,77 @@ public class PiReviewerLaunchTests {
         }
     }
 
+    const string Selected = "anthropic/team/Model-X";
+
+    static RuntimeStartContext PinnedReview() => Ctx(isReviewFlow: true, model: Selected) with {
+        ExplicitReviewerModel = new("attempt", Selected, "pi-reviewer-model-v1", $"pi/{Selected}"),
+    };
+
+    [Test]
+    public async Task Preflight_uses_the_current_catalog_and_preserves_provider_and_case_in_the_report() {
+        var config = ConfigWithState();
+        var resolver = Factory(config, new FakePiRpcProcess()).ReviewerModelResolver;
+        ReviewerModelResolution Resolve(string model) => ReviewerModelResolvers.Resolve("pi", model, [resolver]);
+
+        await Assert.That(Resolve(Selected).Disposition).IsEqualTo(ReviewerModelDisposition.Unavailable);
+        config.VendorModels = new() { ["pi"] = [new(Selected, "Model X")] };
+        await Assert.That(Resolve("team/Model-X").Disposition).IsEqualTo(ReviewerModelDisposition.Unavailable);
+        await Assert.That(Resolve(Selected.ToLowerInvariant()).Disposition).IsEqualTo(ReviewerModelDisposition.Unavailable);
+        await Assert.That(Resolve("bad model").Disposition).IsEqualTo(ReviewerModelDisposition.Invalid);
+        var accepted = Resolve(Selected);
+        await Assert.That(accepted.Disposition).IsEqualTo(ReviewerModelDisposition.Accept);
+        await Assert.That(accepted.LaunchModel).IsEqualTo(Selected);
+        var report = AgentOrchestrator.BuildExplicitReviewerModelReportForTest(
+            "agent", "pi", PinnedReview().ExplicitReviewerModel!, resolver);
+        await Assert.That(report!.ResolvedModel).IsEqualTo(Selected);
+        await Assert.That(report.EquivalenceKey).IsEqualTo(accepted.EquivalenceKey);
+        await Assert.That(report.PolicyVersion).IsEqualTo(resolver.PolicyVersion);
+    }
+
+    [Test]
+    public async Task A_removed_model_is_refused_before_spawning() {
+        var (config, process) = ReadyConfigAndProcess(AllActive);
+        config.VendorModels = new() { ["pi"] = [] };
+        await Assert.That(async () => await Factory(config, process).StartAsync(PinnedReview(), CancellationToken.None))
+            .Throws<InvalidOperationException>().WithMessageContaining("pi_reviewer_model_unavailable");
+        await Assert.That(Directory.Exists(LaunchRoot(config))).IsFalse();
+    }
+
+    [Test]
+    [Arguments("anthropic", "team/Other")]
+    [Arguments("other", "team/Model-X")]
+    [Arguments("anthropic", null)]
+    public async Task An_unconfirmed_selection_never_receives_the_prompt(string provider, string? actual) {
+        var (config, process) = ReadyConfigAndProcess(AllActive);
+        config.VendorModels = new() { ["pi"] = [new(Selected, "Model X")] };
+        process.AutoStateResponse = PiRpcRuntimeFakes.GetStateResponse(modelId: actual, provider: provider);
+        await Assert.That(async () => await Factory(config, process).StartAsync(PinnedReview(), CancellationToken.None))
+            .Throws<InvalidOperationException>().WithMessageContaining("pi_reviewer_model_mismatch");
+        await Assert.That(process.Writes.Any(w => w.Contains("\"prompt\""))).IsFalse();
+        await Assert.That(Directory.EnumerateDirectories(LaunchRoot(config))).IsEmpty();
+    }
+
+    [Test]
+    public async Task A_confirmed_selection_overrides_the_daemon_default() {
+        var (config, process) = ReadyConfigAndProcess(AllActive);
+        config.PiModel = "other/default";
+        config.VendorModels = new() { ["pi"] = [new(Selected, "Model X")] };
+        process.AutoStateResponse = PiRpcRuntimeFakes.GetStateResponse(modelId: "team/Model-X");
+        string[]? args = null;
+        var factory = new PiRpcHostedAgentRuntimeFactory(config, NullLoggerFactory.Instance, TimeProvider.System,
+            processSource: (psi, _) => {
+                args = [.. psi.ArgumentList];
+                return Task.FromResult<IPiRpcProcess>(process);
+            },
+            binaryExists: _ => true, resolveVersion: _ => "0.86.0");
+        var start = await factory.StartAsync(PinnedReview(), CancellationToken.None);
+        await using var runtime = start.Runtime;
+        await Assert.That(args!.TakeLast(2).SequenceEqual(["--model", Selected])).IsTrue();
+        await Assert.That(process.Writes.Any(w => w.Contains("\"prompt\""))).IsTrue();
+    }
+
     [Test]
     public async Task The_first_prompt_is_written_only_after_the_tool_surface_is_confirmed() {
-        Skip.Unless(!OperatingSystem.IsWindows(), "Owner-only launch directory.");
         var (config, process) = ReadyConfigAndProcess(AllActive);
 
         var start = await Factory(config, process).StartAsync(Ctx(isReviewFlow: true, prompt: "review this"), CancellationToken.None);
@@ -339,7 +415,6 @@ public class PiReviewerLaunchTests {
     [Arguments("""{"active":["read_file"]}""")]
     [Arguments("""{"active":["git_diff","git_log","git_show","list_directory","read_file","search_files","send_flow_message","submit_review_result","bash"]}""")]
     public async Task A_tool_surface_mismatch_refuses_the_launch_and_sends_no_prompt(string ready) {
-        Skip.Unless(!OperatingSystem.IsWindows(), "Owner-only launch directory.");
         var (config, process) = ReadyConfigAndProcess(ready);
 
         await Assert.That(async () => await Factory(config, process).StartAsync(Ctx(isReviewFlow: true, prompt: "review this"), CancellationToken.None))
@@ -351,7 +426,6 @@ public class PiReviewerLaunchTests {
 
     [Test]
     public async Task A_child_that_never_answers_is_refused_as_an_extension_failure_without_its_stderr() {
-        Skip.Unless(!OperatingSystem.IsWindows(), "Owner-only launch directory.");
         var (config, process) = ReadyConfigAndProcess(AllActive);
         process.AutoStateResponse = null;
         process.Diagnostics = "Failed to load extension: secret-looking text";
@@ -365,7 +439,6 @@ public class PiReviewerLaunchTests {
 
     [Test]
     public async Task A_guard_that_wins_before_StartAsync_returns_throws_its_coded_reason() {
-        Skip.Unless(!OperatingSystem.IsWindows(), "Owner-only launch directory.");
         var (config, process) = ReadyConfigAndProcess(AllActive);
         var ready = process.OnWrite!;
         process.OnWrite = json => {
@@ -387,7 +460,6 @@ public class PiReviewerLaunchTests {
 
     [Test]
     public async Task The_launch_directory_is_removed_when_the_runtime_is_disposed() {
-        Skip.Unless(!OperatingSystem.IsWindows(), "Owner-only launch directory.");
         var (config, process) = ReadyConfigAndProcess(AllActive);
 
         var start = await Factory(config, process).StartAsync(Ctx(isReviewFlow: true), CancellationToken.None);
@@ -400,7 +472,6 @@ public class PiReviewerLaunchTests {
 
     [Test]
     public async Task The_launch_directory_is_removed_when_the_launch_fails() {
-        Skip.Unless(!OperatingSystem.IsWindows(), "Owner-only launch directory.");
         var (config, process) = ReadyConfigAndProcess("""{"active":["read_file"]}""");
 
         await Assert.That(async () => await Factory(config, process).StartAsync(Ctx(isReviewFlow: true), CancellationToken.None))
@@ -411,12 +482,11 @@ public class PiReviewerLaunchTests {
 
     [Test]
     public async Task The_launch_directory_is_removed_when_the_child_cannot_be_spawned() {
-        Skip.Unless(!OperatingSystem.IsWindows(), "Owner-only launch directory.");
         var config = ConfigWithState();
         PiRpcHostedAgentRuntimeFactory.VersionStoreFor(config).Affirm("0.85.1");
         var factory = new PiRpcHostedAgentRuntimeFactory(config, NullLoggerFactory.Instance, TimeProvider.System,
             processSource: (_, _) => throw new IOException("spawn failed"),
-            binaryExists: _ => true, resolveVersion: _ => "0.86.0", posixHost: true);
+            binaryExists: _ => true, resolveVersion: _ => "0.86.0");
 
         await Assert.That(async () => await factory.StartAsync(Ctx(isReviewFlow: true), CancellationToken.None))
             .Throws<InvalidOperationException>().WithMessageContaining("pi_reviewer_extension_failed");

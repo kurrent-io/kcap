@@ -1203,7 +1203,7 @@ public class DaemonRecorderTests {
     [Test]
     public async Task A_launched_agents_history_says_who_sent_each_message() {
         using var store   = new SqliteSessionHistory(Tmp.PathTo("history", "history.db"), TimeProvider.System);
-        using var history = new LocalHistory(Config.Root, () => Task.FromResult<HistoryIdentity?>(new("default", Url, "GitHubApp:1")), _ => store);
+        using var history = new LocalHistory(Config.Root, () => Task.FromResult<HistoryIdentity?>(new("default", Url, "GitHubApp:1")), new(Daemons.Store), _ => store);
         await using var recorder = NewRecorder(history: history);
         var source   = Source(Transcript());
         var dispatch = Guid.NewGuid();
@@ -1229,7 +1229,7 @@ public class DaemonRecorderTests {
     public async Task History_that_fell_behind_an_ended_agent_still_learns_who_sent_each_message() {
         using var store = Store();
         HistoryIdentity? signedIn = null;
-        using var history = new LocalHistory(Config.Root, () => Task.FromResult(signedIn), _ => store);
+        using var history = new LocalHistory(Config.Root, () => Task.FromResult(signedIn), new(Daemons.Store), _ => store);
         var source   = Source(Transcript());
         var dispatch = Guid.NewGuid();
 
@@ -1260,7 +1260,7 @@ public class DaemonRecorderTests {
     [Test]
     public async Task A_restart_the_server_never_answers_still_keeps_history() {
         using var store   = Store();
-        using var history = new LocalHistory(Config.Root, () => Task.FromResult<HistoryIdentity?>(new("default", Url, "GitHubApp:1")), _ => store);
+        using var history = new LocalHistory(Config.Root, () => Task.FromResult<HistoryIdentity?>(new("default", Url, "GitHubApp:1")), new(Daemons.Store), _ => store);
         var time   = new FakeTimeProvider(DateTimeOffset.UtcNow);
         var source = Source(Transcript(Prompt));
         var probe  = new RecordingProbe();
@@ -1293,7 +1293,7 @@ public class DaemonRecorderTests {
     [Test]
     public async Task A_disable_stops_history_kept_ahead_of_the_servers_answer() {
         using var store   = Store();
-        using var history = new LocalHistory(Config.Root, () => Task.FromResult<HistoryIdentity?>(new("default", Url, "GitHubApp:1")), _ => store);
+        using var history = new LocalHistory(Config.Root, () => Task.FromResult<HistoryIdentity?>(new("default", Url, "GitHubApp:1")), new(Daemons.Store), _ => store);
         var time   = new FakeTimeProvider(DateTimeOffset.UtcNow);
         var source = LeftBehind();
         await using var recorder = NewRecorder(time: time, probe: new RecordingProbe(), history: history);
@@ -1318,7 +1318,7 @@ public class DaemonRecorderTests {
     public async Task History_that_will_not_stop_holds_up_neither_a_launch_nor_a_shutdown() {
         using var store   = Store();
         var       stuck   = new StuckHistory(store);
-        using var history = new LocalHistory(Config.Root, () => Task.FromResult<HistoryIdentity?>(new("default", Url, "GitHubApp:1")), _ => stuck);
+        using var history = new LocalHistory(Config.Root, () => Task.FromResult<HistoryIdentity?>(new("default", Url, "GitHubApp:1")), new(Daemons.Store), _ => stuck);
         var time   = new FakeTimeProvider(DateTimeOffset.UtcNow);
         var source = LeftBehind();
         await using var recorder = NewRecorder(time: time, probe: new RecordingProbe(), history: history);
@@ -1376,7 +1376,7 @@ public class DaemonRecorderTests {
     public async Task A_launch_does_not_take_a_restored_source_from_history_that_will_not_stop() {
         using var store   = Store();
         var       stuck   = new StuckHistory(store);
-        using var history = new LocalHistory(Config.Root, () => Task.FromResult<HistoryIdentity?>(new("default", Url, "GitHubApp:1")), _ => stuck);
+        using var history = new LocalHistory(Config.Root, () => Task.FromResult<HistoryIdentity?>(new("default", Url, "GitHubApp:1")), new(Daemons.Store), _ => stuck);
         var time   = new FakeTimeProvider(DateTimeOffset.UtcNow);
         var probe  = new RecordingProbe();
         var source = LeftBehind();
@@ -1407,7 +1407,7 @@ public class DaemonRecorderTests {
     public async Task A_launch_does_not_take_a_source_disabled_while_it_waits() {
         using var store   = Store();
         var       stuck   = new StuckHistory(store);
-        using var history = new LocalHistory(Config.Root, () => Task.FromResult<HistoryIdentity?>(new("default", Url, "GitHubApp:1")), _ => stuck);
+        using var history = new LocalHistory(Config.Root, () => Task.FromResult<HistoryIdentity?>(new("default", Url, "GitHubApp:1")), new(Daemons.Store), _ => stuck);
         var time   = new FakeTimeProvider(DateTimeOffset.UtcNow);
         var probe  = new RecordingProbe();
         var source = LeftBehind();
@@ -1435,7 +1435,7 @@ public class DaemonRecorderTests {
     public async Task A_later_disable_waits_for_history_and_for_an_unanswered_send_within_one_bound() {
         using var store   = Store();
         var       stuck   = new StuckHistory(store);
-        using var history = new LocalHistory(Config.Root, () => Task.FromResult<HistoryIdentity?>(new("default", Url, "GitHubApp:1")), _ => stuck);
+        using var history = new LocalHistory(Config.Root, () => Task.FromResult<HistoryIdentity?>(new("default", Url, "GitHubApp:1")), new(Daemons.Store), _ => stuck);
         var time   = new FakeTimeProvider(DateTimeOffset.UtcNow);
         var probe  = new RecordingProbe();
         var source = LeftBehind();
@@ -2881,7 +2881,7 @@ public class DaemonRecorderTests {
     [Test]
     public async Task A_restore_on_a_server_without_recording_keeps_the_history_of_what_it_lets_go() {
         using var store   = Store();
-        using var history = new LocalHistory(Config.Root, () => Task.FromResult<HistoryIdentity?>(new("default", Url, "GitHubApp:1")), _ => store);
+        using var history = new LocalHistory(Config.Root, () => Task.FromResult<HistoryIdentity?>(new("default", Url, "GitHubApp:1")), new(Daemons.Store), _ => store);
         var source = LeftBehind();
         await using var recorder = NewRecorder(probe: Refusing(), history: history);
 
@@ -2898,7 +2898,7 @@ public class DaemonRecorderTests {
     public async Task History_that_cannot_finish_a_source_let_go_is_finished_by_the_next_daemon() {
         using var store = Store();
         HistoryIdentity? signedIn = null;
-        using var history = new LocalHistory(Config.Root, () => Task.FromResult(signedIn), _ => store);
+        using var history = new LocalHistory(Config.Root, () => Task.FromResult(signedIn), new(Daemons.Store), _ => store);
         LeftBehind();
 
         await using (var first = NewRecorder(probe: Refusing(), history: history)) {
@@ -2923,7 +2923,7 @@ public class DaemonRecorderTests {
     public async Task History_of_a_source_let_go_goes_on_while_the_next_daemon_waits_for_an_answer() {
         using var store = Store();
         HistoryIdentity? signedIn = null;
-        using var history = new LocalHistory(Config.Root, () => Task.FromResult(signedIn), _ => store);
+        using var history = new LocalHistory(Config.Root, () => Task.FromResult(signedIn), new(Daemons.Store), _ => store);
         LeftBehind();
 
         await using (var first = NewRecorder(probe: Refusing(), history: history)) {
@@ -2947,7 +2947,7 @@ public class DaemonRecorderTests {
     public async Task A_disable_still_waits_for_history_that_would_not_stop_when_its_source_was_let_go() {
         using var store   = Store();
         var       stuck   = new StuckHistory(store) { FirstOnly = true };
-        using var history = new LocalHistory(Config.Root, () => Task.FromResult<HistoryIdentity?>(new("default", Url, "GitHubApp:1")), _ => stuck);
+        using var history = new LocalHistory(Config.Root, () => Task.FromResult<HistoryIdentity?>(new("default", Url, "GitHubApp:1")), new(Daemons.Store), _ => stuck);
         var time   = new FakeTimeProvider(DateTimeOffset.UtcNow);
         var probe  = new RecordingProbe();
         LeftBehind();
@@ -2980,7 +2980,7 @@ public class DaemonRecorderTests {
     [Test]
     public async Task A_source_let_go_out_of_scope_gets_no_history() {
         using var store   = Store();
-        using var history = new LocalHistory(Config.Root, () => Task.FromResult<HistoryIdentity?>(new("default", Url, "GitHubApp:1")), _ => store);
+        using var history = new LocalHistory(Config.Root, () => Task.FromResult<HistoryIdentity?>(new("default", Url, "GitHubApp:1")), new(Daemons.Store), _ => store);
         LeftBehind();
         await using var recorder = NewRecorder(probe: Refusing(), history: history);
 

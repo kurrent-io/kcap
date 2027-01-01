@@ -18,4 +18,16 @@ public class ClaudePromptBoxTests {
 
         await Assert.That(ClaudePromptBox.IsShown(screen)).IsEqualTo(shown);
     }
+
+    /// The box's text comes without the prompt mark, one line per row it spans, and none while the box is not shown.
+    [Test]
+    [Arguments("", new[] { "RULE", "❯ ", "RULE" })]
+    [Arguments("ok", new[] { "RULE", "❯ ok", "RULE", "  ⏵⏵ auto mode on (shift+tab to cycle)" })]
+    [Arguments("a long message that the box\n  wraps onto a second row", new[] { "RULE", "❯ a long message that the box", "  wraps onto a second row", "RULE" })]
+    [Arguments(null, new[] { "● ready", "" })]
+    public async Task The_prompt_box_text_is_read_between_its_rules(string? text, string[] rows) {
+        var screen = string.Join('\n', rows.Select(r => r == "RULE" ? Rule : r));
+
+        await Assert.That(ClaudePromptBox.Text(screen)).IsEqualTo(text);
+    }
 }

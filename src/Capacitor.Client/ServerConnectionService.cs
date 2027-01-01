@@ -829,6 +829,8 @@ public sealed class ServerConnectionService : IServerLane, ILaunchClient, IAsync
                 return _status.Value.State == ServerLaneState.SignedOut
                     ? new LaunchOutcome(false, null, "Not signed in to the server.", Unauthorized: true)
                     : new LaunchOutcome(false, null, "Not connected to the server.");
+            if (request.StillWanted?.Invoke() == false)
+                return new LaunchOutcome(false, null, "The launch was withdrawn.", Withdrawn: true);
             invoked = true;
             var agentId = await hub.InvokeAsync<string>(
                 HubMethods.RequestLaunchAgentV2, LaunchPayload.For(request), ct).ConfigureAwait(false);

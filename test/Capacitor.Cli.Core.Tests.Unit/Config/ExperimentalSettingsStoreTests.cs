@@ -124,23 +124,23 @@ public class ExperimentalSettingsStoreTests {
     public async Task The_first_app_wide_save_keeps_the_profiles_other_desktop_only_switches() {
         await File.WriteAllTextAsync(FilePath, """{"work":{"chat-marks":true,"codex-app-server":false}}""");
 
-        await Store.SetAsync("work", "in-app-pages", true, CancellationToken.None);
+        await Store.SetAsync("work", "unified-pull-request-reader", true, CancellationToken.None);
 
         var home = Store.Load("home");
         await Assert.That(home.IsEnabled("chat-marks")).IsTrue();
-        await Assert.That(home.IsEnabled("in-app-pages")).IsTrue();
+        await Assert.That(home.IsEnabled("unified-pull-request-reader")).IsTrue();
         await Assert.That(home.IsSet("codex-app-server")).IsFalse();
     }
 
     [Test]
     public async Task Adopting_takes_the_opened_profiles_switches_for_every_profile() {
-        await File.WriteAllTextAsync(FilePath, """{"work":{"chat-marks":true},"home":{"chat-marks":false,"simplified-sidebar":true}}""");
+        await File.WriteAllTextAsync(FilePath, """{"work":{"chat-marks":true},"home":{"chat-marks":false,"unified-pull-request-reader":true}}""");
 
         await Assert.That(await Store.AdoptAppWideAsync("work", CancellationToken.None)).IsTrue();
 
         var home = Store.Load("home");
         await Assert.That(home.IsEnabled("chat-marks")).IsTrue();
-        await Assert.That(home.IsSet("simplified-sidebar")).IsFalse();
+        await Assert.That(home.IsSet("unified-pull-request-reader")).IsFalse();
     }
 
     [Test]
@@ -210,15 +210,6 @@ public class ExperimentalSettingsStoreTests {
         await Assert.That(ExperimentalFeatures.Find("codex-app-server")).IsEqualTo(ExperimentalFeatures.CodexAppServer);
         await Assert.That(ExperimentalFeatures.Find("Codex-App-Server")).IsNull();
         await Assert.That(ExperimentalFeatures.All).Contains(ExperimentalFeatures.CodexAppServer);
-    }
-
-    [Test]
-    public async Task In_app_pages_is_a_desktop_app_feature_off_by_default() {
-        await Assert.That(ExperimentalFeatures.Find("in-app-pages")).IsEqualTo(ExperimentalFeatures.InAppPages);
-        await Assert.That(ExperimentalFeatures.InAppPages.DesktopAppOnly).IsTrue();
-        await Assert.That(ExperimentalFeatures.InAppPages.OnByDefault).IsFalse();
-        await Assert.That(ExperimentalFeatures.CodexAppServer.DesktopAppOnly).IsFalse();
-        await Assert.That(ExperimentalSettingsRead.Empty.IsOn(ExperimentalFeatures.InAppPages)).IsFalse();
     }
 
     [Test]

@@ -84,7 +84,7 @@ public class LongTranscriptTests {
 
     static (int Events, string Digest) Projected(string path) {
         var start      = new SourceCheckpoint(Guid.Empty, 0, 0, -1, SourceCursor.Start, 0, new Dictionary<string, string>(), default);
-        var projection = new HistoryProjection(HistorySource.Of("codex", HistoryMachine.Session, null), start);
+        var projection = HistoryProjection.Restore(HistorySource.Of("codex", HistoryMachine.Session, null), start)!;
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         var events     = 0;
         var number     = 0;

@@ -10,4 +10,8 @@ public sealed record NextWorkFill(string Key, string Label, string Goal, string?
     string? Context = null, string? ContextSummary = null, bool AwaitsCheckout = false) {
     /// <summary>A work item or loose end, whose launch the server claims and attaches.</summary>
     public bool IsLaunchTarget => NextWorkTargets.IsLaunchTarget(Key);
+
+    public bool IsChat => Key.StartsWith(NextWorkLaneLogic.WorkItemChatPrefix, StringComparison.Ordinal);
+
+    public bool IsWorkItem => Key.StartsWith(NextWorkLaneLogic.WorkItemPrefix, StringComparison.Ordinal);
 }

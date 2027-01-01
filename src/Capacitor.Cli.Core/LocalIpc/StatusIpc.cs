@@ -48,6 +48,8 @@ public sealed record DaemonInfoDto(
     // The signed-in account's stable subject, echoed back in a rename so the daemon can refuse
     // when the client was looking at another account. Null = older daemon or signed out.
     string? UserSubject = null,
+    // Why the daemon can't write its data. Null while it can, and from an older daemon.
+    StorageProblem? Storage = null,
     // Harness tokens this daemon runs a local-edition server's headless prompts on, the list it advertises on
     // DaemonConnect; gated by the headless/1 capability. Null from an older daemon, which a client reads as unknown.
     string[]? HeadlessVendors = null);

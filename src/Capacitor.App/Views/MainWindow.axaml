@@ -5,6 +5,11 @@
                      xmlns:views="clr-namespace:Capacitor.App.Views"
                      xmlns:svc="clr-namespace:Capacitor.App.Services"
                      xmlns:onboarding="clr-namespace:Capacitor.App.Views.Onboarding"
+                     xmlns:rail="clr-namespace:Capacitor.App.Views.Rail"
+                     xmlns:workItemPage="clr-namespace:Capacitor.App.ViewModels.Pages.WorkItemPage"
+                     xmlns:workItemsPage="clr-namespace:Capacitor.App.ViewModels.Pages.WorkItemsPage"
+                     xmlns:sessionsPage="clr-namespace:Capacitor.App.ViewModels.Pages.SessionsPage"
+                     xmlns:pageViews="clr-namespace:Capacitor.App.Views.Pages"
                      x:Class="Capacitor.App.Views.MainWindow"
                      x:TypeArguments="vm:MainWindowViewModel"
                      x:DataType="vm:MainWindowViewModel"
@@ -15,17 +20,9 @@
                      Height="{x:Static svc:WindowSizeMemory.DefaultHeight}"
                      MinHeight="{x:Static svc:WindowSizeMemory.MinHeight}"
                      Classes="mainShellWindow"
+                     WindowDecorationsTheme="{StaticResource KcapWindowDecorations}"
                      ExtendClientAreaToDecorationsHint="True">
-    <!-- Title names the window for the taskbar, Alt+Tab and screen readers; the drawn title bar prints none of it.
-         The template binds the panel's IsVisible, which outranks a plain style setter: only a selector with a
-         pseudoclass (here :has-titlebar) is applied above it. -->
-    <Window.WindowDecorationsTheme>
-        <ControlTheme TargetType="WindowDrawnDecorations" BasedOn="{StaticResource {x:Type WindowDrawnDecorations}}">
-            <Style Selector="^:has-titlebar /template/ Panel#PART_TitleTextPanel">
-                <Setter Property="IsVisible" Value="False" />
-            </Style>
-        </ControlTheme>
-    </Window.WindowDecorationsTheme>
+    <!-- Title names the window for the taskbar, Alt+Tab and screen readers; the drawn title bar prints none of it. -->
     <Window.Styles>
         <Style Selector=".focusMode TextBox#ComposerInput">
             <Setter Property="ClearSelectionOnLostFocus" Value="False" />
@@ -48,7 +45,7 @@
         <TextBlock x:Name="AssertiveAnnouncer" Width="1" Height="1" Opacity="0" IsHitTestVisible="False"
                    HorizontalAlignment="Left" VerticalAlignment="Top" AutomationProperties.LiveSetting="Assertive" />
         <!-- Outside the scale, so the drag strip stays the title bar's height at any zoom. -->
-        <Border Height="40" VerticalAlignment="Top" Background="Transparent"
+        <Border Height="52" VerticalAlignment="Top" Background="Transparent"
                 PointerPressed="OnChromePointerPressed" />
 
         <LayoutTransformControl x:Name="ScaleHost">
@@ -59,9 +56,9 @@
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
-                    <views:SessionRailView x:Name="SessionRail" Grid.Column="0" />
+                    <rail:SessionRailView x:Name="SessionRail" Grid.Column="0" />
                     <Panel x:Name="ContentPane" Grid.Column="1" Background="Transparent">
-                        <!-- Hidden, never removed, under the search cover: the workspace and its watches carry on. -->
+                        <!-- Hidden, never removed, under the search cover or a page: the workspace and its watches carry on. -->
                         <Border x:Name="LauncherIslandShadow" Classes="launcherIslandShadow" IsVisible="{Binding #LauncherPane.IsVisible}">
                             <Border Classes="launcherIsland">
                                 <Grid x:Name="LauncherPane" RowDefinitions="Auto,*">
@@ -69,6 +66,7 @@
                                             <MultiBinding Converter="{x:Static BoolConverters.And}">
                                                 <Binding Path="CurrentWorkspace" Converter="{x:Static ObjectConverters.IsNull}" />
                                                 <Binding Path="!IsSearchOpen" />
+                                                <Binding Path="Page" Converter="{x:Static ObjectConverters.IsNull}" />
                                             </MultiBinding>
                                         </Grid.IsVisible>
                                         <Grid x:Name="LauncherHeader" Grid.Row="0" ColumnDefinitions="*,Auto" Background="Transparent"
@@ -98,6 +96,7 @@
                                 <MultiBinding Converter="{x:Static BoolConverters.And}">
                                     <Binding Path="CurrentWorkspace" Converter="{x:Static ObjectConverters.IsNotNull}" />
                                     <Binding Path="!IsSearchOpen" />
+                                    <Binding Path="ShownPage" Converter="{x:Static ObjectConverters.IsNull}" />
                                 </MultiBinding>
                             </ContentControl.IsVisible>
                             <ContentControl.DataTemplates>
@@ -110,14 +109,30 @@
                             </ContentControl.DataTemplates>
                         </ContentControl>
 
+                        <!-- Unclipped, like the rail, so a page's drag ghost can follow the pointer out of it. -->
+                        <ContentControl x:Name="PageHost" Content="{Binding ShownPage}" ClipToBounds="False"
+                                        IsVisible="{Binding ShownPage, Converter={x:Static ObjectConverters.IsNotNull}}">
+                            <ContentControl.DataTemplates>
+                                <DataTemplate x:DataType="sessionsPage:SessionsPageViewModel">
+                                    <pageViews:SessionsPageView />
+                                </DataTemplate>
+                                <DataTemplate x:DataType="workItemsPage:WorkItemsPageViewModel">
+                                    <pageViews:WorkItemsPageView />
+                                </DataTemplate>
+                                <DataTemplate x:DataType="workItemPage:WorkItemPageViewModel">
+                                    <pageViews:WorkItemPageView />
+                                </DataTemplate>
+                            </ContentControl.DataTemplates>
+                        </ContentControl>
+
                         <views:SessionSearchView x:Name="SearchCover" IsVisible="{Binding IsSearchOpen}" />
 
                         <Border x:Name="SwitchCover" Classes="switchCover" IsVisible="False">
                             <views:StillImage x:Name="SwitchCoverStill" />
                         </Border>
                     </Panel>
-                    <!-- Last child so it hit-tests above the content pane it overhangs. -->
-                    <GridSplitter x:Name="RailSplitter" Grid.Column="0" HorizontalAlignment="Right" Classes="sidebarSplitter"
+                    <!-- Raised, so it hit-tests above both the rail and the content pane it overhangs. -->
+                    <GridSplitter x:Name="RailSplitter" Grid.Column="0" ZIndex="1" HorizontalAlignment="Right" Classes="sidebarSplitter"
                                   AutomationProperties.Name="Resize session sidebar"
                                   Margin="0,0,-6,0" ResizeDirection="Columns"
                                   DragDelta="OnRailSplitterDragDelta" DragCompleted="OnRailSplitterDragCompleted" />
@@ -161,14 +176,14 @@
                              out of the icon's strokes. -->
                         <Panel x:Name="RailAttentionMark" IsVisible="False" IsHitTestVisible="False"
                                HorizontalAlignment="Left" VerticalAlignment="Top">
-                            <Ellipse Classes="railAttentionCutout" Width="10" Height="10" Margin="1,1,0,0" HorizontalAlignment="Left" VerticalAlignment="Top"
+                            <Ellipse Classes="railAttentionCutout" Width="10" Height="10" Margin="1,4,0,0" HorizontalAlignment="Left" VerticalAlignment="Top"
                                      Fill="{Binding RailAttentionBrush}" StrokeThickness="2"
                                      IsVisible="{Binding !RailAttention.HasSessionCount}" />
-                            <Border Classes="railAttentionCutout" CornerRadius="7" Padding="1.5" Margin="3,0,0,0" HorizontalAlignment="Left" VerticalAlignment="Top"
+                            <Border Classes="railAttentionCutout" CornerRadius="10" Padding="2" Margin="2,0,0,0" HorizontalAlignment="Left" VerticalAlignment="Top"
                                     IsVisible="{Binding RailAttention.HasSessionCount}">
-                                <Border MinWidth="11" Height="11" CornerRadius="5.5" Padding="2.5,0"
+                                <Border x:Name="RailAttentionPill" MinWidth="16" Height="16" CornerRadius="8" Padding="4.5,0"
                                         Background="{Binding RailAttentionBrush}">
-                                    <TextBlock Text="{Binding RailAttention.CountText}" FontSize="{StaticResource KcapFontSizeCaption}" FontWeight="Bold" LineHeight="11"
+                                    <TextBlock Text="{Binding RailAttention.CountText}" FontSize="{StaticResource KcapFontSizeCaption}" FontWeight="Bold"
                                                Foreground="{StaticResource KcapOnPrimaryBrush}"
                                                VerticalAlignment="Center" HorizontalAlignment="Center" />
                                 </Border>
@@ -192,8 +207,8 @@
         <onboarding:OnboardingPaneView x:Name="OnboardingPane" DataContext="{x:Null}" IsVisible="False" />
 
         <TextBlock x:Name="InstanceTitle" IsVisible="False" IsHitTestVisible="False"
-                   Height="40" VerticalAlignment="Top" HorizontalAlignment="Center"
-                   Padding="0,12,0,0" FontSize="{StaticResource KcapFontSizeSmall}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
+                   Height="52" VerticalAlignment="Top" HorizontalAlignment="Center"
+                   Padding="0,18,0,0" FontSize="{StaticResource KcapFontSizeSmall}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
                    MaxWidth="480" Foreground="{StaticResource KcapMutedBrush}" />
     </Panel>
 </rxui:ReactiveWindow>

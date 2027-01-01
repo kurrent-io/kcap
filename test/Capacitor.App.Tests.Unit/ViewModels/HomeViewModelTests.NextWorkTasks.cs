@@ -18,15 +18,38 @@ public partial class HomeViewModelTests {
             await Assert.That(vm.Goal).IsEqualTo("");
             await Assert.That(vm.GoalPlaceholder).IsEqualTo(HomeViewModel.PickedGoalPlaceholder);
             await vm.StartCommand.Execute();
-            await Assert.That(launch.Last!.Prompt).IsEqualTo("A-1 Fix it\n\nRecorded context");
+            await Assert.That(launch.Last!.Prompt).IsEqualTo("A-1 Fix it\n\n<kcap-launch-context>\nRecorded context\n</kcap-launch-context>");
             await Assert.That(vm.NextWorkSource).IsNull();
             await Assert.That(vm.GoalPlaceholder).IsEqualTo(HomeViewModel.DefaultGoalPlaceholder);
 
             await vm.FillFromNextWorkAsync(new("wi:a", "A-1 Fix it", "A-1 Fix it", null, true, Tmp.Path, "Recorded context"));
             vm.Goal = "Keep the public API as it is";
             await vm.StartCommand.Execute();
-            await Assert.That(launch.Last!.Prompt).IsEqualTo("A-1 Fix it\n\nKeep the public API as it is\n\nRecorded context");
+            await Assert.That(launch.Last!.Prompt).IsEqualTo("A-1 Fix it\n\nKeep the public API as it is\n\n<kcap-launch-context>\nRecorded context\n</kcap-launch-context>");
             await Assert.That(launch.Last!.NextWorkTargetKey).IsEqualTo("wi:a");
+        });
+    }
+
+    /// A work item's question chat starts only on the person's words, sends its context hidden after them, asks the server
+    /// to attach it to nothing, and is reported as that work item's chat.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_question_chat_launches_unattached_on_the_persons_words() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            using var vm = Build(out var launch, out _, Tmp.PathTo("state.json"));
+            var chats = new List<(string WorkItemId, string AgentId)>();
+            using var reported = vm.WorkItemChatLaunches.Subscribe(chats.Add);
+            await vm.FillFromNextWorkAsync(new("wichat:w1", "Main chat", "", null, true, Tmp.Path, "Read work item w1"));
+
+            await Assert.That(vm.GoalPlaceholder).IsEqualTo(HomeViewModel.ChatGoalPlaceholder);
+            await vm.StartCommand.Execute();
+            await Assert.That(launch.Last).IsNull();
+
+            vm.Goal = "What is left?";
+            await vm.StartCommand.Execute();
+            await Assert.That(launch.Last!.Prompt).IsEqualTo("What is left?\n\n<kcap-launch-context>\nRead work item w1\n</kcap-launch-context>");
+            await Assert.That(launch.Last.NextWorkTargetKey).IsNull();
+            await Assert.That(chats).IsEquivalentTo(new[] { ("w1", LaunchedId) });
         });
     }
 
@@ -153,6 +176,45 @@ public partial class HomeViewModelTests {
         });
     }
 
+    /// Switching the launcher takes time, and the account the task was picked under can go meanwhile.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_pick_whose_account_goes_while_its_checkout_is_selected_leaves_the_launcher_as_it_was() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            using var vm = Build(out _, out _, Tmp.PathTo("state.json"));
+            var before = Tmp.CreateDir("before").Path;
+            await vm.SelectRepositoryAsync(before);
+            var asked = 0;
+            await vm.FillFromNextWorkAsync(new("wi:a", "A-1 Fix it", "A-1 Fix it", null, true, Tmp.Path, "Recorded context"),
+                stillCurrent: () => asked++ == 0);
+
+            await Assert.That(vm.SelectedRepoPath).IsEqualTo(before);
+            await Assert.That(vm.NextWorkSource).IsNull();
+        });
+    }
+
+    /// Putting the launcher back must not undo a repository the person chose while the pick was still running.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_dropped_pick_leaves_a_repository_chosen_meanwhile() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            using var vm = Build(out _, out _, Tmp.PathTo("state.json"));
+            await vm.SelectRepositoryAsync(Tmp.CreateDir("before").Path);
+            var chosen = Tmp.CreateDir("chosen").Path;
+            Task? choosing = null;
+            var asked = 0;
+            await vm.FillFromNextWorkAsync(new("wi:a", "A-1 Fix it", "A-1 Fix it", null, true, Tmp.Path, "Recorded context"), stillCurrent: () => {
+                if (++asked == 1) return true;
+                choosing = vm.SelectRepositoryAsync(chosen);
+                return false;
+            });
+            await choosing!;
+
+            await Assert.That(vm.SelectedRepoPath).IsEqualTo(chosen);
+            await Assert.That(vm.NextWorkSource).IsNull();
+        });
+    }
+
     /// A picked task's checkout is its own: once its directory is deleted, opening the menu leaves the task picked,
     /// as the same pick a launch in flight will consume, and Start refusing, never running it in another repository.
     [Test]
@@ -264,7 +326,7 @@ public partial class HomeViewModelTests {
                     window.Show();
                     Avalonia.Threading.Dispatcher.UIThread.RunJobs();
                     window.UpdateLayout();
-                    var button = view.FindControl<Button>("RequestRepositoryAccessButton")!;
+                    var button = view.FindControl<Capacitor.App.Views.LaunchComposerView>("Composer")!.FindControl<Button>("RequestRepositoryAccessButton")!;
                     if (!button.IsVisible) throw new InvalidOperationException("Folder recovery action is hidden");
                     button.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
                 } finally { window.Close(); }

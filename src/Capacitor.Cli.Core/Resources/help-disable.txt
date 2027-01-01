@@ -6,11 +6,12 @@ Stops the watchers and the daemon recorders, which make no final drain,
 prevents future hook events from being sent, and deletes all session
 data from the server (streams + read models). Every daemon on this
 machine is asked. Any history of the session kept on this machine is
-deleted too, by each daemon where it keeps its own.
+deleted too, whichever configuration directory it is under, whether or
+not the daemon that kept it is running.
 
 Exits 1 and says why when something stays unconfirmed: a send may still
 land, a daemon or a watcher did not stop or answer, history on this
-machine could not be deleted, or the data is on another server. A server
+machine could not be deleted or its directory is gone, or the data is on another server. A server
 it can't reach exits 0 with the data kept; run it again to delete. Once a
 deletion ran before recording was confirmed stopped, every later run says
 that what landed after it may still be on the server, out of kcap's

@@ -14,18 +14,26 @@ sealed class FakeNextWorkApi : INextWorkApi {
     public List<NextWorkLaunchRequestDto> Launches { get; } = [];
     public int SnapshotReads { get; private set; }
 
-    public Task<NextWorkRead<NextWorkSnapshotDto>> SnapshotAsync(CancellationToken ct) {
+    /// Holds an answer back until it completes; the answer is the one set when the call was made.
+    public Task SnapshotGate { get; set; } = Task.CompletedTask;
+    public Task PreparationGate { get; set; } = Task.CompletedTask;
+
+    public async Task<NextWorkRead<NextWorkSnapshotDto>> SnapshotAsync(CancellationToken ct) {
         SnapshotReads++;
-        return Task.FromResult(Snapshot);
+        var answer = Snapshot;
+        await SnapshotGate;
+        return answer;
     }
 
     public Task<bool> DismissAsync(string targetKey, string? repoHash, CancellationToken ct) => Record($"dismiss {targetKey} {repoHash}");
     public Task<bool> CloseLooseEndAsync(string looseEndId, CancellationToken ct) => Record($"close {looseEndId}");
     public Task<bool> DeferLooseEndAsync(string looseEndId, DateTimeOffset until, CancellationToken ct) => Record($"defer {looseEndId} {until:O}");
 
-    public Task<NextWorkRead<NextWorkLaunchPreparationDto>> PrepareLaunchAsync(string targetKey, CancellationToken ct) {
+    public async Task<NextWorkRead<NextWorkLaunchPreparationDto>> PrepareLaunchAsync(string targetKey, CancellationToken ct) {
         Calls.Add($"prepare {targetKey}");
-        return Task.FromResult(Preparation);
+        var answer = Preparation;
+        await PreparationGate;
+        return answer;
     }
 
     public Task<NextWorkRead<NextWorkLaunchResultDto>> LaunchAsync(NextWorkLaunchRequestDto request, CancellationToken ct) {

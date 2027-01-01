@@ -9,7 +9,7 @@
         Background="{StaticResource KcapCanvasBrush}"
         ExtendClientAreaToDecorationsHint="True">
     <Panel>
-        <Border Height="32" VerticalAlignment="Top" Background="Transparent"
+        <Border Height="40" VerticalAlignment="Top" Background="Transparent"
                 PointerPressed="OnChromePointerPressed" />
 
         <Grid Margin="36,52,36,28" RowDefinitions="*,Auto">
@@ -38,7 +38,7 @@
                             <Border x:Name="ConflictBadge" IsVisible="False" Width="30" Height="30" CornerRadius="15" Margin="0,0,-8,-8"
                                     HorizontalAlignment="Right" VerticalAlignment="Bottom" BorderThickness="3"
                                     BorderBrush="{StaticResource KcapCanvasBrush}" Background="{StaticResource KcapWarningDimBrush}">
-                                <views:AppIcon Kind="TriangleAlert" Size="16" Foreground="{StaticResource KcapWarningBrush}" />
+                                <views:AppIcon Kind="TriangleExclamationPoint" Size="16" Foreground="{StaticResource KcapWarningBrush}" />
                             </Border>
                         </Panel>
                     </StackPanel>

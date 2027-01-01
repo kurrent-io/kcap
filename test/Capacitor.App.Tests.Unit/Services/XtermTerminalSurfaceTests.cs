@@ -41,8 +41,8 @@ public class XtermTerminalSurfaceTests {
         });
     }
 
-    /// Pins that the pane does not advertise the kitty keyboard protocol its key handling does
-    /// not encode: the query goes unanswered and a push sets no flags. The cursor position
+    /// Pins that the pane does not advertise the kitty keyboard protocol: the query goes
+    /// unanswered and a push sets no flags. The cursor position
     /// report in the same feed proves the reply path is live, so the silence is the engine's.
     [Test]
     [NotInParallel("AvaloniaSession")]
@@ -57,6 +57,61 @@ public class XtermTerminalSurfaceTests {
             await Assert.That(replies).IsEquivalentTo([Esc + "[1;1R"]);
             await Assert.That(surface.Model.Terminal.Engine.KittyKeyboardActive).IsFalse();
         });
+    }
+
+    /// The control raises the engine's replies as user input, so an unsorted one would reach the agent
+    /// as the viewer's typing.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_protocol_reply_is_produced_once_and_is_not_typing() {
+        await RunOnUiAsync(async () => {
+            var (surface, produced, typed) = Listening();
+
+            surface.Feed(Esc + "[6n");
+
+            await Assert.That(produced).IsEquivalentTo([Esc + "[1;1R"]);
+            await Assert.That(typed()).IsEqualTo(0);
+        });
+    }
+
+    /// The one reply the engine sends between feeds: an agent that asked for in-band resize reports
+    /// gets one per resize.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task An_in_band_resize_report_is_produced_once_and_is_not_typing() {
+        await RunOnUiAsync(async () => {
+            var (surface, produced, typed) = Listening();
+            surface.Feed(Esc + "[?2048h");
+            produced.Clear();
+
+            surface.Resize(50, 6);
+
+            await Assert.That(produced).HasSingleItem();
+            await Assert.That(produced[0]).StartsWith(Esc + "[48;6;50;");
+            await Assert.That(typed()).IsEqualTo(0);
+        });
+    }
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task Viewer_input_is_produced_once_and_is_typing() {
+        await RunOnUiAsync(async () => {
+            var (surface, produced, typed) = Listening();
+
+            surface.Model.Send("x");
+
+            await Assert.That(produced).IsEquivalentTo(["x"]);
+            await Assert.That(typed()).IsEqualTo(1);
+        });
+    }
+
+    static (XtermTerminalSurface Surface, List<string> Produced, Func<int> Typed) Listening() {
+        var surface = new XtermTerminalSurface(40, 4);
+        var produced = new List<string>();
+        var typed = 0;
+        surface.InputProduced += bytes => produced.Add(System.Text.Encoding.UTF8.GetString(bytes));
+        surface.Typed += () => typed++;
+        return (surface, produced, () => typed);
     }
 
     /// Pins the colon sub-parameter forms: 4:0 is underline off, and a colon truecolour selects

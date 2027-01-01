@@ -15,10 +15,15 @@ sealed class HistoryMachine : IDisposable {
     public const string Session = "a1b2c3d4e5f60718293a4b5c6d7e8f90";
 
     readonly TempConfigRoot     _config = new("history");
+    readonly TempDaemonStore    _daemons = new("hist");
     readonly List<LocalHistory> _opened = [];
     readonly List<string>       _log    = [];
 
     public TempConfigRoot Config => _config;
+
+    public TempDaemonStore Daemons => _daemons;
+
+    public HistoryWhereabouts Whereabouts => field ??= new(_daemons.Store);
 
     public FakeTimeProvider Time { get; } = new(new DateTimeOffset(2026, 9, 4, 10, 0, 0, TimeSpan.Zero));
 
@@ -47,7 +52,7 @@ sealed class HistoryMachine : IDisposable {
         };
 
     public LocalHistory Local(TimeProvider? time = null) {
-        var local = new LocalHistory(_config.Root, () => Task.FromResult(SignedIn), path => Through(Open(path, time ?? Time)));
+        var local = new LocalHistory(_config.Root, () => Task.FromResult(SignedIn), Whereabouts, path => Through(Open(path, time ?? Time)));
         _opened.Add(local);
 
         return local;
@@ -97,6 +102,7 @@ sealed class HistoryMachine : IDisposable {
     public void Dispose() {
         foreach (var local in _opened) local.Dispose();
         _config.Dispose();
+        _daemons.Dispose();
     }
 
     static SqliteSessionHistory Open(string path, TimeProvider time) => new(path, time);

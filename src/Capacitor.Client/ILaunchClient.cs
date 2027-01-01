@@ -8,6 +8,8 @@ namespace Capacitor.Client;
 /// "vendor default" — the wire's own conventions (the server rejects a null model; the daemon
 /// treats whitespace as no request). BaseRef null starts the worktree from the checkout's HEAD.
 /// Visibility is the server's word (none or org); null leaves the agent to its owner.
+/// StillWanted is asked, on any thread, once a connection is ready and before the launch is sent: waiting for
+/// one can outlast the sign-in the launch was made under.
 public sealed record LaunchRequest(
     string DaemonName, string RepoPath, string Vendor, string? Prompt,
     string Model = "", string? Effort = null, string? PermissionMode = null,
@@ -16,13 +18,15 @@ public sealed record LaunchRequest(
     ResumeLaunchPayload? Resume = null,
     string? BaseRef = null,
     string? AccountId = null,
+    string? ProjectId = null,
     string? NextWorkTargetKey = null,
+    Func<bool>? StillWanted = null,
     string? Visibility = null);
 
 /// Unauthorized marks a server 401 — the caller routes it to sign-in instead of rendering the
 /// raw transport message. Unconfirmed marks a call lost after it reached the hub: the server may
-/// have accepted the launch, and only its agent appearing says so.
-public sealed record LaunchOutcome(bool Started, string? AgentId, string? Error, bool Unauthorized = false, bool Unconfirmed = false);
+/// have accepted the launch, and only its agent appearing says so. Withdrawn marks one StillWanted stopped.
+public sealed record LaunchOutcome(bool Started, string? AgentId, string? Error, bool Unauthorized = false, bool Withdrawn = false, bool Unconfirmed = false);
 
 /// Starting a session goes through the SERVER, not the local socket: the local Spawn frame
 /// resolves against the daemon's PTY launchers (claude and codex only), while the server's
@@ -73,6 +77,9 @@ public sealed record LaunchAgentRequestV2Payload {
     // expects untouched.
     [JsonPropertyName("account_id"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? AccountId { get; init; }
+    // Omitted when null: a launch with no project picked leaves the payload an older server expects untouched.
+    [JsonPropertyName("project_id"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ProjectId { get; init; }
     // Omitted when null: only a picked next-work task carries it, and an older server never sees the key.
     [JsonPropertyName("next_work"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public NextWorkLaunchTargetPayload? NextWork { get; init; }
@@ -95,6 +102,7 @@ public static class LaunchPayload {
         Resume         = r.Resume,
         BaseRef        = string.IsNullOrWhiteSpace(r.BaseRef) ? null : r.BaseRef,
         AccountId      = string.IsNullOrWhiteSpace(r.AccountId) ? null : r.AccountId,
+        ProjectId      = string.IsNullOrWhiteSpace(r.ProjectId) ? null : r.ProjectId,
         NextWork       = string.IsNullOrWhiteSpace(r.NextWorkTargetKey) ? null : new NextWorkLaunchTargetPayload(r.NextWorkTargetKey),
         Visibility     = string.IsNullOrWhiteSpace(r.Visibility) ? null : r.Visibility,
     };

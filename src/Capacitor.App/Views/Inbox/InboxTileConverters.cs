@@ -11,7 +11,7 @@ public static class InboxTileConverters {
     public static readonly IValueConverter IsWarning = new FuncValueConverter<InboxTile, bool>(t => t == InboxTile.Warning);
 
     public static readonly IValueConverter Icon = new FuncValueConverter<InboxTile, LucideIconKind>(t => t switch {
-        InboxTile.Warning => LucideIconKind.TriangleAlert,
+        InboxTile.Warning => LucideIconKind.TriangleExclamationPoint,
         InboxTile.Update  => LucideIconKind.ArrowDownToLine,
         _                 => LucideIconKind.Info,
     });

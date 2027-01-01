@@ -1,6 +1,5 @@
 using Markdig;
 using Markdig.Extensions.Alerts;
-using MarkView.Avalonia;
 
 namespace Capacitor.App.GitHubHtml;
 
@@ -10,5 +9,5 @@ public static class GitHubPipeline {
 
     /// What GitHub-flavoured markdown parses as before the HTML pass runs.
     public static MarkdownPipelineBuilder Configure(MarkdownPipelineBuilder builder) =>
-        builder.UseSupportedExtensions().UseGitHubTables().Use<AlertExtension>();
+        builder.UseAppExtensions().UseGitHubTables().Use<AlertExtension>();
 }

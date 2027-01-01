@@ -10,7 +10,7 @@
         Background="{StaticResource KcapCanvasBrush}"
         ExtendClientAreaToDecorationsHint="True">
     <Panel>
-        <Border Height="32" VerticalAlignment="Top" Background="Transparent" PointerPressed="OnChromePointerPressed" />
+        <Border Height="40" VerticalAlignment="Top" Background="Transparent" PointerPressed="OnChromePointerPressed" />
         <Grid Margin="28,40,28,20" RowDefinitions="Auto,*,Auto">
             <TextBlock Classes="kcapTitle" Text="Notification settings" />
 

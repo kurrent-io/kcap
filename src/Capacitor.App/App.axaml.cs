@@ -11,6 +11,7 @@ using System.Reactive.Disposables;
 using System.Reactive.Concurrency;
 using System.Reactive.Linq;
 using System.Reactive.Subjects;
+using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
 using Avalonia;
 using Avalonia.Controls;
@@ -37,6 +38,10 @@ using Capacitor.App.ViewModels;
 using Capacitor.App.ViewModels.Inbox;
 using Capacitor.App.ViewModels.NextWork;
 using Capacitor.App.ViewModels.Onboarding;
+using Capacitor.App.ViewModels.Pages;
+using Capacitor.App.ViewModels.Pages.SessionsPage;
+using Capacitor.App.ViewModels.Pages.WorkItemPage;
+using Capacitor.App.ViewModels.Pages.WorkItemsPage;
 using ReactiveUI.Reactive;
 using Capacitor.App.Views;
 using Capacitor.App.Views.Inbox;
@@ -250,6 +255,7 @@ public partial class App : Application {
     UpdateCoordinator? _updates;
     IDisposable? _updateCheckSubscription;
     UpdateCheckWindow? _updateCheckWindow;
+    QuitAndStopDaemonWindow? _quitAndStopDaemonWindow;
     bool _updateCheckHidden;
     UpdateCheckProgress? _updateCheckProgress;
     // Assigned by StartAsync's success path only; every one is still null on a startup failure
@@ -1259,11 +1265,13 @@ public partial class App : Application {
         _restartPending = restartPending;
         // The window is built before the nudge that fills this, which exists only in a run finishing an update.
         var daemonOnOtherInstall = new BehaviorSubject<DaemonOnOtherInstall?>(null);
+        var daemonExit = new DaemonExitWatch(_daemonStore, service.DaemonName);
+        service.Status.Subscribe(status => daemonExit.Saw(status.Identity?.Pid));
         // The surfaces show this status; the lifecycle controller keeps acting on the service's own.
         var expectedRestart = new ExpectedDaemonRestart(service.Status, restartPending.Pending, AppJustUpdated, service.RestartLoopAsync, _time,
             (expected, lasted) => LifecycleLog.Write("daemon_outage_ended", ("expected", expected ? "true" : "false"),
                 ("seconds", lasted.TotalSeconds.ToString("0.0", CultureInfo.InvariantCulture)), ("after_update", _postUpdate is null ? null : "true")),
-            livePid: () => DaemonPidLiveness.LivePid(_daemonStore, service.DaemonName), appStartsDaemon: () => _postUpdate?.DaemonStopped == true);
+            livePid: daemonExit.LivePid, appStartsDaemon: () => _postUpdate?.DaemonStopped == true);
         _expectedRestart = expectedRestart;
         var shownService = new StatusOverlayDaemonClientService(service, expectedRestart.Status);
 
@@ -1284,7 +1292,12 @@ public partial class App : Application {
                 lock (lifecycleAttention) if (ReferenceEquals(lifecycleAttention.Value, message)) lifecycleAttention.OnNext(null);
             },
             lane.RunAsync, profiles?.Resolution, () => lane.IsRetired(service.DaemonName) || lane.RestartRequired, lane.CliVersionAsync, probe);
-        lifecycle.RestartExpected = () => expectedRestart.Expected;
+        var quitDaemonStop = new QuitDaemonStop(lane, lifecycleCli, service.DaemonName, daemonExit.Read,
+            new AgentResumeCheck(_daemonStore, service.DaemonName, service.Status, _time, service.Snapshots), _time);
+        lifecycle.RestartExpected = () => quitDaemonStop.HoldsRecovery || expectedRestart.Expected;
+        expectedRestart.QuitHoldsRecovery = () => quitDaemonStop.HoldsRecovery;
+        lifecycle.RunUpdateStart = (request, ct) => lane.RunUpdateStartAsync(request, expectedRestart, ct);
+        lifecycle.CheckUpdateTask = () => OperatingSystem.IsWindows() && expectedRestart.WaitingOnlyForUpdate;
         lifecycle.Start();
         _lifecycle = lifecycle;
         _ = MutationRequestFactory.TryBuild(MutationVerb.Repoint, ValidProfileName(profiles?.Resolution), profiles?.Resolution.ServerUrl,
@@ -1565,6 +1578,34 @@ public partial class App : Application {
                 ? new ChatReadingPositions(_appState, RailPreferencesStore.ProfileKey(ServerIdentity.Canonicalize(readingServer) ?? readingServer, readingProfile),
                     ChatReadingPositions.Readers(profiles.Resolution.SendsNoBearer, readingSubject))
                 : null;
+        string? signedInAs = null;
+        appSubject.Subscribe(subject => signedInAs = subject);
+        // The daemon renames as its own account, so it must be the app's account on the app's server.
+        var localRenameReady = false;
+        Observable.CombineLatest(
+                service.Status.Select(s => s.State == AttachState.Connected && s.Capabilities?.Contains(RenameWire.Capability) == true),
+                directory.LocalDaemonOnAppServer,
+                service.Snapshots.Select(s => s.Daemon.UserSubject).StartWith((string?)null),
+                appSubject,
+                (capable, onAppServer, daemonSubject, viewer) => capable && onAppServer && viewer is not null && daemonSubject == viewer)
+            .Subscribe(ready => localRenameReady = ready);
+        // The server re-checks ownership; this only avoids offering a rename it would refuse.
+        bool CanRenameSession(AgentRow row) => row.Origin switch {
+            AgentOrigin.Local => localRenameReady,
+            AgentOrigin.Server => row.OwnerIsViewer == true || (signedInAs is not null && row.OwnerUserId == signedInAs),
+            AgentOrigin.Remote => signedInAs is not null && row.OwnerUserId == signedInAs,
+            _ => false,
+        };
+        // A live local agent renames through its daemon, whose title loop would otherwise put the old title back.
+        async Task<SessionRenameResult> RenameSessionAsync(AgentRow row, string title, CancellationToken ct) {
+            if (row.Origin == AgentOrigin.Local) {
+                var ack = await ops.RenameSessionAsync(new SessionRenameDto(row.Id, title, signedInAs), ct);
+                return new SessionRenameResult(ack.Ok, ack.Title, ack.Ok ? null : ack.Reason);
+            }
+            var result = await remoteAgents.RenameAsync(row.Id, row.SessionId!, title, ct);
+            if (result.Applied) sessions.ApplyRename(row.SessionId!, result.Title is { Length: > 0 } shown ? shown : title);
+            return result;
+        }
         var commands = new SessionRunActivity((key, report, ended, handoff) =>
             new SessionRunMonitor(key, report, ended, service, directory, sessionAccess, readEvents, serverLane, _time, handoff));
         _commands = commands;
@@ -1581,10 +1622,6 @@ public partial class App : Application {
         var webView = new WebViewAvailability();
         // Desktop-only switches used to be saved per profile; the profile the app opened on sets them for all.
         if (profiles?.Resolution.ProfileName is { Length: > 0 } openedProfile) _ = AdoptAppWideExperimentsAsync(openedProfile);
-        WatchDesktopExperiment(ExperimentalFeatures.ChatTurnNavigator, profiles?.Resolution.ProfileName, ChatTabView.TurnNavigatorResource);
-        var inAppPages = new ExperimentalSwitch(new ExperimentalSettingsStore(_config), profiles?.Resolution.ProfileName, ExperimentalFeatures.InAppPages);
-        var launcherNextWork = new ExperimentalSwitch(new ExperimentalSettingsStore(_config), profiles?.Resolution.ProfileName, ExperimentalFeatures.LauncherNextWork);
-        var simplifiedSidebar = new ExperimentalSwitch(new ExperimentalSettingsStore(_config), profiles?.Resolution.ProfileName, ExperimentalFeatures.SimplifiedSidebar);
         var drafts = new ComposerDrafts();
         var chatMarksOn = new ExperimentalSwitch(new ExperimentalSettingsStore(_config), profiles?.Resolution.ProfileName, ExperimentalFeatures.ChatMarks);
         _chatMarksFiles = new ChatMarksFiles(_config.Path("chat-marks"));
@@ -1600,6 +1637,9 @@ public partial class App : Application {
         var pickers = new ComposerPickers(
             new FileCatalog(new ProcessRunner(_time), _userHome, _shutdown.Token),
             new CommandCatalog(ops, shownService.Status, new HarnessCommandProbes(_userHome, _time, _shutdown.Token), _shutdown.Token));
+        var workItems = sessionHttp is null || profiles is null || string.IsNullOrEmpty(profiles.Resolution.ServerUrl)
+            ? null : new WorkItemPageApi(sessionHttp, profiles);
+        Action<string>? openWorkItem = workItems is null ? null : id => OpenWindow()?.OpenWorkItemCommand.Execute(id).Subscribe();
         // The shown status: a planned restart must read as one in the workspace too, not as a dead daemon.
         WorkspaceViewModel BuildWorkspace(string agentId) => new(
             agentId, shownService, actions, attachFactory, () => XtermTerminalSurface.ForLocalPane(PtyDumpPath), _time, workspaceOpener, permissions,
@@ -1610,12 +1650,12 @@ public partial class App : Application {
             commands: commands, drafts: drafts, finds: finds, inputSending: attention.ReplySending,
             resumeLedger: id => ResumeLedgerStore.For(_daemonStore, service.DaemonName).TryRead(id),
             pullRequestSnapshots: pullRequestSnapshots, transcripts: transcripts,
-            pullRequestLinksChanged: pullRequestTones.Refresh, readings: readings, senders: senders,
+            pullRequestLinksChanged: pullRequestTones.Refresh, pullRequestRevealed: pullRequestTones.Observe, readings: readings, senders: senders,
             appSubject: appSubject, notifier: notifier, serverLane: serverLane.Status, workContextLayout: workContextLayout,
             handoffOutcomes: handoffOutcomes, pageContent: planArtifacts, pageLinks: pageLinks, webView: webView,
             pickers: pickers,
-            inAppPages: () => inAppPages.IsOn, models: sessionModels, wakeUps: pendingWakeUps, chatMarks: ChatMarksIfOn(), readingPositions: readingPositions,
-            usage: _usage);
+            models: sessionModels, workItems: workItems, openWorkItem: openWorkItem, wakeUps: pendingWakeUps, chatMarks: ChatMarksIfOn(),
+            readingPositions: readingPositions, usage: _usage);
         // The origin lookup below and this call are two reads of a cache the directory's own
         // background recompute mutates, so the row can be gone by the time this runs: no row, no
         // host, and the click opens nothing.
@@ -1625,13 +1665,13 @@ public partial class App : Application {
                     () => new XtermTerminalSurface(80, 24, PtyDumpPath), planArtifacts, commands,
                     pullRequests: readers, requestSignIn: requestSignIn, linkGitHub: linkGitHub,
                     signInCompleted: serverClients.SignInCompleted, plans: plans, drafts: drafts, finds: finds, inputSending: attention.ReplySending,
-                    pullRequestSnapshots: pullRequestSnapshots, pullRequestLinksChanged: pullRequestTones.Refresh, readSubagent: readSubagent, transcripts: remoteTranscripts,
+                    pullRequestSnapshots: pullRequestSnapshots, pullRequestLinksChanged: pullRequestTones.Refresh, pullRequestRevealed: pullRequestTones.Observe, readSubagent: readSubagent, transcripts: remoteTranscripts,
                     readings: readings, senders: senders, remoteAgents: remoteAgents, notifier: notifier, appSubject: appSubject,
                     serverSessions: sessions, workContextLayout: workContextLayout, localMachine: localMachine, handoffOutcomes: handoffOutcomes,
                     heldMessages: heldMessages, pageContent: planArtifacts, pageLinks: pageLinks, webView: webView,
-                    inAppPages: () => inAppPages.IsOn, retryConnection: () => serverLane.RestartAsync(), localServer: localServer,
+                    retryConnection: () => serverLane.RestartAsync(), localServer: localServer,
                     uploader: uploader, models: sessionModels, wakeUps: pendingWakeUps, chatMarks: ChatMarksIfOn(), promptImages: promptImages, readingPositions: readingPositions,
-                    usage: _usage)
+                    usage: _usage, workItems: workItems, openWorkItem: openWorkItem)
                 : null;
         // One for the app's life: a failed hand-off's draft outlives the composer that sent it.
         var handoffDrafts = new HandoffDrafts(serverLane.LaunchFailures, directory, _time);
@@ -1664,13 +1704,13 @@ public partial class App : Application {
                     surfaceFactory: null, planArtifacts, commands,
                     pullRequests: readers, requestSignIn: requestSignIn, linkGitHub: linkGitHub,
                     signInCompleted: serverClients.SignInCompleted, plans: plans, drafts: drafts, finds: finds, inputSending: attention.ReplySending,
-                    pullRequestSnapshots: pullRequestSnapshots, pullRequestLinksChanged: pullRequestTones.Refresh, readSubagent: readSubagent, transcripts: remoteTranscripts,
+                    pullRequestSnapshots: pullRequestSnapshots, pullRequestLinksChanged: pullRequestTones.Refresh, pullRequestRevealed: pullRequestTones.Observe, readSubagent: readSubagent, transcripts: remoteTranscripts,
                     readings: readings, remoteAgents: remoteAgents, notifier: notifier, appSubject: appSubject, serverSessions: sessions,
                     workContextLayout: workContextLayout, handoff: BuildHandoff, localMachine: localMachine,
                     handoffOutcomes: handoffOutcomes, pageContent: planArtifacts, pageLinks: pageLinks, webView: webView,
-                    inAppPages: () => inAppPages.IsOn, retryConnection: () => serverLane.RestartAsync(), localServer: localServer,
+                    retryConnection: () => serverLane.RestartAsync(), localServer: localServer,
                     models: sessionModels, wakeUps: pendingWakeUps, chatMarks: ChatMarksIfOn(), promptImages: promptImages, readingPositions: readingPositions,
-                    usage: _usage)
+                    usage: _usage, workItems: workItems, openWorkItem: openWorkItem)
                 : null;
 
         // Windows hides the main window to the notification area on close, where nothing else says kcap is still there.
@@ -1685,7 +1725,7 @@ public partial class App : Application {
         _coordinator = new MainWindowCoordinator(
             () => TrackStartupMarks(() => TrackNoticeWindow(notifier, TrackViewedAgent(BuildAndShowMainWindow(
                 shownService, _config, _appState, actions, notifier, ticker,
-                _shutdown.Token, activity, launch, _time, lifecycle.StartActionAsync,
+                activity, launch, _time, lifecycle.StartActionAsync,
                 lifecycleStatus, _navigation, _workspaceTeardown.Track, BuildWorkspace,
                 // The tenant slug the rail footer shows — profiles are named after it at sign-in.
                 tenantName: profiles?.Resolution?.ProfileName, agentsWithPending: agentsWithPending,
@@ -1704,6 +1744,11 @@ public partial class App : Application {
                     : null,
                 remoteWorkspaceFactory: BuildRemote, serverWorkspaceFactory: BuildServer,
                 sessions: sessions, railPreferences: railPreferences, profileName: profiles?.Name,
+                mainSessions: new WorkItemMainSessions(_appState,
+                    workItems is null ? null : (workItemId, sessionId) => workItems.RemoveSessionAsync(workItemId, sessionId, CancellationToken.None)),
+                readProjects: ServerProjectsHttp.Reader(sessionHttp, profiles),
+                readWorkItems: ServerWorkItemsHttp.Reader(sessionHttp, profiles),
+                workItemPages: workItems, renameSession: RenameSessionAsync, canRenameSession: CanRenameSession, pageContent: planArtifacts, webView: webView,
                 modelCatalog: modelCatalog.Catalog, sessionModels: sessionModels, uploader: uploader, appServerUrl: profiles?.Resolution.ServerUrl,
                 openFeedback: openFeedback, settingsAction: _appMenu.SettingsAction,
                 adopt: TakeAdoptableWindow(), state: TakeStartupState(), show: !_holdingMainWindow,
@@ -1720,13 +1765,9 @@ public partial class App : Application {
                 newHarnesses: NewHarnessesFeed.Poll(HarnessRegistry.FromEnvironment(_userHome), new HarnessOfferStore(_config, _time), _time),
                 nextWork: string.IsNullOrEmpty(profiles?.Resolution.ServerUrl) ? null : new NextWorkApi(sessionHttp, profiles),
                 openUrl: url => LinkPolicy.Open(opener, url), pickers: pickers, sessionCli: lifecycleCli,
-                nextWorkEnabled: () => launcherNextWork.IsOn,
-                simplifiedSidebarEnabled: () => simplifiedSidebar.IsOn,
                 inbox: string.IsNullOrEmpty(profiles?.Resolution.ServerUrl) ? null : new InboxApi(sessionHttp, profiles),
-                inboxSignInCompleted: serverClients.SignInCompleted,
-                nextWorkSwitchMayChange: _experimentalSaved.Merge(
-                    WindowBase.IsActiveProperty.Changed.Where(change => change.NewValue.GetValueOrDefault()).Select(_ => Unit.Default)),
-                usage: _usage)))),
+                signInCompleted: serverClients.SignInCompleted,
+                usage: _usage, shutdownToken: _shutdown.Token)))),
             releaseWorkspace: window => {
                 if (ReferenceEquals(_coordinator?.Window, window)) mainWindowShown.OnNext(false);
                 (window.DataContext as MainWindowViewModel)?.CloseWorkspace();
@@ -1876,6 +1917,7 @@ public partial class App : Application {
         _trayVm = new TrayViewModel(
             shownService, _pause, actions, consent, openMainWindow: () => _coordinator.ShowMainWindow(AppOpenEntry.Tray),
             quit: () => desktop.TryShutdown(), openReviewPrompts: _promptCoordinator.ShowPromptWindow,
+            quitAndStopDaemon: () => ShowQuitAndStopDaemon(desktop, lifecycle, quitDaemonStop),
             lifecycleAttention: lifecycleAttention, shimOfferable: shimOffer.Offerable,
             installShim: shimOffer.RunManualInstallAsync, permissions: permissions,
             remote: TrayViewModel.SummaryFrom(directory, unopenedAttention.CombineLatest(
@@ -1892,6 +1934,26 @@ public partial class App : Application {
             usage: _usage);
         _tray = new TrayIconManager(this, _trayVm);
         StartupMarks.Mark("tray_created", ("executable", Environment.ProcessPath));
+    }
+
+    void ShowQuitAndStopDaemon(IClassicDesktopStyleApplicationLifetime desktop, DaemonLifecycleController lifecycle, QuitDaemonStop stop) {
+        if (_shutdownStarted || _uninstalling || _setupRestarting) return;
+        if (_quitAndStopDaemonWindow is { } open) {
+            open.Activate();
+            return;
+        }
+        var vm = new QuitAndStopDaemonViewModel(lifecycle.Activity, () => lifecycle.ResumesAgents, stop.StopAsync, () => {
+            if (!_shutdownStarted) desktop.TryShutdown();
+        });
+        var window = new QuitAndStopDaemonWindow { DataContext = vm };
+        window.Closed += (_, _) => {
+            _quitAndStopDaemonWindow = null;
+            vm.Dispose();
+        };
+        _quitAndStopDaemonWindow = window;
+        if (DialogOwner() is { } owner) window.Show(owner);
+        else window.Show();
+        window.Activate();
     }
 
     async Task SetBetaUpdatesAsync(bool enabled) {
@@ -2297,9 +2359,11 @@ public partial class App : Application {
 
         // Hold the dialog on success so "Signed in…" is readable, refresh app state in parallel,
         // then close. Closed below is still the ONE finish path for cancel/quiesce.
+        var announced = false;
         void OnSignInChanged(object? _, PropertyChangedEventArgs e) {
-            if (e.PropertyName == nameof(SignInStepViewModel.Satisfied) && graph.SignIn.Satisfied)
-                _ = CloseSignInAfterSuccessAsync(window, refreshAppState);
+            if (e.PropertyName != nameof(SignInStepViewModel.Satisfied) || !graph.SignIn.Satisfied) return;
+            announced = true;
+            _ = CloseSignInAfterSuccessAsync(window, refreshAppState);
         }
 
         graph.SignIn.PropertyChanged += OnSignInChanged;
@@ -2307,7 +2371,7 @@ public partial class App : Application {
             graph.SignIn.PropertyChanged -= OnSignInChanged;
             _signInWindow = null;
             _signInGraph  = null;
-            _reauthSettle = FinishSignInAsync(graph, refreshAppState);
+            _reauthSettle = FinishSignInAsync(graph, refreshAppState && !announced);
         };
 
         _signInWindow = window;
@@ -2348,8 +2412,8 @@ public partial class App : Application {
     async Task FinishSignInAsync(ReauthGraph graph, bool refreshAppState) {
         try {
             await graph.CloseAsync(CancellationToken.None);
-            // Success path already refreshed before close; call again so a manual close after
-            // Satisfied still clears the banner if the hold was interrupted.
+            // Only for an attempt that succeeded while the window was closing. Announcing one sign-in twice would clear
+            // a task picked in between.
             if (refreshAppState && graph.SignIn.Satisfied) await RefreshAfterReauthAsync();
         } catch (Exception ex) {
             Console.Error.WriteLine($"kcap: sign-in dialog teardown failed: {ex.Message}");
@@ -2725,7 +2789,7 @@ public partial class App : Application {
     internal static MainWindow BuildAndShowMainWindow(
             IDaemonClientService service, ConfigRoot config, IAppStateStore appState,
             AgentActionService actions, IAppNotifier notifier, ITicker ticker,
-            CancellationToken shutdownToken, ActivityViewModel activity, ILaunchClient launch,
+            ActivityViewModel activity, ILaunchClient launch,
             TimeProvider time,
             Func<CancellationToken, Task>? startAction = null,
             IObservable<string?>? lifecycleStatus = null,
@@ -2763,12 +2827,15 @@ public partial class App : Application {
             IObservable<Func<bool>?>? harnessesSettingsAction = null, IObservable<NewHarnesses?>? newHarnesses = null, INextWorkApi? nextWork = null, Action<string>? openUrl = null,
             ComposerPickers? pickers = null,
             IKcapCli? sessionCli = null,
-            Func<bool>? nextWorkEnabled = null,
-            Func<bool>? simplifiedSidebarEnabled = null,
             IInboxApi? inbox = null,
-            IObservable<Unit>? inboxSignInCompleted = null,
+            IObservable<Unit>? signInCompleted = null,
             IObservable<SessionModelCatalog>? sessionModels = null,
-            IObservable<Unit>? nextWorkSwitchMayChange = null, DesktopUsage? usage = null) {
+            Func<CancellationToken, Task<IReadOnlyList<RailProject>?>>? readProjects = null,
+            Func<string, CancellationToken, Task<RailWorkItems?>>? readWorkItems = null,
+            IWorkItemPageApi? workItemPages = null, IPageContentSource? pageContent = null, IWebViewAvailability? webView = null,
+            Func<AgentRow, string, CancellationToken, Task<SessionRenameResult>>? renameSession = null,
+            Func<AgentRow, bool>? canRenameSession = null, WorkItemMainSessions? mainSessions = null, DesktopUsage? usage = null,
+            CancellationToken shutdownToken = default) {
         // Notifier is set on the WINDOW (the toast overlay), not the ViewModel — the toast
         // is a View-level concern (WindowNotificationManager lives on MainWindow) independent of
         // the VM's WhenActivated-scoped projections.
@@ -2797,24 +2864,19 @@ public partial class App : Application {
         MainWindowViewModel? vm = null;
         HomeViewModel? homeRef = null;
         var knownRepos = new RepoPathStore(config, time).GetSortedPathsAsync;
-        var enabled = nextWorkEnabled ?? (() => false);
         var checkouts = new LocalRepoCheckouts(knownRepos);
         var nextWorkBand = nextWork is null ? null : new NextWorkBandViewModel(
             nextWork, time, appServerUrl is { Length: > 0 } ? new NextWorkSeenStore(appState, appServerUrl) : null,
             openUrl: openUrl, openSession: sessionId => vm?.OpenSession(sessionId, AgentOrigin.Server), notify: notifier.Notify,
             launched: _ => notifier.Notify("Agent starting. It shows in the sidebar once its daemon picks it up."),
-            localDaemon: service.DaemonName, enabled: enabled,
-            fill: fill => homeRef?.FillFromNextWorkAsync(fill) ?? Task.CompletedTask,
-            localCheckout: checkouts.FindAsync, preferredVendor: () => homeRef?.SelectedVendor);
-        // Connecting is when the snapshot first becomes readable; the interval keeps an idle launcher current, as a
-        // web Home tab is kept current by its live nudges. The switch is re-read when Settings saves and whenever a
-        // window gains focus, which is how a `kcap experimental` run in a terminal shows up without a file watcher.
-        nextWorkBand?.WatchRefreshes(Observable.Merge(
-                (lane?.Status ?? Observable.Never<ServerLaneStatus>()).Select(s => s.State).DistinctUntilChanged()
-                    .Where(s => s == ServerLaneState.Connected).Select(_ => Unit.Default),
-                Observable.Interval(TimeSpan.FromMinutes(2)).Select(_ => Unit.Default),
-                ExperimentalSwitch.Flips(enabled, () => nextWorkBand.SwitchShown, nextWorkSwitchMayChange ?? Observable.Never<Unit>(),
-                    TaskPoolScheduler.Default))
+            localDaemon: service.DaemonName,
+            fill: (fill, stillCurrent) => homeRef?.FillFromNextWorkAsync(fill, stillCurrent) ?? Task.CompletedTask,
+            localCheckout: checkouts.FindAsync, preferredVendor: () => homeRef?.SelectedVendor,
+            forgetPick: () => homeRef?.ForgetNextWork());
+        // The interval keeps an idle launcher current, as a web Home tab is kept current by its live nudges.
+        nextWorkBand?.WatchLane((lane?.Status ?? Observable.Never<ServerLaneStatus>()).ObserveOn(RxSchedulers.MainThreadScheduler));
+        nextWorkBand?.WatchSignIns((signInCompleted ?? Observable.Never<Unit>()).ObserveOn(RxSchedulers.MainThreadScheduler));
+        nextWorkBand?.WatchRefreshes(Observable.Interval(TimeSpan.FromMinutes(2)).Select(_ => Unit.Default)
             .ObserveOn(RxSchedulers.MainThreadScheduler));
         var home = new HomeViewModel(
             service, appState,
@@ -2875,7 +2937,32 @@ public partial class App : Application {
             openServerSession: sessionId => vm?.OpenSession(sessionId, AgentOrigin.Server, AgentEntry.Rail),
             sessions: sessions, preferences: initialRail, persistPreferences: persistRail,
             scopeLocked: localServer?.IsLocalServer == true, shownRows: railShown, sessionActions: railActions,
-            models: sessionModels, wakeUps: wakeUps, bindUserPreferences: bindRailUser, notifier: notifier);
+            models: sessionModels, wakeUps: wakeUps, bindUserPreferences: bindRailUser,
+            projects: sessions is null || readProjects is null ? null : Observable.Switch(sessions.ViewerUserId
+                    .DistinctUntilChanged()
+                    .Select(id => id is { Length: > 0 }
+                        ? Observable.FromAsync(readProjects).Where(list => list is not null).Catch(Observable.Empty<IReadOnlyList<RailProject>?>())
+                        : Observable.Return<IReadOnlyList<RailProject>?>(null))),
+            readWorkItems: sessions is null ? null : readWorkItems,
+            // A person's change moves the work item its session arrives with, so the listing is read again.
+            workItemsChanged: sessions?.Snapshots.Select(_ => Unit.Default)
+                .Merge((workItemPages?.Changed ?? Observable.Never<Unit>()).Do(changed => { _ = sessions.ReconcileAsync(); })),
+            suggestedSessions: workItemPages?.SuggestedSessions,
+            stopSession: actions.RequestStop,
+            closeWorkspace: () => vm?.CloseWorkspace(),
+            fileSession: workItemPages is null ? null : (workItemId, sessionId) => workItemPages.MoveSessionAsync(workItemId, sessionId, CancellationToken.None),
+            unfileSession: workItemPages is null ? null : (workItemId, sessionId) => workItemPages.RemoveSessionAsync(workItemId, sessionId, CancellationToken.None),
+            notifier: notifier, renameSession: renameSession, canRenameSession: canRenameSession,
+            renameWorkItem: workItemPages is null ? null : (workItemId, title) => workItemPages.RenameAsync(workItemId, title, CancellationToken.None),
+            createWorkItem: workItemPages is null ? null : (sessionId, title) => workItemPages.CreateForSessionAsync(sessionId, title, CancellationToken.None),
+            openWorkItem: workItemPages is null ? null : id => vm?.OpenWorkItemCommand.Execute(id).Subscribe(),
+            createProjectWorkItem: workItemPages is null ? null : async (projectId, title, workingDirectory) => {
+                var created = await workItemPages.CreateAsync(projectId, title, CancellationToken.None);
+                if (created is not null && workingDirectory is not null) await home.SelectLocalRepositoryAsync(workingDirectory);
+                return created;
+            });
+        home.AttachWorkItems(rail.ProjectWorkItems.Select(next => next.Read?.Items ?? []));
+        home.AttachProject(rail.WhenAnyValue(r => r.Project).Select(project => project?.Id));
         // The page mutates on whatever thread its inputs arrive on, so every input lands on the UI thread.
         Func<Func<string, PinPresentation, CancellationToken, Task<SearchOpenOutcome>>, SessionSearchViewModel>? searchFactory =
             search is null || sessions is null ? null : open => new SessionSearchViewModel(
@@ -2886,6 +2973,26 @@ public partial class App : Application {
                 openSidebar: row => vm?.OpenSession(row.Id, row.IsServer ? AgentOrigin.Server : row.IsRemote ? AgentOrigin.Remote : AgentOrigin.Local,
                     AgentEntry.Search) == true,
                 viewerUserId: sessions.ViewerUserId.ObserveOn(RxSchedulers.MainThreadScheduler));
+        var flippedOnWorkItemPages = new HashSet<string>(StringComparer.Ordinal);
+        Func<PageKey, IPage?>? pages = sessions is null ? null : key => key switch {
+            PageKey.WorkItem { Id: var id } when workItemPages is not null => new WorkItemPageViewModel(
+                id, workItemPages, resolvedDirectory, time, flippedOnWorkItemPages,
+                needsYou: (agentsWithPending ?? Observable.Return<IReadOnlySet<string>>(FrozenSet<string>.Empty))
+                    .CombineLatest(agentsAwaitingAnswer ?? Observable.Return<IReadOnlySet<string>>(FrozenSet<string>.Empty),
+                        (permissions, answers) => (IReadOnlySet<string>)permissions.Union(answers).ToFrozenSet(StringComparer.Ordinal)),
+                changed: sessions.Snapshots.Select(_ => Unit.Default).Merge(workItemPages.Changed),
+                openSession: sessionId => _ = vm?.OpenPageSessionAsync(sessionId),
+                openUrl: openUrl,
+                viewPage: pageContent is null || webView is null ? null : (pageId, url) => webView.IsAvailable
+                    ? new PageViewerViewModel(pageContent, pageId, url, new ShellUrlOpener(), time, webViewAvailable: true) : null,
+                launcher: home),
+            PageKey.SessionsKey => new SessionsPageViewModel(
+                sessions, rail.WhenAnyValue(r => r.Scope, r => r.Project, (scope, project) => (scope, project)), time,
+                openSession: sessionId => _ = vm?.OpenPageSessionAsync(sessionId)),
+            PageKey.WorkItemsKey when readWorkItems is not null => new WorkItemsPageViewModel(
+                rail.ProjectWorkItems, rail.WhenAnyValue(r => r.Scope), sessions.ViewerIds, openWorkItem: id => vm?.OpenWorkItemCommand.Execute(id).Subscribe()),
+            _ => null,
+        };
         InboxSettingsWindow? inboxSettings = null;
         InboxBellViewModel? inboxBell = null;
         if (inbox is not null && lane is not null) {
@@ -2902,7 +3009,7 @@ public partial class App : Application {
                 settingsWindow.Closed += (_, _) => { inboxSettings = null; settingsVm.Dispose(); };
                 if (railOwner is not null) settingsWindow.Show(railOwner);
                 else settingsWindow.Show();
-            }, time, inboxSignInCompleted);
+            }, time, signInCompleted);
             // One settings window serves one account; reopening it reads the account signed in now.
             inboxBell.AccountChanged += () => inboxSettings?.Close();
         }
@@ -2913,7 +3020,7 @@ public partial class App : Application {
             laneStatus: lane?.Status, restartPending: restartPending, daemonOnOtherInstall: daemonOnOtherInstall,
             originOf: originOf, remoteWorkspaceFactory: remoteWorkspaceFactory, directory: resolvedDirectory,
             serverWorkspaceFactory: serverWorkspaceFactory, sessions: sessions,
-            searchFactory: searchFactory, appServerUrl: appServerUrl,
+            searchFactory: searchFactory, appServerUrl: appServerUrl, pages: pages, mainSessions: mainSessions,
             openFeedback: openFeedback is null ? null : category => openFeedback(category, null), opener: new ShellUrlOpener(), requestSignIn: requestSignIn,
             settingsAction: settingsAction, requestSetup: requestSetup, historyImport: historyImport,
             backgroundPriority: backgroundPriority, reloadState: reloadState, isReloading: isReloading, reloadDaemon: reloadDaemon, openLaunchApprovals: openLaunchApprovals,
@@ -2921,23 +3028,13 @@ public partial class App : Application {
             LocalStack = localStack,
             Web = web,
             Inbox = inboxBell,
-            SimplifiedRail = simplifiedSidebarEnabled?.Invoke() == true,
         };
         var window = adopt?.Window ?? new MainWindow();
         railOwner = window;
         window.DataContext = vm;
-        if (simplifiedSidebarEnabled is not null && nextWorkSwitchMayChange is not null) {
-            // Every read is applied, in order: filtering against the applied value drops a read made while an
-            // earlier one is still queued for the UI thread, and the rail then disagrees with the saved setting.
-            var railSwitchWatch = nextWorkSwitchMayChange
-                .ObserveOn(TaskPoolScheduler.Default)
-                .Select(_ => simplifiedSidebarEnabled())
-                .ObserveOn(RxSchedulers.MainThreadScheduler)
-                .Subscribe(on => vm.SimplifiedRail = on);
-            window.Closed += (_, _) => railSwitchWatch.Dispose();
-        }
-        window.Closed += (_, _) => vm.Search?.Dispose();
         window.Closed += (_, _) => {
+            vm.Search?.Dispose();
+            vm.Page?.Dispose();
             inboxSettings?.Close();
             inboxBell?.Dispose();
         };
@@ -3690,7 +3787,12 @@ public partial class App : Application {
         // Navigation's twin of BeginShutdownPass rule 1, and for the same reason: applied on EVERY
         // pass, before the confirmed-pass early return, so a window the coordinator builds BETWEEN
         // the passes can neither open a workspace nor keep one attached.
-        LatchNavigation();
+        // A throw here on the confirmed pass would leave the process running with its tray icon already gone.
+        try {
+            LatchNavigation();
+        } catch (Exception ex) {
+            Console.Error.WriteLine($"kcap app failed to release its windows during shutdown: {ex}");
+        }
         if (!BeginShutdownPass(_coordinator, _shutdownConfirmed)) return;
 
         e.Cancel = true;
@@ -3704,7 +3806,48 @@ public partial class App : Application {
     internal Task StartShutdownAsync() {
         if (_shutdownStarted) return Task.CompletedTask;
         _shutdownStarted = true;
-        return DisposeAndShutdownAsync();
+        return ShutDownEvenIfDisposalFailsAsync(DisposeAndShutdownAsync, () => _shutdownConfirmed = true,
+            ApplicationLifetime as IClassicDesktopStyleApplicationLifetime, _exitCode, SettleCommittingWorkAsync, HandOverOnExit);
+    }
+
+    void HandOverOnExit() {
+        LifecycleLog.Write("app_exiting", ("exit_code", _exitCode.ToString(CultureInfo.InvariantCulture)));
+        if (!_setupRestarting && !_uninstalling) _updates?.ApplyPendingOnExit();
+    }
+
+    // A disposal that fails before the confirmed pass would otherwise leave every later quit cancelled.
+    internal static async Task ShutDownEvenIfDisposalFailsAsync(
+            Func<Task> disposeAndShutDown, Action markConfirmed, IClassicDesktopStyleApplicationLifetime? desktop, int exitCode,
+            Func<Task>? settle = null, Action? applyOnExit = null) {
+        try {
+            await disposeAndShutDown();
+        } catch (Exception ex) {
+            Console.Error.WriteLine($"kcap app failed to dispose its services during shutdown: {ex}");
+            try {
+                if (settle is not null) await Dispatcher.UIThread.InvokeAsync(settle);
+            } catch (Exception settleFailure) {
+                Console.Error.WriteLine($"kcap app failed to settle its running work during shutdown: {settleFailure}");
+            }
+            if (desktop is null) markConfirmed();
+            else await Dispatcher.UIThread.InvokeAsync(() => DisposeAndConfirmShutdownAsync(null, markConfirmed, desktop, exitCode, applyOnExit));
+        }
+    }
+
+    // TryShutdown runs the ShutdownRequested handlers and lets a window refuse to close. By now everything is
+    // disposed and the tray icon is gone, so a throw or a refusal must not keep the process alive.
+    static void ExitProcessLoop(IClassicDesktopStyleApplicationLifetime desktop, int exitCode) {
+        try {
+            if (desktop.TryShutdown(exitCode)) return;
+            Console.Error.WriteLine("kcap app: a window refused to close during shutdown; exiting anyway.");
+        } catch (Exception ex) {
+            Console.Error.WriteLine($"kcap app failed to shut down cleanly; exiting anyway: {ex}");
+        }
+        try {
+            desktop.Shutdown(exitCode);
+        } catch (Exception ex) {
+            // The forced shutdown ends the main loop even when closing a window throws.
+            Console.Error.WriteLine($"kcap app failed to close a window during shutdown: {ex}");
+        }
     }
 
     // Split out of OnShutdownRequested so a test can drive BOTH passes (the event itself needs a
@@ -3773,17 +3916,7 @@ public partial class App : Application {
         _launchApprovals?.Dispose();
         _menuBar?.SetLaunchApprovalsAction(null);
         if (_feedbackWindow is { } feedbackDialog) feedbackDialog.Close();
-        if (_reauthSettle is { } reauthSettle) await reauthSettle.ConfigureAwait(false);
-
-        await Task.WhenAll(_settingsImports.Select(run => run.CancelAsync())).ConfigureAwait(false);
-
-        // An in-flight sign-in always settles, mutations get a bounded chance
-        // to — both while the UI is still up, before teardown.
-        if (_wizardAuth is not null || _historyImport is not null || _localInstall is not null || _lifecycle is not null
-         || _lane is not null || _localUpgrade is not null || _localSearch is not null)
-            await QuiesceAppAsync(_wizardAuth, _historyImport, _localInstall, _lifecycle, _lane, QuiesceShutdownCap, _time, _localUpgrade,
-                    _localSearch)
-                .ConfigureAwait(false);
+        await SettleCommittingWorkAsync().ConfigureAwait(false);
 
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop) {
             // Quiesce may resume on a worker thread. UI disposal and the lifetime's final pass
@@ -3798,10 +3931,7 @@ public partial class App : Application {
                 if (shutdown) {
                     await DisposeUiThenConfirmShutdownAsync(ui,
                         DisposeLifecycleAndServiceAsync, () => _shutdownConfirmed = true, desktop, _exitCode,
-                        applyOnExit: () => {
-                            LifecycleLog.Write("app_exiting", ("exit_code", _exitCode.ToString(CultureInfo.InvariantCulture)));
-                            if (!_setupRestarting && !_uninstalling) _updates?.ApplyPendingOnExit();
-                        });
+                        applyOnExit: HandOverOnExit);
                 } else {
                     await DisposeUiForUninstallAsync(ui, DisposeLifecycleAndServiceAsync);
                 }
@@ -3810,6 +3940,33 @@ public partial class App : Application {
             await DisposeLifecycleAndServiceAsync();
             if (shutdown) _shutdownConfirmed = true;
         }
+    }
+
+    // Safe to run again after a disposal that failed partway: what has settled returns at once.
+    async Task SettleCommittingWorkAsync() {
+        await RunEachAsync(
+            () => { _signInWindow?.Close(); return Task.CompletedTask; },
+            () => _reauthSettle ?? Task.CompletedTask,
+            () => Task.WhenAll(_settingsImports.Select(async run => await run.CancelAsync().ConfigureAwait(false))),
+            // An in-flight sign-in always settles, mutations get a bounded chance
+            // to — both while the UI is still up, before teardown.
+            () => QuiesceAppAsync(_wizardAuth, _historyImport, _localInstall, _lifecycle, _lane, QuiesceShutdownCap, _time, _localUpgrade,
+                _localSearch)).ConfigureAwait(false);
+    }
+
+    /// <summary>Runs every step in order even when one fails, so no work that is committing loses its wait to another's
+    /// failure. Throws the first failure once all have run.</summary>
+    internal static async Task RunEachAsync(params Func<Task>[] steps) {
+        ExceptionDispatchInfo? first = null;
+        foreach (var step in steps) {
+            try {
+                await step().ConfigureAwait(false);
+            } catch (Exception ex) {
+                if (first is null) first = ExceptionDispatchInfo.Capture(ex);
+                else Console.Error.WriteLine($"kcap app: another step failed while settling its running work: {ex}");
+            }
+        }
+        first?.Throw();
     }
 
     // Runs after the UI disposables (DisposeUiThenConfirmShutdownAsync), so _home is already gone
@@ -3861,12 +4018,13 @@ public partial class App : Application {
             DaemonLifecycleController? lifecycle, DaemonMutationLane? lane, TimeSpan cap, TimeProvider time,
             LocalUpgradeController? upgrade = null, LocalSearchController? search = null) {
         var authTerminal = CancelAndAwaitAuthAsync(auth);
-        if (import is not null) await import.CancelActiveRunAsync().ConfigureAwait(false);
-        if (install is not null) await install.SettleAsync().ConfigureAwait(false);
-        if (upgrade is not null) await upgrade.SettleAsync().ConfigureAwait(false);
-        if (search is not null) await search.SettleAsync().ConfigureAwait(false);
-        await authTerminal.ConfigureAwait(false);
-        await AwaitQuiescedAsync(() => QuiesceLifecycleAndLaneAsync(lifecycle, lane), cap, time).ConfigureAwait(false);
+        await RunEachAsync(
+            () => import?.CancelActiveRunAsync() ?? Task.CompletedTask,
+            () => install?.SettleAsync() ?? Task.CompletedTask,
+            () => upgrade?.SettleAsync() ?? Task.CompletedTask,
+            () => search?.SettleAsync() ?? Task.CompletedTask,
+            () => authTerminal,
+            () => AwaitQuiescedAsync(() => QuiesceLifecycleAndLaneAsync(lifecycle, lane), cap, time)).ConfigureAwait(false);
     }
 
     // Composes the controller's QuiescedAsync with the lane's (covers main-window Start/Retry too); CancellationToken.None — the bound is AwaitQuiescedAsync's own race against Task.Delay(cap).
@@ -3953,7 +4111,7 @@ public partial class App : Application {
             } catch (Exception ex) {
                 Console.Error.WriteLine($"kcap app failed to hand the pending update to the updater: {ex}");
             }
-            desktop.TryShutdown(exitCode);
+            ExitProcessLoop(desktop, exitCode);
         }
     }
 }

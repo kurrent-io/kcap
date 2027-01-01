@@ -6,33 +6,20 @@ using Avalonia.Media.Immutable;
 using Avalonia.Rendering.SceneGraph;
 using Avalonia.Skia;
 using Avalonia.Styling;
+using Avalonia.Threading;
 using SkiaSharp;
 
 namespace Capacitor.App.Views;
 
-/// Live Skia backdrop-blur surface for floating glass islands and progressive borderless header/footer bars.
+/// The glass behind floating cards (a live Skia backdrop blur) and the fade behind borderless header and composer
+/// bars. A bar is not blurred: text scrolls right under it and is repainted in strips, and a blur reads only the
+/// strip being repainted, so each one comes out as a grey band with a hard seam.
 /// Hidden in Classic mode and under higher contrast or reduced transparency via <c>Design/Modern.axaml</c>.
 public sealed class BackdropBlur : Control {
     const float CardSigma = 20f;
-    const float EdgeSigma = 24f;
 
-    static readonly float[] TopEdgeStops = [0f, 0.54f, 0.75f, 0.90f, 1f];
-    static readonly SKColor[] TopEdgeMask = [
-        new(0, 0, 0, 255),
-        new(0, 0, 0, 242),
-        new(0, 0, 0, 152),
-        new(0, 0, 0, 44),
-        new(0, 0, 0, 0),
-    ];
-
-    static readonly float[] BottomEdgeStops = [0f, 0.48f, 0.72f, 0.90f, 1f];
-    static readonly SKColor[] BottomEdgeMask = [
-        new(0, 0, 0, 248),
-        new(0, 0, 0, 220),
-        new(0, 0, 0, 132),
-        new(0, 0, 0, 38),
-        new(0, 0, 0, 0),
-    ];
+    static readonly (double Offset, byte Alpha)[] TopEdgeFade = [(0, 255), (0.54, 242), (0.75, 152), (0.90, 44), (1, 0)];
+    static readonly (double Offset, byte Alpha)[] BottomEdgeFade = [(0, 248), (0.48, 220), (0.72, 132), (0.90, 38), (1, 0)];
 
     public static readonly StyledProperty<BackdropBlurKind> KindProperty =
         AvaloniaProperty.Register<BackdropBlur, BackdropBlurKind>(nameof(Kind));
@@ -47,6 +34,9 @@ public sealed class BackdropBlur : Control {
 
     public static readonly StyledProperty<bool> UseCanvasInDarkProperty =
         AvaloniaProperty.Register<BackdropBlur, bool>(nameof(UseCanvasInDark));
+
+    static readonly HashSet<BackdropBlur> Attached = [];
+    static int _softwareNoted;
 
     static BackdropBlur() =>
         AffectsRender<BackdropBlur>(KindProperty, CornerRadiusProperty, TintOpacityProperty, UseCanvasInDarkProperty);
@@ -79,6 +69,55 @@ public sealed class BackdropBlur : Control {
         set => SetValue(UseCanvasInDarkProperty, value);
     }
 
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e) {
+        base.OnAttachedToVisualTree(e);
+        Attached.Add(this);
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e) {
+        Attached.Remove(this);
+        base.OnDetachedFromVisualTree(e);
+    }
+
+    /// Repaints in full all glass that repainting <paramref name="changed"/> would repaint a patch of. The blur reads
+    /// only what is repainted, so a patch blurred on its own shows as a box against the glass around it. Call it
+    /// once, in the same UI turn as the changes: a frame later, the box would flash instead. Returns the glass it
+    /// repaints, which is part of the same frame's change.
+    internal static IReadOnlyList<Visual> RepaintGlassAround(IEnumerable<Visual> changed) {
+        if (Attached.Count == 0) return [];
+        var repainted = new List<Visual>();
+        foreach (var window in changed.GroupBy(TopLevel.GetTopLevel)) {
+            if (window.Key is { } root) RepaintGlassAround(root, window, repainted);
+        }
+        return repainted;
+    }
+
+    // Avalonia repaints one rectangle around everything that changed in a window, so glass is patched by lying
+    // anywhere in it, touching a changed visual or not, and each glass added can widen it.
+    static void RepaintGlassAround(TopLevel root, IEnumerable<Visual> changed, List<Visual> glassRepainted) {
+        var window = new Rect(root.Bounds.Size);
+        Rect? repainted = null;
+        foreach (var visual in changed) {
+            if (AreaIn(root, visual) is { } area && area.Intersects(window)) repainted = repainted?.Union(area) ?? area;
+        }
+        if (repainted is not { } bounds) return;
+
+        var padding = 2 / root.RenderScaling;
+        var waiting = Attached.Where(glass => glass.Kind == BackdropBlurKind.Card && glass.IsEffectivelyVisible && ReferenceEquals(TopLevel.GetTopLevel(glass), root)).ToList();
+        for (var i = 0; i < waiting.Count; i++) {
+            // The rectangle is padded by a device pixel and rounded out to whole ones, whatever the window's scale.
+            if (AreaIn(root, waiting[i]) is not { } area || !bounds.Inflate(padding).Intersects(area)) continue;
+            waiting[i].InvalidateVisual();
+            glassRepainted.Add(waiting[i]);
+            waiting.RemoveAt(i);
+            bounds = bounds.Union(area);
+            i = -1;
+        }
+    }
+
+    static Rect? AreaIn(TopLevel root, Visual visual) =>
+        visual.TransformToVisual(root) is { } toRoot ? new Rect(visual.Bounds.Size).TransformToAABB(toRoot) : null;
+
     public override void Render(DrawingContext context) {
         base.Render(context);
         var w = Bounds.Width;
@@ -102,14 +141,22 @@ public sealed class BackdropBlur : Control {
             context.FillRectangle(new ImmutableSolidColorBrush(baseColor), new Rect(0, 0, w, h), (float)CornerRadius.TopLeft);
             return;
         }
-        var effectiveOpacity = dark
-            ? Math.Max(TintOpacity, kind == BackdropBlurKind.Card ? 0.86 : 0.84)
-            : TintOpacity;
+        if (kind != BackdropBlurKind.Card) {
+            context.FillRectangle(EdgeFade(baseColor, top: kind == BackdropBlurKind.TopEdge), new Rect(0, 0, w, h));
+            return;
+        }
+        var effectiveOpacity = dark ? Math.Max(TintOpacity, 0.86) : TintOpacity;
         var alpha = (byte)Math.Clamp(Math.Round(effectiveOpacity * 255.0), 0, 255);
         var tint = Color.FromArgb(alpha, baseColor.R, baseColor.G, baseColor.B);
 
-        context.Custom(new BlurDrawOperation(new Rect(0, 0, w, h), kind, CornerRadius, tint, dark));
+        context.Custom(new BlurDrawOperation(new Rect(0, 0, w, h), CornerRadius, tint, dark));
     }
+
+    static ImmutableLinearGradientBrush EdgeFade(Color color, bool top) => new(
+        (top ? TopEdgeFade : BottomEdgeFade)
+            .Select(stop => new ImmutableGradientStop(stop.Offset, Color.FromArgb(stop.Alpha, color.R, color.G, color.B))).ToList(),
+        startPoint: new RelativePoint(0, top ? 0 : 1, RelativeUnit.Relative),
+        endPoint: new RelativePoint(0, top ? 1 : 0, RelativeUnit.Relative));
 
     /// The blur reads only what lies inside this control and the current clip, clamping at that edge. Beyond its
     /// bounds sit the island rim and the desk, which a wide kernel smears in as a grey haze; outside a partial
@@ -182,56 +229,7 @@ public sealed class BackdropBlur : Control {
         canvas.RestoreToCount(outer);
     }
 
-    internal static void RenderEdge(SKCanvas canvas, SKRect skRect, SKColor skTint, bool top, bool gpu) {
-        var start = top ? new SKPoint(0, 0) : new SKPoint(0, skRect.Height);
-        var end = top ? new SKPoint(0, skRect.Height) : new SKPoint(0, 0);
-        var mask = top ? TopEdgeMask : BottomEdgeMask;
-        var stops = top ? TopEdgeStops : BottomEdgeStops;
-
-        if (!gpu) {
-            var baseAlpha = Math.Max((int)skTint.Alpha, 232);
-            var colors = new SKColor[mask.Length];
-            for (var i = 0; i < mask.Length; i++) {
-                var a = (byte)((baseAlpha * mask[i].Alpha) / 255);
-                colors[i] = new SKColor(skTint.Red, skTint.Green, skTint.Blue, a);
-            }
-            using var fastShader = SKShader.CreateLinearGradient(start, end, colors, stops, SKShaderTileMode.Clamp);
-            using var fastPaint = new SKPaint();
-            fastPaint.Shader = fastShader;
-            fastPaint.IsAntialias = true;
-            canvas.DrawRect(skRect, fastPaint);
-            return;
-        }
-
-        if (!TryBlurSource(canvas, skRect, out var source)) return;
-        using var filter = SKImageFilter.CreateBlur(EdgeSigma, EdgeSigma, SKShaderTileMode.Clamp, null, source);
-
-        var outer = canvas.Save();
-        canvas.ClipRect(skRect);
-
-        var rec = new SKCanvasSaveLayerRec {
-            Bounds = skRect,
-            Backdrop = filter,
-        };
-        var layer = canvas.SaveLayer(rec);
-        using (var tintPaint = new SKPaint()) {
-            tintPaint.Color = skTint;
-            tintPaint.IsAntialias = true;
-            canvas.DrawRect(skRect, tintPaint);
-        }
-
-        using (var maskShader = SKShader.CreateLinearGradient(start, end, mask, stops, SKShaderTileMode.Clamp))
-        using (var maskPaint = new SKPaint()) {
-            maskPaint.Shader = maskShader;
-            maskPaint.BlendMode = SKBlendMode.DstIn;
-            canvas.DrawRect(skRect, maskPaint);
-        }
-
-        canvas.RestoreToCount(layer);
-        canvas.RestoreToCount(outer);
-    }
-
-    sealed record BlurDrawOperation(Rect Bounds, BackdropBlurKind Kind, CornerRadius CornerRadius, Color Tint, bool Dark)
+    sealed record BlurDrawOperation(Rect Bounds, CornerRadius CornerRadius, Color Tint, bool Dark)
             : ICustomDrawOperation {
         public void Dispose() { }
 
@@ -243,7 +241,7 @@ public sealed class BackdropBlur : Control {
         public void Render(ImmediateDrawingContext context) {
             if (context.TryGetFeature<ISkiaSharpApiLeaseFeature>() is not { } feature) {
                 var fallback = new ImmutableSolidColorBrush(Tint);
-                context.FillRectangle(fallback, Bounds, Kind == BackdropBlurKind.Card ? (float)CornerRadius.TopLeft : 0f);
+                context.FillRectangle(fallback, Bounds, (float)CornerRadius.TopLeft);
                 return;
             }
 
@@ -257,8 +255,10 @@ public sealed class BackdropBlur : Control {
             // Offscreen snapshots (e.g. WorkspaceSwitchCover's RenderTargetBitmap) have no GPU GrContext;
             // skip expensive CPU Gaussian SaveLayer convolutions so session switching stays instantaneous.
             var gpu = lease.GrContext is not null;
-            if (Kind == BackdropBlurKind.Card) RenderCard(canvas, skRect, CornerRadius, skTint, Dark, gpu);
-            else RenderEdge(canvas, skRect, skTint, top: Kind == BackdropBlurKind.TopEdge, gpu);
+            // Those stills are drawn on the UI thread; a window that paints without a GPU does so on the render thread.
+            if (!gpu && !Dispatcher.UIThread.CheckAccess() && Interlocked.Exchange(ref _softwareNoted, 1) == 0)
+                Dispatcher.UIThread.Post(DesktopModernChrome.NoteSoftwareRendering);
+            RenderCard(canvas, skRect, CornerRadius, skTint, Dark, gpu);
         }
     }
 }

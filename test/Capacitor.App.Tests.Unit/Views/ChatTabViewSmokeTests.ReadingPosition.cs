@@ -51,7 +51,7 @@ public partial class ChatTabViewSmokeTests {
             await reopened.LoadAsync(path);
             await WaitUntilAsync(() => ReadingRowY(reopened, key) is { } at && Math.Abs(at - y) < 3, what: "saved intra-row offset");
             await Assert.That(reopened.AtBottom()).IsFalse();
-            var jump = reopened.View.FindControl<Button>("JumpToLatest")!;
+            var jump = JumpToLatest(reopened.View);
             await Assert.That(jump.IsEffectivelyVisible).IsTrue();
             reopened.Type("unsent draft");
             await reopened.AppendLinesAndTickAsync(path, Reply("A streamed reply"));

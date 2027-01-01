@@ -60,7 +60,7 @@
                     </StackPanel>
                     <Border Classes="settingsError warning" IsVisible="{Binding !VisibilityEditable}">
                         <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
-                            <views:AppIcon Kind="TriangleAlert" Size="14" Foreground="{StaticResource KcapWarningBrush}"
+                            <views:AppIcon Kind="TriangleExclamationPoint" Size="14" Foreground="{StaticResource KcapWarningBrush}"
                                            VerticalAlignment="Top" Margin="0,2,0,0" />
                             <TextBlock Grid.Column="1" Classes="settingsErrorTitle" FontWeight="Normal"
                                        Text="Your server's sharing options could not be loaded. This choice stays as it is for now. Recording rules still save." />

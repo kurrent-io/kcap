@@ -91,7 +91,7 @@ public class MarkdownLinkKeyboardTests {
         try {
             window.Show();
             Dispatcher.UIThread.RunJobs();
-            var run = MarkdownViewHarness.All<Button>(view).Single(b => b.Classes.Contains("markdown-code-run"));
+            var run = MarkdownViewHarness.All<Button>(view).Single(b => b.Classes.Contains("kcap-code-run"));
             run.Focus(NavigationMethod.Tab);
             Dispatcher.UIThread.RunJobs();
             Press(window, PhysicalKey.Enter);

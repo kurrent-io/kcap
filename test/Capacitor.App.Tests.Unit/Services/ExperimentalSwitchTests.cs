@@ -1,7 +1,3 @@
-using System.Collections.Concurrent;
-using System.Reactive.Concurrency;
-using System.Reactive.Subjects;
-using System.Runtime.CompilerServices;
 using Capacitor.App.Services;
 using Capacitor.Cli.Core.Config;
 
@@ -11,7 +7,7 @@ namespace Capacitor.App.Tests.Unit.Services;
 public class ExperimentalSwitchTests {
     [TempConfigRoot] public required TempConfigRoot Config { get; init; }
 
-    static readonly ExperimentalFeature Feature = ExperimentalFeatures.InAppPages;
+    static readonly ExperimentalFeature Feature = ExperimentalFeatures.ChatMarks;
     static readonly string Id = Feature.Id;
 
     [Test]
@@ -31,12 +27,15 @@ public class ExperimentalSwitchTests {
     }
 
     [Test]
-    public async Task A_switch_saved_from_another_profile_applies_and_no_profile_reads_off() {
+    public async Task A_switch_saved_from_another_profile_applies_with_or_without_a_profile() {
         var store = new ExperimentalSettingsStore(Config.Root);
         await store.SetAsync("other", Id, true, CancellationToken.None);
 
         await Assert.That(new ExperimentalSwitch(store, "work", Feature).IsOn).IsTrue();
-        await Assert.That(new ExperimentalSwitch(store, null, Feature).IsOn).IsFalse();
+        await Assert.That(new ExperimentalSwitch(store, null, Feature).IsOn).IsTrue();
+
+        await store.SetAsync("other", ExperimentalFeatures.UnifiedPullRequestReader.Id, false, CancellationToken.None);
+        await Assert.That(new ExperimentalSwitch(store, null, ExperimentalFeatures.UnifiedPullRequestReader).IsOn).IsFalse();
     }
 
     [Test]
@@ -45,6 +44,17 @@ public class ExperimentalSwitchTests {
         await File.WriteAllTextAsync(store.Path, "{ not json");
 
         await Assert.That(new ExperimentalSwitch(store, "work", Feature).IsOn).IsFalse();
+    }
+
+    /// Nobody chose anything in either case, so the app shows what a fresh install shows.
+    [Test]
+    public async Task A_feature_on_by_default_stays_on_without_a_profile_or_a_readable_store() {
+        var onByDefault = ExperimentalFeatures.UnifiedPullRequestReader;
+        var store = new ExperimentalSettingsStore(Config.Root);
+        await Assert.That(new ExperimentalSwitch(store, null, onByDefault).IsOn).IsTrue();
+
+        await File.WriteAllTextAsync(store.Path, "{ not json");
+        await Assert.That(new ExperimentalSwitch(store, "work", onByDefault).IsOn).IsTrue();
     }
 
     [Test]
@@ -62,45 +72,5 @@ public class ExperimentalSwitchTests {
         await File.WriteAllTextAsync(store.Path, disabled);
         File.SetLastWriteTimeUtc(store.Path, written);
         await Assert.That(sut.IsOn).IsFalse();
-    }
-
-    /// A focus or a Settings save re-reads the switch on the worker, never on the caller's thread, and
-    /// signals only when the reading differs from what the consumer last showed, however it got there.
-    [Test]
-    public async Task Flips_read_on_the_worker_and_signal_only_a_reading_the_consumer_does_not_show() {
-        using var worker = new EventLoopScheduler(start => new Thread(start) { Name = "switch-worker", IsBackground = true });
-        var on = new StrongBox<bool>();
-        var shown = new StrongBox<bool>();
-        var threads = new ConcurrentBag<string?>();
-        var mayChange = new Subject<System.Reactive.Unit>();
-        var flips = 0;
-        using var subscription = ExperimentalSwitch.Flips(() => {
-            threads.Add(Thread.CurrentThread.Name);
-            return Volatile.Read(ref on.Value);
-        }, () => Volatile.Read(ref shown.Value), mayChange, worker).Subscribe(_ => Interlocked.Increment(ref flips));
-
-        async Task<int> ReadAsync() {
-            var before = threads.Count;
-            mayChange.OnNext(System.Reactive.Unit.Default);
-            await WorkspaceFixtures.WaitUntilAsync(() => threads.Count == before + 1, what: "the read");
-            // A signal follows its read on the worker.
-            var drained = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            worker.Schedule(drained.SetResult);
-            await drained.Task;
-            return Volatile.Read(ref flips);
-        }
-
-        await Assert.That(await ReadAsync()).IsEqualTo(0);
-        // Switched on and shown by some other refresh, then off again before any read here saw it on.
-        Volatile.Write(ref on.Value, true);
-        Volatile.Write(ref shown.Value, true);
-        Volatile.Write(ref on.Value, false);
-        await Assert.That(await ReadAsync()).IsEqualTo(1);
-        // The consumer applies it; reading the same again changes nothing.
-        Volatile.Write(ref shown.Value, false);
-        await Assert.That(await ReadAsync()).IsEqualTo(1);
-        Volatile.Write(ref on.Value, true);
-        await Assert.That(await ReadAsync()).IsEqualTo(2);
-        await Assert.That(threads.All(name => name == "switch-worker")).IsTrue();
     }
 }

@@ -35,12 +35,12 @@
                                                 <StackPanel Orientation="Horizontal" Spacing="5">
                                                     <views:AppIcon Kind="CircleCheck" Size="12" IsVisible="{Binding ShowRecordingStatus}" />
                                                     <views:AppIcon Kind="Wrench" Size="12" IsVisible="{Binding ToolsOnly}" />
-                                                    <views:AppIcon Kind="TriangleAlert" Size="12" IsVisible="{Binding NeedsAttention}" />
+                                                    <views:AppIcon Kind="TriangleExclamationPoint" Size="12" IsVisible="{Binding NeedsAttention}" />
                                                     <TextBlock Classes="kcapStatusWord" Text="{Binding ConnectionLabel}" />
                                                 </StackPanel>
                                             </Border>
                                         </StackPanel>
-                                        <Button Grid.Column="2" Classes="kcapGhost settingsCompact" Content="Repair"
+                                        <Button Grid.Column="2" Classes="kcapGhost kcapCompact" Content="Repair"
                                                 VerticalAlignment="Center"
                                                 AutomationProperties.Name="{Binding Label, StringFormat='Repair {0} connection'}"
                                                 ToolTip.Tip="Reinstall what kcap set up for this tool"
@@ -88,9 +88,9 @@
                                                         IsVisible="{Binding ErrorTitle, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
                                                     <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
                                                         <Panel VerticalAlignment="Top" Margin="0,2,0,0">
-                                                            <views:AppIcon Kind="CircleAlert" Size="14" Foreground="{StaticResource KcapDangerBrush}"
+                                                            <views:AppIcon Kind="CircleExclamationPoint" Size="14" Foreground="{StaticResource KcapDangerBrush}"
                                                                            IsVisible="{Binding !IsWarning}" />
-                                                            <views:AppIcon Kind="TriangleAlert" Size="14" Foreground="{StaticResource KcapWarningBrush}"
+                                                            <views:AppIcon Kind="TriangleExclamationPoint" Size="14" Foreground="{StaticResource KcapWarningBrush}"
                                                                            IsVisible="{Binding IsWarning}" />
                                                         </Panel>
                                                         <StackPanel Grid.Column="1" Spacing="2">
@@ -101,14 +101,14 @@
                                                                 <ToggleButton x:Name="DetailsToggle" Classes="settingsDetailsToggle"
                                                                               AutomationProperties.Name="{Binding Label, StringFormat='Show details for {0}'}">
                                                                     <StackPanel Orientation="Horizontal" Spacing="4">
-                                                                        <views:AppIcon Kind="ChevronRight" Size="12" IsVisible="{Binding !#DetailsToggle.IsChecked}" />
-                                                                        <views:AppIcon Kind="ChevronDown" Size="12" IsVisible="{Binding #DetailsToggle.IsChecked}" />
+                                                                        <views:FoldChevron Size="12" IsOpen="{Binding #DetailsToggle.IsChecked}" />
                                                                         <TextBlock Text="Show details" IsVisible="{Binding !#DetailsToggle.IsChecked}" />
                                                                         <TextBlock Text="Hide details" IsVisible="{Binding #DetailsToggle.IsChecked}" />
                                                                     </StackPanel>
                                                                 </ToggleButton>
-                                                                <SelectableTextBlock Classes="settingsErrorDetail settingsErrorOutput" Text="{Binding Details}"
-                                                                                     IsVisible="{Binding #DetailsToggle.IsChecked}" />
+                                                                <views:FoldPanel IsOpen="{Binding #DetailsToggle.IsChecked}">
+                                                                    <SelectableTextBlock Classes="settingsErrorDetail settingsErrorOutput" Text="{Binding Details}" />
+                                                                </views:FoldPanel>
                                                             </StackPanel>
                                                         </StackPanel>
                                                     </Grid>
@@ -117,11 +117,11 @@
                                             <WrapPanel x:Name="ImportOfferPanel" IsVisible="{Binding OffersImport}">
                                                 <TextBlock Classes="kcapHint" Text="{Binding ImportOffer}" VerticalAlignment="Center"
                                                            Foreground="{StaticResource KcapTextBrush}" Margin="0,0,12,0" />
-                                                <Button Classes="kcapChip settingsCompact" Content="Import" Margin="0,0,6,0"
+                                                <Button Classes="kcapChip kcapCompact" Content="Import" Margin="0,0,6,0"
                                                         AutomationProperties.Name="{Binding Label, StringFormat='Import earlier {0} chats'}"
                                                         Command="{Binding $parent[ItemsControl].((vm:HarnessesSettingsViewModel)DataContext).ImportEarlierCommand}"
                                                         CommandParameter="{Binding}" />
-                                                <Button Classes="kcapGhost settingsCompact" Content="Not now"
+                                                <Button Classes="kcapGhost kcapCompact" Content="Not now"
                                                         AutomationProperties.Name="{Binding Label, StringFormat='Do not import earlier {0} chats'}"
                                                         Command="{Binding $parent[ItemsControl].((vm:HarnessesSettingsViewModel)DataContext).DeclineImportCommand}"
                                                         CommandParameter="{Binding}" />
@@ -136,7 +136,7 @@
                 <WrapPanel>
                     <TextBlock Classes="settingsFootnote" VerticalAlignment="Center" Margin="0,0,10,0"
                                Text="{Binding RescanPrompt}" />
-                    <Button x:Name="RescanHarnessesButton" Classes="kcapChip settingsCompact"
+                    <Button x:Name="RescanHarnessesButton" Classes="kcapChip kcapCompact"
                             Command="{Binding RescanCommand}" AutomationProperties.Name="Rescan harnesses">
                         <StackPanel Orientation="Horizontal" Spacing="6">
                             <views:AppIcon Kind="RefreshCw" Size="14" />
