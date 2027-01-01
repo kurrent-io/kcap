@@ -63,7 +63,9 @@ public class ServerSessionsServiceTests {
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         listing.Gate = _ => release.Task;
 
+        var before = listing.Calls.Count;
         service.Scope = RailScope.Team;
+        await Eventually(() => listing.Calls.Count > before, "team read in flight");
         service.Scope = RailScope.Mine;
         await Assert.That(settled).IsEmpty();
         release.SetResult();
