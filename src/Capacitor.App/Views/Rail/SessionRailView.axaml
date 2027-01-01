@@ -301,24 +301,6 @@
         <Style Selector=":is(TopLevel).modern Button.railRow">
             <Setter Property="CornerRadius" Value="8" />
         </Style>
-        <Style Selector=":is(TopLevel).modern Button.railRow.selected">
-            <Setter Property="Background" Value="{DynamicResource KcapModernSelectionBrush}" />
-            <Setter Property="BorderBrush" Value="{DynamicResource KcapModernSelectionBorderBrush}" />
-            <Setter Property="BorderThickness" Value="1" />
-        </Style>
-        <Style Selector=":is(TopLevel).modern Button.railRow.selected:pointerover /template/ ContentPresenter#PART_ContentPresenter,
-                         :is(TopLevel).modern Button.railRow.selected:pressed /template/ ContentPresenter#PART_ContentPresenter,
-                         :is(TopLevel).modern Button.railRow.selected.menuOpen /template/ ContentPresenter#PART_ContentPresenter">
-            <Setter Property="Background" Value="{DynamicResource KcapModernSelectionBrush}" />
-        </Style>
-        <Style Selector=":is(TopLevel).modernGlass Button.railRow:not(.selected):pointerover /template/ ContentPresenter#PART_ContentPresenter">
-            <Setter Property="Background" Value="{DynamicResource KcapModernGhostHoverBrush}" />
-            <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
-        </Style>
-        <Style Selector=":is(TopLevel).modernGlass Button.railRow:not(.selected):pressed /template/ ContentPresenter#PART_ContentPresenter">
-            <Setter Property="Background" Value="{DynamicResource KcapModernGhostPressedBrush}" />
-            <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
-        </Style>
         <Style Selector="Button#RailInboxButton, Button#RailHelpButton">
             <Setter Property="CornerRadius" Value="6" />
             <!-- At the window's foot a pointer-placed tip flips up onto the cursor and takes the click meant for the button. -->
@@ -433,6 +415,9 @@
                                                         <ContentControl HorizontalAlignment="Center" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw"
                                                                         Content="{Binding Vendor, Converter={x:Static views:VendorGlyphConverter.Instance}, ConverterParameter=12}" />
                                                     </Border>
+                                                    <views:AppIcon x:Name="SessionMachineMark" Kind="Cable" Size="12" Margin="0,0,5,0" Foreground="{StaticResource KcapMutedBrush}"
+                                                                   VerticalAlignment="Center" IsVisible="{Binding MachineTip, Converter={x:Static ObjectConverters.IsNotNull}}"
+                                                                   ToolTip.Tip="{Binding MachineTip}" AutomationProperties.Name="{Binding MachineTip}" />
                                                     <TextBlock Text="{Binding Meta}" FontSize="12" Foreground="{StaticResource KcapMutedBrush}"
                                                                TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                                                 </DockPanel>
