@@ -35,7 +35,7 @@ public static class FrameCodec {
     static async Task<bool> ReadExactlyOrEof(Stream s, byte[] buf, CancellationToken ct) {
         var off = 0;
         while (off < buf.Length) {
-            var n = await s.ReadAsync(buf.AsMemory(off), ct);
+            var n = await EndedSocketRead.ReadAsync(s, buf.AsMemory(off), ct);
             if (n == 0) return off != 0 ? throw new EndOfStreamException("truncated frame header") : false;
             off += n;
         }
