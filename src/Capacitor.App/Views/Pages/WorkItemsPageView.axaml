@@ -6,11 +6,11 @@
              x:Class="Capacitor.App.Views.Pages.WorkItemsPageView"
              x:DataType="workItemsPage:WorkItemsPageViewModel">
     <local:ListPage x:Name="WorkItemsPage" Heading="{Binding Heading}" Count="{Binding Count}" Search="{Binding Search}"
-                    SearchName="Search work items" SearchHint="Title or person" Message="{Binding Message}">
+                    SearchName="Search work items" SearchHint="Title or person" FiltersWidth="180" Message="{Binding Message}">
         <local:ListPage.Filters>
             <StackPanel>
                 <TextBlock Classes="fieldCaption" Text="{Binding #WorkItemsOwner.Caption}" />
-                <local:FilterPicker x:Name="WorkItemsOwner" Classes="kcapField filter" Width="180" Caption="Owner" Choices="{Binding Owners}" Selected="{Binding Owner, Mode=TwoWay}" SearchName="Search people" />
+                <local:FilterPicker x:Name="WorkItemsOwner" Classes="kcapField filter" Caption="Owner" Choices="{Binding Owners}" Selected="{Binding Owner, Mode=TwoWay}" SearchName="Search people" />
             </StackPanel>
         </local:ListPage.Filters>
         <ItemsControl x:Name="WorkItemsPageGroups" ItemsSource="{Binding Groups}">

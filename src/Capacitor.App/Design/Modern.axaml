@@ -182,7 +182,7 @@
         <Setter Property="BorderThickness" Value="0" />
     </Style>
     <!-- With no divider, the header's own padding is the whole gap. -->
-    <Style Selector=":is(TopLevel).modern pages|ListPage /template/ DockPanel#PART_Toolbar">
+    <Style Selector=":is(TopLevel).modern pages|ListPage /template/ pages|ListPageToolbar#PART_Toolbar">
         <Setter Property="Margin" Value="20,0,20,8" />
     </Style>
     <Style Selector=":is(TopLevel).modern Grid#LauncherPane">

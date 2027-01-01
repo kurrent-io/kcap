@@ -18,16 +18,15 @@
                                         <TextBlock Text="{TemplateBinding Count}" FontSize="13" VerticalAlignment="Bottom" Margin="0,0,0,1" Foreground="{StaticResource KcapMutedBrush}" />
                                     </StackPanel>
                                 </Border>
-                                <DockPanel Name="PART_Toolbar" DockPanel.Dock="Top" Margin="20,16,20,8">
-                                    <ContentPresenter DockPanel.Dock="Right" Margin="8,0,0,0" Content="{TemplateBinding Filters}"
-                                                      IsVisible="{TemplateBinding Filters, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                                <local:ListPageToolbar Name="PART_Toolbar" DockPanel.Dock="Top" Margin="20,16,20,8" FiltersWidth="{TemplateBinding FiltersWidth}">
                                     <StackPanel>
                                         <TextBlock Classes="fieldCaption" Text="Search" />
                                         <TextBox Name="PART_Search" Classes="kcapField" Padding="10,7" MinHeight="36" FontSize="13"
                                                  PlaceholderText="{TemplateBinding SearchHint}" Text="{TemplateBinding Search, Mode=TwoWay}"
                                                  AutomationProperties.Name="{TemplateBinding SearchName}" />
                                     </StackPanel>
-                                </DockPanel>
+                                    <ContentPresenter Content="{TemplateBinding Filters}" />
+                                </local:ListPageToolbar>
                                 <ScrollViewer Name="PART_Scroll">
                                     <StackPanel Spacing="8" Margin="20,0,20,24">
                                         <ContentPresenter Name="PART_ContentPresenter" Content="{TemplateBinding Content}"
@@ -55,6 +54,7 @@
     </Style>
 
     <Style Selector="local|ListPage Button.filter">
+        <Setter Property="HorizontalAlignment" Value="Stretch" />
         <Setter Property="FontSize" Value="13" />
         <Setter Property="Padding" Value="10,7" />
         <Setter Property="MinHeight" Value="36" />

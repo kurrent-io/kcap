@@ -18,6 +18,7 @@ public sealed class ListPage : ContentControl {
         AvaloniaProperty.Register<ListPage, string>(nameof(SearchName), "Search");
     public static readonly StyledProperty<string?> SearchHintProperty = AvaloniaProperty.Register<ListPage, string?>(nameof(SearchHint));
     public static readonly StyledProperty<object?> FiltersProperty = AvaloniaProperty.Register<ListPage, object?>(nameof(Filters));
+    public static readonly StyledProperty<double> FiltersWidthProperty = AvaloniaProperty.Register<ListPage, double>(nameof(FiltersWidth));
     public static readonly StyledProperty<string?> MessageProperty = AvaloniaProperty.Register<ListPage, string?>(nameof(Message));
     public static readonly StyledProperty<object?> FooterProperty = AvaloniaProperty.Register<ListPage, object?>(nameof(Footer));
 
@@ -28,6 +29,8 @@ public sealed class ListPage : ContentControl {
     /// What the search looks through, shown in the empty box.
     public string? SearchHint { get => GetValue(SearchHintProperty); set => SetValue(SearchHintProperty, value); }
     public object? Filters { get => GetValue(FiltersProperty); set => SetValue(FiltersProperty, value); }
+    /// The room the filters take beside the search box; a narrow page gives them less.
+    public double FiltersWidth { get => GetValue(FiltersWidthProperty); set => SetValue(FiltersWidthProperty, value); }
     public string? Message { get => GetValue(MessageProperty); set => SetValue(MessageProperty, value); }
     public object? Footer { get => GetValue(FooterProperty); set => SetValue(FooterProperty, value); }
 

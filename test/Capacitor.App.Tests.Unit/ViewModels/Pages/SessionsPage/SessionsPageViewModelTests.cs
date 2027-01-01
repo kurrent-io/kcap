@@ -153,6 +153,21 @@ public class SessionsPageViewModelTests {
         Sessions()[4],
     ]);
 
+    /// A row shows no owner on the viewer's sessions, but the viewer's name still finds them.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task Searching_the_viewers_own_name_finds_their_sessions() => Run(async (sessions, filter, _, page) => {
+        sessions.ViewerIdsSubject.OnNext(new HashSet<string>(StringComparer.Ordinal) { "github:1" });
+        filter.OnNext((RailScope.Team, null));
+        await Assert.That(page.DateSections[0].Rows[0].OwnerName).IsNull();
+
+        page.Search = "ada";
+        await Assert.That(page.DateSections.SelectMany(section => section.Rows).Select(row => row.SessionId)).IsEquivalentTo(["s2"]);
+    }, [
+        Sessions()[2] with { Owner = new() { UserId = "github:1", DisplayName = "Ada" } },
+        Sessions()[3],
+    ]);
+
     [Test]
     [Arguments(0, "Today")]
     [Arguments(1, "Yesterday")]

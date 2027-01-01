@@ -193,7 +193,8 @@ public sealed class SessionsPageViewModel : ReactiveObject, IPage {
 
         var query = _search.Trim();
         if (query.Length == 0) return true;
-        string?[] searchableText = [row.Title, row.Subtitle, row.OwnerName];
+        // The session's own owner: a row leaves the name off the viewer's sessions.
+        string?[] searchableText = [row.Title, row.Subtitle, session.Owner?.DisplayName, session.Owner?.Username];
         return searchableText.Any(text => text?.Contains(query, StringComparison.OrdinalIgnoreCase) == true);
     }
 

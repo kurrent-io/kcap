@@ -78,19 +78,18 @@ public sealed class FilterPicker : Button {
             Focus(InputModality.Method());
         }
         var matches = new List<PageFilterOption>();
-        Control Row(PageFilterOption choice) {
-            var row = this.ChoiceRow(choice.Label, choice == Selected, () => Pick(choice));
-            var at = matches.IndexOf(choice);
-            if (choice.IsFixed || at <= 0 || !matches[at - 1].IsFixed) return row;
-            return new StackPanel { Children = { this.ChoiceSeparator(), row } };
+        Control Row(FilterPickerRow item) {
+            var row = this.ChoiceRow(item.Choice.Label, item.Choice == Selected, () => Pick(item.Choice));
+            return item.StartsGroup ? new StackPanel { Children = { this.ChoiceSeparator(), row } } : row;
         }
         void Narrow() {
             var q = search.Text?.Trim() ?? "";
             matches = [.. (Choices ?? []).Where(c => q.Length == 0 || c.Label.Contains(q, StringComparison.OrdinalIgnoreCase))];
-            rows.ItemsSource = matches;
+            var listed = matches.FindIndex(c => !c.IsFixed);
+            rows.ItemsSource = matches.Select((c, at) => new FilterPickerRow(c, StartsGroup: at > 0 && at == listed)).ToList();
             empty.IsVisible = matches.Count == 0;
         }
-        rows.ItemTemplate = new FuncDataTemplate<PageFilterOption>((choice, _) => choice is null ? null : Row(choice));
+        rows.ItemTemplate = new FuncDataTemplate<FilterPickerRow>((item, _) => item is null ? null : Row(item));
         search.TextChanged += (_, _) => Narrow();
         search.KeyDown += (_, e) => {
             if (e.Key == Key.Enter && matches.Count > 0) {
