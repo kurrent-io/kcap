@@ -173,6 +173,42 @@ public class UnauthorizedRecoveryHandlerTests {
     }
 
     [Test]
+    public async Task A_multipart_body_of_buffered_parts_is_replayed_on_the_retry() {
+        await AuthFixtures.NewTokenStore(Config.Root).SaveAsync("default", Token("peer-refreshed"));
+
+        var transport = new RecordingHandler(HttpStatusCode.Unauthorized, HttpStatusCode.OK);
+        using var client = Client(transport, Token("original"));
+        using var content = new MultipartFormDataContent {
+            { new ByteArrayContent("first"u8.ToArray()), "files", "a.txt" },
+            { new ByteArrayContent("second"u8.ToArray()), "files", "b.txt" },
+        };
+
+        var response = await client.PostAsync("https://kcap.example.com/api/thing", content);
+
+        await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        await Assert.That(transport.SentTokens).IsEquivalentTo(["original", "peer-refreshed"]);
+        await Assert.That(transport.SentBodies[0]).Contains("first").And.Contains("second");
+        await Assert.That(transport.SentBodies[1]).IsEqualTo(transport.SentBodies[0]);
+    }
+
+    [Test]
+    public async Task A_multipart_body_with_one_stream_part_is_not_retried() {
+        await AuthFixtures.NewTokenStore(Config.Root).SaveAsync("default", Token("peer-refreshed"));
+
+        var transport = new RecordingHandler(HttpStatusCode.Unauthorized, HttpStatusCode.OK);
+        using var client = Client(transport, Token("original"));
+        using var content = new MultipartFormDataContent {
+            { new ByteArrayContent("first"u8.ToArray()), "files", "a.txt" },
+            { new StreamContent(new MemoryStream("second"u8.ToArray())), "files", "b.txt" },
+        };
+
+        var response = await client.PostAsync("https://kcap.example.com/api/thing", content);
+
+        await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
+        await Assert.That(transport.SentTokens.Count).IsEqualTo(1);
+    }
+
+    [Test]
     public async Task Concurrent_requests_share_one_refreshed_token_without_sending_a_bogus_one() {
         // Sanity check on the shared mutable token under parallel use. The precise
         // rejected-token attribution this depends on is asserted directly against the dedup rule
