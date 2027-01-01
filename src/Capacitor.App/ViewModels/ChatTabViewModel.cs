@@ -151,6 +151,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     readonly Dictionary<Guid, ReceiptCandidates> _unboundReceipts = [];
     const string DiscardFailedNotice = "Could not discard this attempt. Try again.";
     internal const string DiscardHeldNotice = "The session already has this message, so it can no longer be discarded.";
+    internal const string DiscardNeedsComposerNotice = "Send or clear what's in the composer first: discarding this message puts it back there.";
     bool _discardBusy;
     string? _root;
 
@@ -1639,6 +1640,11 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         // A row no server holds is this pane's alone to drop.
         DiscardQueuedCommand = ReactiveCommand.CreateFromTask<QueuedChatMessage>(async message => {
             if (!message.CanDiscard || _discardBusy || !_queuedMessages.Contains(message)) return;
+            if (message.IsNotPickedUp && !ComposerIsEmpty) {
+                Notice(DiscardNeedsComposerNotice);
+                return;
+            }
+            if (_intakeNotice.Value is DiscardNeedsComposerNotice) Notice(null);
             if (!message.IsServerHeld) {
                 RetireDiscarded(message);
                 ReturnUntaken(message);
@@ -2179,14 +2185,16 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         RefreshQueue();
     }
 
-    /// A discarded row the agent never picked up goes back to an empty composer, as a message a lapsed sign-in stopped
-    /// does, so sending it again takes no retyping: the row itself is one line and cannot be copied. A draft or staged
-    /// files there are left alone.
+    /// A discarded row the agent never picked up goes back to the composer, as a message a lapsed sign-in stopped does,
+    /// so sending it again takes no retyping: the row itself is one line and cannot be copied. Its discard waits for an
+    /// empty composer, so a draft or staged files are never overwritten.
     void ReturnUntaken(QueuedChatMessage message) {
-        if (!message.IsNotPickedUp || !string.IsNullOrWhiteSpace(ComposerText) || Tray.Count > 0) return;
+        if (!message.IsNotPickedUp || !ComposerIsEmpty) return;
         ComposerText = message.Text;
         Tray.AddAll(message.Files);
     }
+
+    bool ComposerIsEmpty => string.IsNullOrWhiteSpace(ComposerText) && Tray.Count == 0;
 
     void Acknowledge(QueuedChatMessage queued) {
         queued.Acknowledged = true;

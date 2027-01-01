@@ -100,13 +100,11 @@ public class ChatDeliveryStateTests {
     });
 
     /// A hosted agent's daemon presses the Enter, and again when no turn follows, so a message an idle agent never
-    /// takes reads as not picked up. The row is held, so it asks for a discard before the message is sent again, and
-    /// the discard puts it back in an empty composer; a draft there is left alone.
+    /// takes reads as not picked up. The row is held, so it asks for a discard before the message is sent again. The
+    /// discard puts it back in the composer, and waits for a draft there to go rather than overwrite it or lose the row.
     [Test]
     [NotInParallel("AvaloniaSession")]
-    [Arguments("", "mine")]
-    [Arguments("a draft", "a draft")]
-    public Task A_hosted_agents_message_an_idle_agent_never_takes_reads_not_picked_up(string draft, string composer) => RunOnUiAsync(async () => {
+    public Task A_hosted_agents_message_an_idle_agent_never_takes_reads_not_picked_up() => RunOnUiAsync(async () => {
         var h = new Rig(awaitingInput: true);
         try {
             await h.SeededAsync();
@@ -123,11 +121,19 @@ public class ChatDeliveryStateTests {
             await Assert.That(own.CanSendNow).IsFalse();
             await Assert.That(own.CanDiscard).IsTrue();
 
-            h.Chat.ComposerText = draft;
+            h.Chat.ComposerText = "a draft";
+            await h.Chat.DiscardQueuedCommand.Execute(own);
+
+            await Assert.That(h.Chat.QueuedMessages).Contains(own);
+            await Assert.That(h.Chat.ComposerText).IsEqualTo("a draft");
+            await Assert.That(h.Chat.ComposerHint).IsEqualTo(ChatTabViewModel.DiscardNeedsComposerNotice);
+
+            h.Chat.ComposerText = "";
             await h.Chat.DiscardQueuedCommand.Execute(own);
 
             await Assert.That(h.Chat.QueuedMessages).IsEmpty();
-            await Assert.That(h.Chat.ComposerText).IsEqualTo(composer);
+            await Assert.That(h.Chat.ComposerText).IsEqualTo("mine");
+            await Assert.That(h.Chat.ComposerHint).IsNotEqualTo(ChatTabViewModel.DiscardNeedsComposerNotice);
         } finally { await h.Chat.TeardownAsync(); }
     });
 
