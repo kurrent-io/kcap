@@ -123,6 +123,8 @@ internal sealed class UnauthorizedRecoveryHandler(ICredentialSource source, bool
 
     // Only a body that re-serializes can be replayed; a stream-backed one is consumed by the first
     // attempt. JsonContent must stay listed or the JSON-posting call sites lose recovery.
-    static bool CanResend(HttpRequestMessage request) =>
-        request.Content is null or ByteArrayContent or JsonContent;
+    static bool CanResend(HttpRequestMessage request) => request.Content is null || CanReplay(request.Content);
+
+    static bool CanReplay(HttpContent content) =>
+        content is ByteArrayContent or JsonContent || content is MultipartContent parts && parts.All(CanReplay);
 }

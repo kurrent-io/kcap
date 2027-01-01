@@ -31,12 +31,11 @@ public class UnansweredRefreshTests {
         await Assert.That(server.LogEntries.Any(e => e.RequestMessage!.Path == "/auth/refresh")).IsTrue();
     }
 
-    /// The token looked valid when the call began and the server refused it. An upload is left out: its body cannot be
-    /// sent twice, so no refresh is tried.
+    /// The token looked valid when the call began and the server refused it.
     [Test]
     [MatrixDataSource]
     public async Task A_refused_call_reads_as_signed_out_only_once_the_refresh_is_refused_too(
-            [Matrix(ServerCall.Agents, ServerCall.Listing, ServerCall.Session, ServerCall.Summary, ServerCall.Events)] ServerCall call,
+            [Matrix(ServerCall.Agents, ServerCall.Listing, ServerCall.Session, ServerCall.Summary, ServerCall.Events, ServerCall.Upload)] ServerCall call,
             [Matrix(503, 401)] int refreshAnswer) {
         using var server = WireMockServer.Start();
         server.Given(Request.Create().WithPath("/api/*")).RespondWith(Response.Create().WithStatusCode(401));
@@ -56,7 +55,7 @@ public class UnansweredRefreshTests {
             ServerCall.Session => (await ServerSessionsService.HttpSession(http, profiles)("s1", ct)).Outcome == ServerReadOutcome.Unauthorized,
             ServerCall.Summary => (await ServerSearchHttp.Summary(http, profiles)("s1", ct)).Outcome == ServerReadOutcome.Unauthorized,
             ServerCall.Events  => (await ServerSessionHttp.SessionEventsReader(http, profiles)("s1", 0, null, null, ct)).Unauthorized,
-            _            => (await new ServerAttachmentUploader(http, profiles).UploadAsync([], ct)).Kind == UploadKind.Unauthorized,
+            _            => (await new ServerAttachmentUploader(http, profiles).UploadAsync([new("a.png", "image/png", new byte[] { 1, 2, 3 })], ct)).Kind == UploadKind.Unauthorized,
         };
     }
 }
