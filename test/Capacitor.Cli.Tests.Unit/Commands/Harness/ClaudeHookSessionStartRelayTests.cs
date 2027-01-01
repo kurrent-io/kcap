@@ -45,7 +45,7 @@ public class ClaudeHookSessionStartRelayTests {
         using var bridge = Bridge();
         var hosted = new HostedAgent("agent-1", IsRendered: false, new DaemonBridge.Loopback($"http://127.0.0.1:{bridge.Ports[0]}/tok"));
 
-        await Command(hosted).RelaySessionStartAsync(Payload("SessionStart"));
+        await Command(hosted).RelayToDaemonAsync(Payload("SessionStart"));
 
         var body = JsonNode.Parse(bridge.LogEntries.Single(e => e.RequestMessage.Path == Route).RequestMessage.Body!)!;
         await Assert.That(body["agent_id"]!.GetValue<string>()).IsEqualTo("agent-1");
@@ -59,7 +59,7 @@ public class ClaudeHookSessionStartRelayTests {
         using var bridge = Bridge();
         var hosted = new HostedAgent("agent-1", IsRendered: false, new DaemonBridge.Loopback($"http://127.0.0.1:{bridge.Ports[0]}/tok"));
 
-        await Command(hosted).RelaySessionStartAsync(Payload("Notification"));
+        await Command(hosted).RelayToDaemonAsync(Payload("Notification"));
 
         await Assert.That(bridge.LogEntries.Count(e => e.RequestMessage.Path == Route)).IsEqualTo(0);
     }
@@ -71,7 +71,7 @@ public class ClaudeHookSessionStartRelayTests {
         using var bridge = Bridge();
         var unhosted = new HostedAgent(null, IsRendered: false, new DaemonBridge.Loopback($"http://127.0.0.1:{bridge.Ports[0]}/tok"));
 
-        await Command(unhosted).RelaySessionStartAsync(Payload("SessionStart"));
+        await Command(unhosted).RelayToDaemonAsync(Payload("SessionStart"));
 
         await Assert.That(bridge.LogEntries.Count).IsEqualTo(0);
     }

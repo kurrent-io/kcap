@@ -1041,6 +1041,9 @@ switch (command) {
         // Codex blocks on this hook's stdout, so its stamp waits until the hook has answered.
         if (hookVendor is not null && hookVendor != HarnessId.Codex.VendorId) new HookActivity(config, time).Stamp(hookVendor);
 
+        // Beside the side hooks, since they are all a prompt runs.
+        var relayed = args.Contains("--claude") ? Run<ClaudeHookCommand>().RelayToDaemonAsync(claudeHookBody!) : Task.CompletedTask;
+
         // These block the agent's tool call, so they skip the spool drain below. Several on one invocation run
         // at once, each on its own command, and leave one object on stdout.
         if (args.Contains("--claude") && claudeSideFlags.Count > 0) {
@@ -1050,6 +1053,7 @@ switch (command) {
                 return (Exit: exit, Output: output.ToString());
             }).ToList();
             var results = await Task.WhenAll(runs);
+            await relayed;
 
             claudeSideOutputs.AddRange(results.Select(r => r.Output));
             FlushClaudeSideOutputs();
@@ -1062,7 +1066,7 @@ switch (command) {
         var stopSpans = args.Contains("--claude") && args.Contains(ClaudeSideHooks.StopSpans)
             ? Task.Run(() => Run<ClaudeHookCommand>().HandleWorkspaceSpan(new StringReader(claudeHookBody!)))
             : Task.FromResult(0);
-        if (args.Contains("--claude")) await Run<ClaudeHookCommand>().RelaySessionStartAsync(claudeHookBody!);
+        await relayed;
 
         if (args.Contains("--claude") && baseUrl is not null) {
             claudeHookBody = await Run<ClaudeHookCommand>().PrepareForDrain(claudeHookBody!);

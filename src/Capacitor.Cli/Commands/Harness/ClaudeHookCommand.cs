@@ -76,17 +76,19 @@ public sealed class ClaudeHookCommand(
     internal static readonly TimeSpan SessionStartCeiling = TimeSpan.FromSeconds(9);
 
     /// <summary>Tells the hosting daemon the session started, for a launch prompt that may be held on
-    /// it. Program runs this ahead of the claim and the spool drain, which can spend the whole hook
-    /// budget and would then drop the notice.</summary>
-    public async Task RelaySessionStartAsync(string body) {
+    /// it, or that a prompt was submitted, which is how it learns a message it typed arrived. Program
+    /// runs this beside the side hooks, which are all a prompt runs, and ahead of the claim and the
+    /// spool drain, which can spend the whole hook budget and would then drop the notice.</summary>
+    public async Task RelayToDaemonAsync(string body) {
         if (hosted.AgentId is null) return;
 
-        string? sessionId, cwd;
+        string? command, sessionId, cwd;
         try {
             var node = JsonNode.Parse(body);
-            if (node?["hook_event_name"]?.GetValue<string>() is not { } ev || ToKebab(ev) != "session-start") return;
+            command = node?["hook_event_name"]?.GetValue<string>() is { } ev ? ToKebab(ev) : null;
+            if (command is not ("session-start" or "user-prompt-submit")) return;
 
-            sessionId = node["session_id"]?.GetValue<string>()?.Replace("-", "");
+            sessionId = node!["session_id"]?.GetValue<string>()?.Replace("-", "");
             cwd       = node["cwd"]?.GetValue<string>();
         } catch {
             return;
@@ -94,7 +96,10 @@ public sealed class ClaudeHookCommand(
 
         if (ClaudeHelperRun.IsHelperRun(sessionId, cwd)) return;
 
-        await DaemonBridgeRelay.NotifySessionStartedAsync(hosted, "claude", sessionId, cwd, clock.Budget(Ceiling("session-start")));
+        var budget = clock.Budget(Ceiling(command));
+        await (command == "session-start"
+            ? DaemonBridgeRelay.NotifySessionStartedAsync(hosted, "claude", sessionId, cwd, budget)
+            : DaemonBridgeRelay.NotifyInputWaitAsync(hosted, "claude", sessionId, cwd, waiting: false, budget));
     }
 
     public Task<string> PrepareForDrain(string body) =>
@@ -530,7 +535,7 @@ public sealed class ClaudeHookCommand(
             await DaemonBridgeRelay.NotifySubagentAsync(
                 hosted, "claude", sessionId, cwd, subagentId, live: command != "subagent-stop",
                 clock.Time.GetUtcNow().ToUnixTimeMilliseconds(), budget);
-        else if (agentsCall && command switch { "stop" => true, "user-prompt-submit" or "pre-tool-use" => false, _ => (bool?) null } is { } waiting)
+        else if (agentsCall && command switch { "stop" => true, "pre-tool-use" => false, _ => (bool?) null } is { } waiting)
             await DaemonBridgeRelay.NotifyInputWaitAsync(hosted, "claude", sessionId, cwd, waiting, budget);
         HookTiming.Mark("daemon-relay");
 
