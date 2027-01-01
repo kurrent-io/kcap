@@ -55,7 +55,7 @@ public sealed record AgentRow(
         bool TerminalInput = false,
         // What the viewer may do to a hosted agent on another machine; null from a server with agent privileges off.
         AgentViewerRightsDto? ViewerRights = null,
-        // Whether CreatedAt is the registry's session start rather than its registration time.
+        // Whether a remote row's CreatedAt is its session's start, from the registry or the listing, rather than its registration time.
         bool CreatedAtIsSessionStart = false,
         // The daemon's launch kind. Null from an older server, which still attaches files.
         string? LaunchKind = null,

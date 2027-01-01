@@ -44,8 +44,7 @@ public sealed class RailSessionViewModel : ReactiveObject, IDisposable {
         ? $"{Status.Tip}\n\nMachine · remote daemon\n{machine}" : Status.Tip;
     /// The daemon name badge for a remote row; null for a local one.
     public string? MachineBadge { get; private set => this.RaiseAndSetIfChanged(ref field, value); }
-    public string MachineLabel => $"on {MachineBadge}";
-    public string MachineTooltip => $"This session runs on the remote daemon ‘{MachineBadge}’.";
+    public string? MachineTip => MachineBadge is { Length: > 0 } machine ? $"Runs on another machine, {machine}" : null;
     public bool IsRemote { get; private set => this.RaiseAndSetIfChanged(ref field, value); }
     /// A session the server lists with no daemon row behind it.
     public bool IsServer { get; private set => this.RaiseAndSetIfChanged(ref field, value); }
@@ -310,8 +309,7 @@ public sealed class RailSessionViewModel : ReactiveObject, IDisposable {
             this.RaisePropertyChanged(nameof(AllPullRequestsName));
         }
         if (oldMachine != MachineBadge) {
-            this.RaisePropertyChanged(nameof(MachineLabel));
-            this.RaisePropertyChanged(nameof(MachineTooltip));
+            this.RaisePropertyChanged(nameof(MachineTip));
             this.RaisePropertyChanged(nameof(Tooltip));
         }
     }
@@ -324,8 +322,10 @@ public sealed class RailSessionViewModel : ReactiveObject, IDisposable {
             return Join(Since(_sort == RailSort.Created ? created : AsUtc(row.LastActivityAt ?? endedRaw)), PlaceLabel);
         var kind = row.Kind is "agent" or "session" or AgentActionService.AttachedKind ? null : row.Kind;
         var borrowed = row.WorkLocation == WorkLocationText.Borrowed ? "borrowed" : null;
-        var age = row.Origin == AgentOrigin.Remote ? null
-            : Since(_sort == RailSort.Created ? created : AsUtc(row.LastActivityAt ?? row.CreatedAt));
+        // A registration time moves with every daemon reconnect, so it is not shown as the session's age.
+        DateTime? started = row is { Origin: AgentOrigin.Remote, CreatedAtIsSessionStart: false } ? null : created;
+        var shown = _sort != RailSort.Created && row.LastActivityAt is { } active ? AsUtc(active) : started;
+        var age = shown is { } at ? Since(at) : null;
         var live = SessionStatusDots.LiveSubagents(row.LiveSubagents, _work);
         var subagents = live > 0 ? $"{live} subagent{(live == 1 ? "" : "s")}" : null;
         return Join(kind, borrowed, age, subagents, PlaceLabel);
@@ -343,7 +343,7 @@ public sealed class RailSessionViewModel : ReactiveObject, IDisposable {
 
     void RefreshAge() {
         var row = _row.Value;
-        if (row.Origin is not (AgentOrigin.Local or AgentOrigin.Server)) return;
+        if (row.Origin == AgentOrigin.Pending) return;
         Meta = MetaFor(row);
     }
 

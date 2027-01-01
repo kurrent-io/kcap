@@ -129,6 +129,7 @@ internal sealed record SessionMergeState {
             // A server that sends no session start leaves a remote row its registration time, which a
             // daemon reconnect moves past the session's start.
             CreatedAt = row is { Origin: AgentOrigin.Remote, CreatedAtIsSessionStart: false } ? listing.StartedAt.UtcDateTime : row.CreatedAt,
+            CreatedAtIsSessionStart = row.Origin == AgentOrigin.Remote || row.CreatedAtIsSessionStart,
             ListedPullRequests = listing.PullRequests,
             Branch = branch,
         };

@@ -316,7 +316,7 @@
         <Setter Property="Background" Value="{StaticResource KcapChipBrush}" />
         <Setter Property="BorderBrush" Value="{StaticResource KcapChipRimBrush}" />
         <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
-        <Setter Property="Padding" Value="{DynamicResource KcapChoicePadding}" />
+        <Setter Property="Padding" Value="{DynamicResource KcapActionPadding}" />
     </Style>
     <Style Selector="Button.onboardingSecondary /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="Background" Value="{StaticResource KcapChipBrush}" />
