@@ -22,7 +22,7 @@ public partial class SessionTitleEditor : UserControl {
         InitializeComponent();
         TitleInput.AddHandler(KeyDownEvent, OnInputKeyDown, RoutingStrategies.Tunnel);
         TitleInput.AddHandler(PointerPressedEvent, (_, e) => e.Handled = true, RoutingStrategies.Bubble, handledEventsToo: true);
-        TitleText.PointerPressed += OnTitlePressed;
+        TitleFrame.PointerPressed += OnTitlePressed;
         TitleText.KeyDown += OnTitleKeyDown;
         DataContextChanged += (_, _) => {
             if (_model is not null) _model.PropertyChanged -= OnModelChanged;

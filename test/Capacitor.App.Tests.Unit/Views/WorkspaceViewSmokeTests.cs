@@ -864,6 +864,28 @@ public class WorkspaceViewSmokeTests {
         });
     }
 
+    /// The highlight a pointer brings up is wider than the title's text, and a click anywhere on it renames.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_click_beside_the_titles_text_on_its_highlight_renames() {
+        await RunOnUiAsync(async () => {
+            var (window, vm, _) = await ShowRenamableAsync();
+            var title = Find<TextBlock>(window, "TitleText")!;
+            var beside = title.TranslatePoint(new Point(-3, title.Bounds.Height / 2), window)!.Value;
+
+            window.MouseMove(beside);
+            window.MouseDown(beside, MouseButton.Left);
+            window.MouseUp(beside, MouseButton.Left);
+            Dispatcher.UIThread.RunJobs();
+
+            await Assert.That(vm.TitleEditor.IsEditing).IsTrue();
+
+            window.Close();
+            Dispatcher.UIThread.RunJobs();
+            await vm.TeardownAsync();
+        });
+    }
+
     /// Escape from a keyboard rename puts focus back on the title, where Tab found it.
     [Test]
     [NotInParallel("AvaloniaSession")]
