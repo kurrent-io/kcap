@@ -12,7 +12,7 @@ namespace Capacitor.App.Services;
 public static class ServerWorkItemsHttp {
     /// Null when the read says nothing (signed out, offline, a failed status), so the rail keeps what it shows.
     /// A server or tenant without work items version 2 answers not found.
-    public static Func<string, CancellationToken, Task<RailWorkItems?>> Reader(ICapacitorHttpClient? http, ProfileContext? profiles) => async (projectId, ct) => {
+    public static Func<string, CancellationToken, Task<RailWorkItems?>> Reader(ICapacitorHttpClient? http, ProfileContext? profiles) => (projectId, ct) => Task.Run<RailWorkItems?>(async () => {
         var serverUrl = profiles?.Resolution.ServerUrl;
         if (http is null || profiles is null || string.IsNullOrEmpty(serverUrl)) return null;
         try {
@@ -28,7 +28,7 @@ public static class ServerWorkItemsHttp {
         } catch (HttpRequestException) {
             return null;
         }
-    };
+    }, ct);
 
     internal static IReadOnlyList<RailWorkItem> Map(IEnumerable<ProjectWorkItemDto> items) =>
         [.. items.Select(item => {

@@ -26,7 +26,10 @@ public sealed class InlineRenameBox : TextBox {
             if (_model is not null) _model.PropertyChanged += OnModelChanged;
             WatchPressesElsewhere(_model is not null);
         };
-        AttachedToVisualTree += (_, _) => WatchPressesElsewhere(_model is not null);
+        AttachedToVisualTree += (_, _) => {
+            WatchPressesElsewhere(_model is not null);
+            if (_model is { IsEditing: true, IsSaving: false }) FocusEditor(_model, selectAll: true);
+        };
         DetachedFromVisualTree += (_, _) => WatchPressesElsewhere(false);
     }
 
@@ -46,13 +49,16 @@ public sealed class InlineRenameBox : TextBox {
     void OnModelChanged(object? sender, PropertyChangedEventArgs e) {
         var entering = e.PropertyName == nameof(SessionTitleEditorViewModel.IsEditing);
         if (!entering && e.PropertyName != nameof(SessionTitleEditorViewModel.IsSaving)) return;
-        if (sender is not SessionTitleEditorViewModel { IsEditing: true, IsSaving: false }) return;
-        Dispatcher.UIThread.Post(() => {
-            if (!ReferenceEquals(sender, _model)) return;
-            Focus(InputModality.Method());
-            if (entering) SelectAll();
-        }, DispatcherPriority.Loaded);
+        if (sender is not SessionTitleEditorViewModel { IsEditing: true, IsSaving: false } model) return;
+        FocusEditor(model, selectAll: entering);
     }
+
+    void FocusEditor(SessionTitleEditorViewModel model, bool selectAll) =>
+        Dispatcher.UIThread.Post(() => {
+            if (!ReferenceEquals(model, _model)) return;
+            Focus(InputModality.Method());
+            if (selectAll) SelectAll();
+        }, DispatcherPriority.Loaded);
 
     void OnKeyDown(object? sender, KeyEventArgs e) {
         ICommand? command = e.Key switch {

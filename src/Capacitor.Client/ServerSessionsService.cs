@@ -547,7 +547,7 @@ public sealed class ServerSessionsService : IServerSessionsService, IDisposable 
             }
             _busy = true;
         }
-        _ = RunAsync();
+        _ = Task.Run(RunAsync);
         return waiter.Task;
     }
 
@@ -558,7 +558,7 @@ public sealed class ServerSessionsService : IServerSessionsService, IDisposable 
     void RetryOwnersIfUnresolved() {
         bool retry;
         lock (_lock) retry = _connected && !_disposed && !_ownersResolved && !_ownersBusy;
-        if (retry) _ = RefreshOwnersAsync();
+        if (retry) _ = Task.Run(RefreshOwnersAsync);
     }
 
     void RequestIfConnected(bool full) {

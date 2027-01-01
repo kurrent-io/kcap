@@ -365,14 +365,22 @@ public class RailSessionViewModelTests {
             await Assert.That(row.Status.Kind).IsEqualTo(AgentStatusKind.Idle);
             await Assert.That(row.HasDetail).IsFalse();
             await Assert.That(row.VendorLeads).IsTrue();
+            await Assert.That(row.IsLive).IsTrue();
 
             row.Update(Row(awaitingInput: false));
             await Assert.That(row.Status.Kind).IsEqualTo(AgentStatusKind.Working);
             await Assert.That(row.HasDetail).IsFalse();
             await Assert.That(row.VendorLeads).IsFalse();
+            await Assert.That(row.IsLive).IsTrue();
 
             row.Update(Row(kind: "review", awaitingInput: false));
             await Assert.That(row.Detail).IsEqualTo("review");
+
+            row.Update(AgentRow.FromServer(new RepoSessionDto {
+                SessionId = "s1", Status = "ended", Vendor = "claude", Title = "Done",
+                StartedAt = DateTime.UtcNow.AddHours(-1), LastActivityAt = DateTime.UtcNow, EndedAt = DateTime.UtcNow,
+            }, hostedPresentation: false));
+            await Assert.That(row.IsLive).IsFalse();
         });
     }
 

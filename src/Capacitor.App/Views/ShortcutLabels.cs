@@ -10,7 +10,7 @@ public static class ShortcutLabels {
 
     public static string Search { get; } = For("K", UsesCommandKey);
 
-    public static string SearchTip { get; } = $"Search sessions ({Search})";
+    public static string SearchTip { get; } = $"Search ({Search})";
 
     public static string ToggleSidebar { get; } = For("B", UsesCommandKey);
 

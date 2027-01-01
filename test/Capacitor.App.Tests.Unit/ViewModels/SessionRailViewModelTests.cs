@@ -1817,6 +1817,22 @@ public class SessionRailViewModelTests {
         });
     }
 
+    /// Empty work items have no disclosure chevron to toggle, so the section's fold-all stays disabled until one holds a session.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task CanFoldWorkItems_is_false_until_a_work_item_has_sessions() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            var (directory, sessions, rail) = BuildWithWorkItems(alsoListed: [Empty("WI-empty") with { CreatedBy = "me" }]);
+            using (directory) using (sessions) using (rail) {
+                await Assert.That(rail.WorkItemGroups.Count).IsEqualTo(1);
+                await Assert.That(rail.CanFoldWorkItems).IsFalse();
+
+                List(directory, sessions, Tracked("a", "WI-1", Noon));
+                await Assert.That(rail.CanFoldWorkItems).IsTrue();
+            }
+        });
+    }
+
     /// A work item shows the viewer's latest sessions in it, so an older one the session list pages in stays counted
     /// rather than joining it, the latest it has not paged in are asked for on their own, and a teammate's stays among
     /// the sessions.

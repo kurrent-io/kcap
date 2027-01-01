@@ -603,6 +603,9 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
     public bool CanFoldSessions => _canFoldSessions.Value;
     readonly ObservableAsPropertyHelper<bool> _anyWorkItemExpanded;
     public bool AnyWorkItemExpanded => _anyWorkItemExpanded.Value;
+    readonly ObservableAsPropertyHelper<bool> _canFoldWorkItems;
+    /// False when no listed work item currently has sessions to fold or unfold.
+    public bool CanFoldWorkItems => _canFoldWorkItems.Value;
 
     readonly ObservableAsPropertyHelper<string?> _liveNotShownText;
     public string? LiveNotShownText => _liveNotShownText.Value;
@@ -942,8 +945,20 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
             .DistinctUntilChanged()
             .ToProperty(this, x => x.CanFoldSessions, initialValue: _sessionGroupsSource.Any(group => group.ShowsHeader))
             .DisposeWith(_disposables);
-        _anyWorkItemExpanded = AnyExpandedIn(_workItemGroupsSource)
-            .ToProperty(this, x => x.AnyWorkItemExpanded, initialValue: _workItemGroupsSource.Any(group => group.IsExpanded))
+        _anyWorkItemExpanded = _workItemGroupsSource.ToObservableChangeSet()
+            .AutoRefresh(group => group.IsExpanded)
+            .AutoRefresh(group => group.HasSessions)
+            .ToCollection()
+            .Select(all => all.Any(group => group.HasSessions && group.IsExpanded))
+            .DistinctUntilChanged()
+            .ToProperty(this, x => x.AnyWorkItemExpanded, initialValue: _workItemGroupsSource.Any(group => group.HasSessions && group.IsExpanded))
+            .DisposeWith(_disposables);
+        _canFoldWorkItems = _workItemGroupsSource.ToObservableChangeSet()
+            .AutoRefresh(group => group.HasSessions)
+            .ToCollection()
+            .Select(all => all.Any(group => group.HasSessions))
+            .DistinctUntilChanged()
+            .ToProperty(this, x => x.CanFoldWorkItems, initialValue: _workItemGroupsSource.Any(group => group.HasSessions))
             .DisposeWith(_disposables);
 
         static IObservable<bool> AnyExpandedIn(ObservableCollectionExtended<RailGroupViewModel> groups) =>
@@ -971,7 +986,7 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
 
     void ToggleAllWorkItemsExpanded() {
         var expand = !AnyWorkItemExpanded;
-        foreach (var group in WorkItemGroups.ToList()) group.SetExpanded(expand);
+        foreach (var group in WorkItemGroups.Where(group => group.HasSessions).ToList()) group.SetExpanded(expand);
     }
 
     void ClearHidingFilters() {

@@ -52,6 +52,9 @@ public sealed class RailSessionViewModel : ReactiveObject, IDisposable {
     readonly ObservableAsPropertyHelper<bool> _vendorLeads;
     /// The vendor's mark takes the leading slot while no status glyph needs it; an active status glyph replaces it in place.
     public bool VendorLeads => _vendorLeads.Value;
+    readonly ObservableAsPropertyHelper<bool> _isLive;
+    /// True while the session is still live (not ended or failed), so active rows stand out from ended history.
+    public bool IsLive => _isLive.Value;
     public string Tooltip => MachineBadge is { Length: > 0 } machine
         ? $"{Status.Tip}\n\nMachine · remote daemon\n{machine}" : Status.Tip;
     /// The daemon name badge for a remote row; null for a local one.
@@ -222,6 +225,8 @@ public sealed class RailSessionViewModel : ReactiveObject, IDisposable {
             .ToProperty(this, x => x.HasDetail, initialValue: Detail.Length > 0).DisposeWith(_disposables);
         _vendorLeads = this.WhenAnyValue(x => x.Status, x => x.HasVendor, (status, known) => known && !status.HasGlyph)
             .ToProperty(this, x => x.VendorLeads, initialValue: HasVendor && !Status.HasGlyph).DisposeWith(_disposables);
+        _isLive = this.WhenAnyValue(x => x.Status, status => !status.Ended && !status.IsDanger)
+            .ToProperty(this, x => x.IsLive, initialValue: !Status.Ended && !Status.IsDanger).DisposeWith(_disposables);
         var inFront = (frontSessionKey ?? selectedSessionKey).Select(key => key == selectionKey).StartWith(false);
         _isUnread = this.WhenAnyValue(x => x.Status).CombineLatest(inFront, (status, opened) => (status.Kind, opened))
             .Scan((Unread: unreadKeys?.Contains(Key) == true, Kind: Status.Kind), (last, next) => (NextUnread(last.Unread, last.Kind, next.Kind, next.opened), next.Kind))

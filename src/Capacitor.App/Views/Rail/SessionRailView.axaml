@@ -77,12 +77,12 @@
         <Style Selector="Button.railRow.lifted">
             <Setter Property="Opacity" Value="0.4" />
         </Style>
-        <!-- One container owns the work item row's hover and selected fill, so moving between the
-             chevron, title and + button never flickers the row or stacks overlapping pill states. -->
+        <!-- Transparent row container for split work item controls: tracks pointer/keyboard presence
+             so the trailing + action can appear beside (never on top of) the title button without
+             painting a competing outer hover pill. -->
         <Style Selector="Border.railWorkItemHead">
             <Setter Property="views:FocusVisibleWithin.IsEnabled" Value="True" />
-            <Setter Property="CornerRadius" Value="6" />
-            <Setter Property="MinHeight" Value="30" />
+            <Setter Property="MinHeight" Value="28" />
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="Margin" Value="0" />
             <Setter Property="Transitions">
@@ -91,31 +91,25 @@
                 </Transitions>
             </Setter>
         </Style>
-        <Style Selector=":is(TopLevel).modern Border.railWorkItemHead">
-            <Setter Property="CornerRadius" Value="8" />
-        </Style>
         <Style Selector="Border.railGroup.workItem.expanded Border.railWorkItemHead">
             <Setter Property="Margin" Value="0,0,0,2" />
         </Style>
-        <Style Selector="Border.railWorkItemHead:pointerover">
-            <Setter Property="Background" Value="{StaticResource KcapRowHoverBrush}" />
-        </Style>
-        <Style Selector="Border.railWorkItemHead.selected, Border.railWorkItemHead.selected:pointerover">
-            <Setter Property="Background" Value="{StaticResource KcapRowActiveBrush}" />
-        </Style>
-        <!-- Inline buttons nested inside a work item row (chevron and +): 22x22 inset 4px from all
-             outer edges of the 30px row with a concentric 4px radius (8 - 4 = 4 in Modern). -->
+        <!-- Split icon buttons beside a work item title (disclosure chevron and +): sibling controls
+             matching section actions so only the control under the pointer highlights. -->
         <Style Selector="Button.railInlineIcon">
-            <Setter Property="Width" Value="22" />
-            <Setter Property="Height" Value="22" />
-            <Setter Property="MinWidth" Value="22" />
-            <Setter Property="MinHeight" Value="22" />
+            <Setter Property="Width" Value="26" />
+            <Setter Property="Height" Value="26" />
+            <Setter Property="MinWidth" Value="26" />
+            <Setter Property="MinHeight" Value="26" />
             <Setter Property="Padding" Value="0" />
             <Setter Property="BorderThickness" Value="0" />
-            <Setter Property="CornerRadius" Value="4" />
+            <Setter Property="CornerRadius" Value="6" />
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="HorizontalContentAlignment" Value="Center" />
             <Setter Property="VerticalContentAlignment" Value="Center" />
+        </Style>
+        <Style Selector=":is(TopLevel).modern Button.railInlineIcon">
+            <Setter Property="CornerRadius" Value="7" />
         </Style>
         <Style Selector="Button.railInlineIcon /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="Background" Value="Transparent" />
@@ -141,14 +135,35 @@
         <Style Selector="Border.railWorkItemHead Button.railStartSession">
             <Setter Property="Opacity" Value="0" />
         </Style>
-        <Style Selector="Border.railWorkItemHead:pointerover Button.railStartSession,
-                         Border.railWorkItemHead.focusVisibleWithin Button.railStartSession,
+        <Style Selector="Border.railWorkItemHead.renaming Button.railStartSession">
+            <Setter Property="Opacity" Value="0" />
+            <Setter Property="IsHitTestVisible" Value="False" />
+        </Style>
+        <Style Selector="Border.railWorkItemHead:not(.renaming):pointerover Button.railStartSession,
+                         Border.railWorkItemHead:not(.renaming).focusVisibleWithin Button.railStartSession,
                          Button.railStartSession:focus-visible">
             <Setter Property="Opacity" Value="1" />
         </Style>
-        <Style Selector="Border.railWorkItemHead.canLaunch:pointerover TextBlock.railWorkItemLive,
-                         Border.railWorkItemHead.canLaunch.focusVisibleWithin TextBlock.railWorkItemLive">
-            <Setter Property="Opacity" Value="0" />
+        <Style Selector="Button.railWorkItemHeader">
+            <Setter Property="Padding" Value="0,0,8,0" />
+        </Style>
+        <Style Selector="Button.railWorkItemHeader.hasSessions">
+            <Setter Property="Padding" Value="5,0,8,0" />
+        </Style>
+        <Style Selector="Button.railWorkItemHeader views|AppIcon.railWorkItemIcon">
+            <Setter Property="Foreground" Value="{StaticResource KcapFaintBrush}" />
+        </Style>
+        <Style Selector="Button.railWorkItemHeader:pointerover views|AppIcon.railWorkItemIcon,
+                         Button.railWorkItemHeader:pressed views|AppIcon.railWorkItemIcon,
+                         Button.railWorkItemHeader.selected views|AppIcon.railWorkItemIcon,
+                         Button.railWorkItemHeader:focus-visible views|AppIcon.railWorkItemIcon">
+            <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
+        </Style>
+        <Style Selector="Border.railWorkItemHead TextBox.railWorkItemRename">
+            <Setter Property="Margin" Value="34,0,8,0" />
+        </Style>
+        <Style Selector="Border.railWorkItemHead.hasSessions TextBox.railWorkItemRename">
+            <Setter Property="Margin" Value="5,0,8,0" />
         </Style>
         <!-- A rename reads as the title itself turning editable: no box, no buttons. -->
         <Style Selector="TextBox.railRename">
@@ -172,6 +187,10 @@
         <Style Selector="TextBlock.rowTitle">
             <Setter Property="Foreground" Value="{StaticResource KcapMutedBrush}" />
         </Style>
+        <Style Selector="Button.railRow.live TextBlock.rowTitle">
+            <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
+            <Setter Property="FontWeight" Value="Medium" />
+        </Style>
         <Style Selector="Button.railRow:pointerover TextBlock.rowTitle,
                          Border.railSession:pointerover TextBlock.rowTitle,
                          Button.railRow.selected TextBlock.rowTitle">
@@ -180,6 +199,14 @@
         <Style Selector="Button.railRow.unread TextBlock.rowTitle">
             <Setter Property="FontWeight" Value="SemiBold" />
             <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
+        </Style>
+        <Style Selector="Button.railRow:not(.live) Border.vendorMark">
+            <Setter Property="Opacity" Value="0.45" />
+        </Style>
+        <Style Selector="Button.railRow:not(.live):pointerover Border.vendorMark,
+                         Border.railSession:pointerover Button.railRow:not(.live) Border.vendorMark,
+                         Button.railRow:not(.live).selected Border.vendorMark">
+            <Setter Property="Opacity" Value="1" />
         </Style>
         <Style Selector="TextBlock.railMeta">
             <Setter Property="FontSize" Value="11" />
@@ -585,23 +612,6 @@
                          Button.railRow.marked.menuOpen /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
         </Style>
-        <!-- Declared after Button.railRow / Button.selected so Border.railWorkItemHead stays the
-             sole background owner for work item rows and never double-paints with the button. -->
-        <Style Selector="Button.railWorkItemHeader, Button.railWorkItemHeader.selected">
-            <Setter Property="MinHeight" Value="30" />
-            <Setter Property="Background" Value="Transparent" />
-        </Style>
-        <Style Selector="Button.railWorkItemHeader /template/ ContentPresenter#PART_ContentPresenter,
-                         Button.railWorkItemHeader:pointerover /template/ ContentPresenter#PART_ContentPresenter,
-                         Button.railWorkItemHeader:pressed /template/ ContentPresenter#PART_ContentPresenter,
-                         Button.railWorkItemHeader.selected /template/ ContentPresenter#PART_ContentPresenter,
-                         Button.railWorkItemHeader.selected:pointerover /template/ ContentPresenter#PART_ContentPresenter,
-                         Button.railWorkItemHeader.selected:pressed /template/ ContentPresenter#PART_ContentPresenter">
-            <Setter Property="Background" Value="Transparent" />
-        </Style>
-        <Style Selector="Button.railWorkItemHeader.menuOpen:not(.selected) /template/ ContentPresenter#PART_ContentPresenter">
-            <Setter Property="Background" Value="{StaticResource KcapRowHoverBrush}" />
-        </Style>
         <Style Selector="Button.railPr">
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="BorderThickness" Value="0" />
@@ -671,20 +681,61 @@
         </Style>
     </UserControl.Styles>
     <UserControl.Resources>
+        <DataTemplate x:Key="SessionRowTipTemplate" x:DataType="vm:RailSessionViewModel">
+            <StackPanel Spacing="10" MaxWidth="320">
+                <!-- The row trims its title; the tip carries it whole. -->
+                <TextBlock x:Name="SessionTitleTip" Text="{Binding Primary}" TextWrapping="Wrap"
+                           IsVisible="{Binding HasTitle}" />
+                <views:AgentStatusTip DataContext="{Binding Status}" />
+                <StackPanel Spacing="1" IsVisible="{Binding MachineBadge, Converter={x:Static ObjectConverters.IsNotNull}}">
+                    <TextBlock Text="{Binding MachineBadge}" TextWrapping="Wrap" />
+                    <TextBlock Text="Machine · remote daemon" Classes="kcapTipCaption" />
+                </StackPanel>
+                <StackPanel Spacing="1" IsVisible="{Binding CheckoutPath, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                    <TextBlock Text="{Binding CheckoutPath}" TextWrapping="Wrap" />
+                    <TextBlock Text="Checkout" Classes="kcapTipCaption" />
+                </StackPanel>
+                <TextBlock Text="{Binding LaneNote}" TextWrapping="Wrap"
+                           IsVisible="{Binding LaneNote, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+            </StackPanel>
+        </DataTemplate>
+        <DataTemplate x:Key="SessionRenameTemplate" x:DataType="vm:SessionTitleEditorViewModel">
+            <views:InlineRenameBox x:Name="RailSessionRename" Classes="railRename"
+                                   Text="{Binding Draft}" IsReadOnly="{Binding IsSaving}"
+                                   MaxLength="120" AutomationProperties.Name="{Binding InputName}" />
+        </DataTemplate>
+        <DataTemplate x:Key="WorkItemRenameTemplate" x:DataType="vm:SessionTitleEditorViewModel">
+            <views:InlineRenameBox x:Name="RailWorkItemRename" Classes="railRename railWorkItemRename"
+                                   VerticalAlignment="Center" FontWeight="Medium"
+                                   Text="{Binding Draft}" IsReadOnly="{Binding IsSaving}"
+                                   MaxLength="120" AutomationProperties.Name="{Binding InputName}" />
+        </DataTemplate>
         <DataTemplate x:Key="RailGroupTemplate" x:DataType="vm:RailGroupViewModel">
             <Border Classes="railGroup" Classes.workItem="{Binding IsWorkItem}" Classes.expanded="{Binding IsExpanded}">
                 <StackPanel>
                     <Border Classes="railWorkItemHead"
-                            Classes.selected="{Binding IsSelected}"
-                            Classes.canLaunch="{Binding $parent[rail:SessionRailView].((vm:MainWindowViewModel)DataContext).Home.NextWork.ServesLaunches, FallbackValue=False}"
+                            Classes.hasSessions="{Binding HasSessions}"
+                            Classes.renaming="{Binding TitleEditor, Converter={x:Static ObjectConverters.IsNotNull}}"
                             IsVisible="{Binding IsWorkItem}">
-                        <Grid ColumnDefinitions="30,*,Auto">
-                            <Button x:Name="RailWorkItemHeader" Grid.ColumnSpan="3" Classes="railRow railWorkItemHeader" Classes.selected="{Binding IsSelected}"
+                        <Grid ColumnDefinitions="Auto,*,Auto">
+                            <Button x:Name="RailWorkItemToggle" Grid.Column="0" Classes="railInlineIcon" Command="{Binding ToggleCommand}"
+                                    HorizontalAlignment="Left" VerticalAlignment="Center" Margin="1,0,2,0"
+                                    IsVisible="{Binding HasSessions}"
+                                    AutomationProperties.Name="{Binding ToggleAccessibleName}">
+                                <views:FoldChevron Size="12" Classes="chevron" IsOpen="{Binding IsExpanded}"
+                                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Button>
+                            <Button x:Name="RailWorkItemHeader" Grid.Column="1" Classes="railRow railWorkItemHeader"
+                                    Classes.selected="{Binding IsSelected}" Classes.hasSessions="{Binding HasSessions}"
                                     Command="{Binding $parent[rail:SessionRailView].((vm:MainWindowViewModel)DataContext).OpenWorkItemCommand, FallbackValue={x:Null}}"
                                     CommandParameter="{Binding WorkItemId}"
                                     HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"
-                                    Padding="0" ToolTip.Tip="{Binding Tooltip}" AutomationProperties.Name="{Binding Label}">
-                                <Grid ColumnDefinitions="30,*,Auto">
+                                    ToolTip.Tip="{Binding Tooltip}" AutomationProperties.Name="{Binding Label}">
+                                <Grid ColumnDefinitions="Auto,*,Auto">
+                                    <Border Grid.Column="0" Width="28" Margin="0,0,6,0" IsVisible="{Binding !HasSessions}">
+                                        <views:AppIcon Kind="Folder" Size="13" Classes="railWorkItemIcon"
+                                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                    </Border>
                                     <DockPanel Grid.Column="1" HorizontalAlignment="Left"
                                                Classes.renaming="{Binding TitleEditor, Converter={x:Static ObjectConverters.IsNotNull}}">
                                         <TextBlock x:Name="RailWorkItemTitle" FontSize="{StaticResource KcapFontSizeBody}" FontWeight="Medium"
@@ -692,34 +743,24 @@
                                                    TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
                                                    Text="{Binding Label}" />
                                     </DockPanel>
-                                    <Border Grid.Column="2" Width="{Binding #WorkItemTrailing.Bounds.Width}" Margin="4,0,4,0" />
+                                    <TextBlock Grid.Column="2" Classes="railMeta railWorkItemLive" Text="{Binding LiveText}"
+                                               Foreground="{StaticResource KcapFaintBrush}"
+                                               HorizontalAlignment="Right" VerticalAlignment="Center" Margin="6,0,0,0" IsHitTestVisible="False"
+                                               IsVisible="{Binding LiveText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
                                 </Grid>
                             </Button>
-                            <Button x:Name="RailWorkItemToggle" Grid.Column="0" Classes="railInlineIcon" Command="{Binding ToggleCommand}"
-                                    HorizontalAlignment="Left" VerticalAlignment="Center" Margin="4,0,0,0"
-                                    IsVisible="{Binding HasSessions}"
-                                    AutomationProperties.Name="{Binding ToggleAccessibleName}">
-                                <views:FoldChevron Size="12" Classes="chevron" IsOpen="{Binding IsExpanded}"
-                                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            <ContentControl Grid.Column="1" Content="{Binding TitleEditor}"
+                                            ContentTemplate="{StaticResource WorkItemRenameTemplate}"
+                                            VerticalAlignment="Center"
+                                            IsVisible="{Binding TitleEditor, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                            <Button x:Name="RailWorkItemStartSession" Grid.Column="2" Classes="railInlineIcon railStartSession"
+                                    HorizontalAlignment="Right" VerticalAlignment="Center" Margin="2,0,0,0"
+                                    Command="{Binding $parent[rail:SessionRailView].((vm:MainWindowViewModel)DataContext).StartInWorkItemCommand}"
+                                    CommandParameter="{Binding}"
+                                    IsVisible="{Binding $parent[rail:SessionRailView].((vm:MainWindowViewModel)DataContext).Home.NextWork.ServesLaunches, FallbackValue=False}"
+                                    ToolTip.Tip="New session in this work item" AutomationProperties.Name="New session in this work item">
+                                <views:AppIcon Kind="Plus" Size="14" />
                             </Button>
-                            <views:InlineRenameBox x:Name="RailWorkItemRename" Grid.Column="1" Classes="railRename" Margin="0,0,4,0" VerticalAlignment="Center"
-                                                   FontWeight="Medium"
-                                                   DataContext="{Binding TitleEditor}" Text="{Binding Draft}" IsReadOnly="{Binding IsSaving}"
-                                                   MaxLength="120" AutomationProperties.Name="{Binding InputName}"
-                                                   IsVisible="{Binding $self.DataContext, Converter={x:Static ObjectConverters.IsNotNull}}" />
-                            <Panel x:Name="WorkItemTrailing" Grid.Column="2" Margin="0,0,4,0" VerticalAlignment="Center">
-                                <TextBlock Classes="railMeta railWorkItemLive" Text="{Binding LiveText}" Foreground="{StaticResource KcapFaintBrush}"
-                                           HorizontalAlignment="Right" VerticalAlignment="Center" Margin="4,0,4,0" IsHitTestVisible="False"
-                                           IsVisible="{Binding LiveText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-                                <Button x:Name="RailWorkItemStartSession" Classes="railInlineIcon railStartSession"
-                                        HorizontalAlignment="Right" VerticalAlignment="Center"
-                                        Command="{Binding $parent[rail:SessionRailView].((vm:MainWindowViewModel)DataContext).StartInWorkItemCommand}"
-                                        CommandParameter="{Binding}"
-                                        IsVisible="{Binding $parent[rail:SessionRailView].((vm:MainWindowViewModel)DataContext).Home.NextWork.ServesLaunches, FallbackValue=False}"
-                                        ToolTip.Tip="New session in this work item" AutomationProperties.Name="New session in this work item">
-                                    <views:AppIcon Kind="Plus" Size="14" />
-                                </Button>
-                            </Panel>
                         </Grid>
                     </Border>
                     <Grid Classes="railSectionDivider" IsVisible="{Binding ShowsSectionDivider}" ColumnDefinitions="Auto,*">
@@ -750,8 +791,9 @@
                                        VerticalAlignment="Center" IsVisible="{Binding LiveText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
                         </Grid>
                     </Button>
-                    <views:FoldPanel IsOpen="{Binding IsExpanded}">
-                    <Border Classes="railGroupBody" Classes.nested="{Binding HasHeader}">
+                    <!-- Group expansion snaps rather than animating Height at 60fps across the whole rail. -->
+                    <views:FoldPanel IsOpen="{Binding IsExpanded}" Animates="False">
+                    <Border Classes="railGroupBody" Classes.nested="{Binding HasHeader}" IsVisible="{Binding HasSessions}">
                     <StackPanel>
                     <ItemsControl ItemsSource="{Binding Sessions}">
                         <ItemsControl.ItemTemplate>
@@ -760,26 +802,9 @@
                                     <Grid ColumnDefinitions="*,Auto">
                                     <Button Grid.ColumnSpan="2" Command="{Binding OpenCommand}" HorizontalAlignment="Stretch"
                                             HorizontalContentAlignment="Stretch" Padding="6,4,8,4" AttachedToVisualTree="OnSessionRowAttached"
+                                            ToolTip.Tip="{x:Static rail:SessionRailView.LazySessionTip}"
                                             AutomationProperties.Name="{Binding RowAccessibleName}"
-                                            Classes="railRow" Classes.selected="{Binding IsSelected}" Classes.marked="{Binding IsMarked}" Classes.unread="{Binding IsUnread}">
-                                        <ToolTip.Tip>
-                                            <StackPanel Spacing="10" MaxWidth="320">
-                                                <!-- The row trims its title; the tip carries it whole. -->
-                                                <TextBlock x:Name="SessionTitleTip" Text="{Binding Primary}" TextWrapping="Wrap"
-                                                           IsVisible="{Binding HasTitle}" />
-                                                <views:AgentStatusTip DataContext="{Binding Status}" />
-                                                <StackPanel Spacing="1" IsVisible="{Binding MachineBadge, Converter={x:Static ObjectConverters.IsNotNull}}">
-                                                    <TextBlock Text="{Binding MachineBadge}" TextWrapping="Wrap" />
-                                                    <TextBlock Text="Machine · remote daemon" Classes="kcapTipCaption" />
-                                                </StackPanel>
-                                                <StackPanel Spacing="1" IsVisible="{Binding CheckoutPath, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
-                                                    <TextBlock Text="{Binding CheckoutPath}" TextWrapping="Wrap" />
-                                                    <TextBlock Text="Checkout" Classes="kcapTipCaption" />
-                                                </StackPanel>
-                                                <TextBlock Text="{Binding LaneNote}" TextWrapping="Wrap"
-                                                           IsVisible="{Binding LaneNote, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-                                            </StackPanel>
-                                        </ToolTip.Tip>
+                                            Classes="railRow" Classes.live="{Binding IsLive}" Classes.selected="{Binding IsSelected}" Classes.marked="{Binding IsMarked}" Classes.unread="{Binding IsUnread}">
                                         <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto" RowSpacing="1">
                                             <!-- Fixed left-side marks: status replaces the vendor glyph while active, followed by owner/machine/wake-up so they align across rows regardless of age width. -->
                                             <StackPanel x:Name="RowLeading" Orientation="Horizontal" Height="20" VerticalAlignment="Top" Spacing="5" Margin="0,0,6,0">
@@ -843,9 +868,8 @@
                                     <Grid Grid.Column="0" Grid.ColumnSpan="2" ColumnDefinitions="Auto,*" Margin="6,4,8,0" VerticalAlignment="Top"
                                           IsVisible="{Binding TitleEditor, Converter={x:Static ObjectConverters.IsNotNull}}">
                                         <Border Width="{Binding #RowLeading.Bounds.Width}" Margin="0,0,6,0" IsHitTestVisible="False" />
-                                        <views:InlineRenameBox x:Name="RailSessionRename" Grid.Column="1" Classes="railRename"
-                                                               DataContext="{Binding TitleEditor}" Text="{Binding Draft}" IsReadOnly="{Binding IsSaving}"
-                                                               MaxLength="120" AutomationProperties.Name="{Binding InputName}" />
+                                        <ContentControl Grid.Column="1" Content="{Binding TitleEditor}"
+                                                        ContentTemplate="{StaticResource SessionRenameTemplate}" />
                                     </Grid>
                                     </Grid>
                                 </Border>
@@ -901,7 +925,7 @@
                             </Grid>
                         </Button>
                         <Button x:Name="RailSearchButton" Grid.Column="1" Classes="kcapChip railAction" Width="34" Padding="0" HorizontalContentAlignment="Center"
-                                Command="{Binding OpenSearchCommand}" ToolTip.Tip="{x:Static views:ShortcutLabels.SearchTip}" AutomationProperties.Name="Search sessions">
+                                Command="{Binding OpenSearchCommand}" ToolTip.Tip="{x:Static views:ShortcutLabels.SearchTip}" AutomationProperties.Name="Search">
                             <views:AppIcon Kind="Search" Size="16" />
                         </Button>
                     </Grid>
@@ -1182,7 +1206,7 @@
                             <Button x:Name="RailWorkItemsFoldAllButton" Grid.Column="3" Classes="kcapGhost railSectionAction railFoldAll"
                                     DataContext="{Binding Rail}" x:DataType="vm:SessionRailViewModel"
                                     Classes.expanded="{Binding AnyWorkItemExpanded}" Command="{Binding ToggleAllWorkItemsExpandedCommand}"
-                                    IsEnabled="{Binding !!WorkItemGroups.Count, FallbackValue=False}">
+                                    IsEnabled="{Binding CanFoldWorkItems, FallbackValue=False}">
                                 <views:AppIcon Size="14" />
                             </Button>
                         </Grid>

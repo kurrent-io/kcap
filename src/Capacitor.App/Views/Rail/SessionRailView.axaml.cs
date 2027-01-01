@@ -3,6 +3,7 @@ using Avalonia;
 using Avalonia.Animation;
 using Avalonia.Controls;
 using Avalonia.Controls.Presenters;
+using Avalonia.Controls.Templates;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
@@ -17,6 +18,9 @@ namespace Capacitor.App.Views.Rail;
 /// The session rail. DataContext is the window's own MainWindowViewModel, inherited — this view
 /// never builds or assigns one.
 public partial class SessionRailView : UserControl, IRowDropSurface {
+    /// Sentinel tip placed on session rows so the rich tooltip tree is built only on the row the pointer pauses over.
+    public static readonly object LazySessionTip = new();
+
     public SessionRailView() {
         InitializeComponent();
         KeyboardDismissible(RailProjectButton);
@@ -27,6 +31,7 @@ public partial class SessionRailView : UserControl, IRowDropSurface {
         KeyboardDismissible(RailFilterButton);
         RailKeyboard.Attach(RailGroups, RailWorkItemGroups, RailSessionGroups);
         RailGroups.AddHandler(PointerPressedEvent, OnRowsPointerPressed, RoutingStrategies.Tunnel);
+        RailGroups.AddHandler(ToolTip.ToolTipOpeningEvent, OnSessionToolTipOpening);
         _ = new RowMenu(RailGroups, "railRow", row => (row, RailModel) switch {
             (RailSessionViewModel session, { } rail) => rail.MenuFor(session),
             (RailGroupViewModel group, { } rail) => rail.MenuFor(group),
@@ -129,6 +134,14 @@ public partial class SessionRailView : UserControl, IRowDropSurface {
     void OnSessionRowAttached(object? sender, VisualTreeAttachmentEventArgs e) {
         if (sender is Button { DataContext: RailSessionViewModel row } button && RailModel?.TakeArrival(row.Key) == true)
             _ = Motion.Arrive.RunAsync(button, CancellationToken.None, (OpacityProperty, 0d, 1d));
+    }
+
+    void OnSessionToolTipOpening(object? sender, CancelRoutedEventArgs e) {
+        if (e.Source is not Control source) return;
+        if (RowButtonOf(source) is not { DataContext: RailSessionViewModel row } button) return;
+        if (!ReferenceEquals(ToolTip.GetTip(button), LazySessionTip)) return;
+        if (Resources["SessionRowTipTemplate"] is IDataTemplate template && template.Build(row) is { } tip)
+            ToolTip.SetTip(button, tip);
     }
 
     static Button? RowButtonOf(object? source) =>
