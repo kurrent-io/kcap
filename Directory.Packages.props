@@ -48,7 +48,7 @@
     <PackageVersion Include="TUnit" Version="1.95.10" />
     <PackageVersion Include="TUnit.Core" Version="1.95.10" />
     <PackageVersion Include="Velopack" Version="1.2.161" />
-    <PackageVersion Include="WireMock.Net" Version="2.38.0" />
+    <PackageVersion Include="WireMock.Net" Version="2.39.0" />
     <PackageVersion Include="XTerm.NET" Version="3.0.7" />
   </ItemGroup>
 </Project>
