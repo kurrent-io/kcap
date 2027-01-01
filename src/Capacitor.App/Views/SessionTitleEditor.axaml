@@ -26,7 +26,7 @@
             <Setter Property="Margin" Value="-6,-2" />
         </Style>
         <Style Selector="Border#TitleFrame.renamable:pointerover">
-            <Setter Property="Background" Value="{StaticResource KcapRowHoverBrush}" />
+            <Setter Property="Background" Value="{StaticResource KcapControlHoverBrush}" />
         </Style>
         <Style Selector=":is(TopLevel).modern Button.titleAction">
             <Setter Property="CornerRadius" Value="8" />
