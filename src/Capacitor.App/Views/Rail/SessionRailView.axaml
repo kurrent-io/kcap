@@ -415,9 +415,13 @@
                                                         <ContentControl HorizontalAlignment="Center" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw"
                                                                         Content="{Binding Vendor, Converter={x:Static views:VendorGlyphConverter.Instance}, ConverterParameter=12}" />
                                                     </Border>
-                                                    <views:AppIcon x:Name="SessionMachineMark" Kind="Cable" Size="12" Margin="0,0,5,0" Foreground="{StaticResource KcapMutedBrush}"
-                                                                   VerticalAlignment="Center" IsVisible="{Binding MachineTip, Converter={x:Static ObjectConverters.IsNotNull}}"
-                                                                   ToolTip.Tip="{Binding MachineTip}" AutomationProperties.Name="{Binding MachineTip}" />
+                                                    <!-- An icon takes no pointer, so the transparent border around it opens the tip. -->
+                                                    <Border x:Name="SessionMachineMark" Background="Transparent" Margin="0,0,5,0" VerticalAlignment="Center"
+                                                            IsVisible="{Binding MachineTip, Converter={x:Static ObjectConverters.IsNotNull}}"
+                                                            ToolTip.Tip="{Binding MachineTip}" AutomationProperties.Name="{Binding MachineTip}"
+                                                            AutomationProperties.AccessibilityView="Content">
+                                                        <views:AppIcon Kind="Cable" Size="12" Foreground="{StaticResource KcapMutedBrush}" />
+                                                    </Border>
                                                     <TextBlock Text="{Binding Meta}" FontSize="12" Foreground="{StaticResource KcapMutedBrush}"
                                                                TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                                                 </DockPanel>
@@ -425,9 +429,11 @@
                                             </views:RailStatusLinePanel>
                                             <StackPanel Grid.Column="2" Grid.RowSpan="2" Orientation="Horizontal" Spacing="8" Margin="8,2,0,0" VerticalAlignment="Top">
                                                 <!-- A pending wake-up: muted, since it is neither an outcome nor running work. -->
-                                                <views:AppIcon x:Name="SessionWakeUpBell" Kind="Bell" Size="12" Foreground="{StaticResource KcapMutedBrush}"
-                                                               VerticalAlignment="Center" IsVisible="{Binding HasWakeUp}"
-                                                               ToolTip.Tip="{Binding WakeUpTip}" AutomationProperties.Name="{Binding WakeUpTip}" />
+                                                <Border x:Name="SessionWakeUpBell" Background="Transparent" VerticalAlignment="Center" IsVisible="{Binding HasWakeUp}"
+                                                        ToolTip.Tip="{Binding WakeUpTip}" AutomationProperties.Name="{Binding WakeUpTip}"
+                                                        AutomationProperties.AccessibilityView="Content">
+                                                    <views:AppIcon Kind="Bell" Size="12" Foreground="{StaticResource KcapMutedBrush}" />
+                                                </Border>
                                                 <views:OwnerAvatar VerticalAlignment="Center" Initials="{Binding OwnerInitials}" Url="{Binding OwnerAvatarUrl}"
                                                                    IsVisible="{Binding ShowsOwner}" ToolTip.Tip="{Binding OwnerTooltip}"
                                                                    AutomationProperties.Name="{Binding OwnerName}" AutomationProperties.AccessibilityView="Content" />

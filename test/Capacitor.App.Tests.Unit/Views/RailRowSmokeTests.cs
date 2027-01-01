@@ -80,11 +80,14 @@ public class RailRowSmokeTests {
         try {
             window.Show();
             AppearanceScope.Pump(window);
-            var mark = window.GetVisualDescendants().OfType<AppIcon>().Where(icon => icon is { Name: "SessionMachineMark", IsEffectivelyVisible: true }).ToList();
+            var mark = window.GetVisualDescendants().OfType<Border>().Where(border => border is { Name: "SessionMachineMark", IsEffectivelyVisible: true }).ToList();
 
-            await Assert.That(mark.Select(icon => ((RailSessionViewModel)icon.DataContext!).Primary)).IsEquivalentTo(["There"]);
+            await Assert.That(mark.Select(border => ((RailSessionViewModel)border.DataContext!).Primary)).IsEquivalentTo(["There"]);
             await Assert.That(ToolTip.GetTip(mark[0]) as string).Contains("studio");
             await Assert.That(AutomationProperties.GetName(mark[0])).Contains("studio");
+            window.MouseMove(mark[0].TranslatePoint(new Point(6, 6), window)!.Value);
+            AppearanceScope.Pump(window);
+            await Assert.That(mark[0].IsPointerOver).IsTrue().Because("the tip opens only for an element the pointer reaches");
         } finally { window.Close(); }
     });
 }
