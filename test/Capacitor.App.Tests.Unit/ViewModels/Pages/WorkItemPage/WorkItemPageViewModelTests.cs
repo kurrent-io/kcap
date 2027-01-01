@@ -99,6 +99,21 @@ public class WorkItemPageViewModelTests {
             .IsEquivalentTo([("WI-1", (string?)null), ("PR#12", "Card form")], CollectionOrdering.Matching);
     });
 
+    /// An opened loose end stays open when the page is read again.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task An_opened_loose_end_stays_open_when_the_page_is_read_again() => AvaloniaSession.WithImmediateRxScheduler(async () => {
+        var api = new FakeWorkItemPageApi { LooseEnds = [new() { LooseEndId = "l1", Text = "remove the copy" }, new() { LooseEndId = "l2", Text = "rename the page" }] };
+        using var directory = new FakeAgentDirectory();
+        using var page = Page(api, directory);
+        IEnumerable<bool> Opened() => ((WorkItemPageLooseEndsGroup)page.LooseEnds!).LooseEnds.Select(looseEnd => looseEnd.IsExpanded);
+
+        await ((WorkItemPageLooseEndsGroup)page.LooseEnds!).LooseEnds[1].ToggleCommand.Execute();
+        await page.ComposeCommand.Execute(WorkStatus.Open);
+
+        await Assert.That(Opened()).IsEquivalentTo([false, true], CollectionOrdering.Matching);
+    });
+
     /// A long list of resources shows a few until it is expanded, what is still open first, and stays expanded when the
     /// page is read again.
     [Test]

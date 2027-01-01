@@ -74,7 +74,7 @@ public sealed partial class WorkItemPageViewModel {
             status => status,
             status => new WorkItemPageStatusGroup(status: status, parts: new([.. parts.Where(part => part.Status == status)]), page: this));
         var looseEndsGroup = new WorkItemPageLooseEndsGroup(
-            looseEnds: new([.. read.LooseEnds.Select(looseEnd => new WorkItemPageLooseEnd(looseEnd.LooseEndId, looseEnd.Text))]),
+            looseEnds: CreateLooseEnds(read),
             page: this);
         var otherSessionsGroup = new WorkItemPageOtherSessionsGroup(sessions: CreateSessions(read, WorkItemId), page: this);
 
@@ -88,6 +88,14 @@ public sealed partial class WorkItemPageViewModel {
         StatusGroups = new([.. Groups.Where(group => group is WorkItemPageStatusGroup)]);
         LooseEnds = looseEndsGroup.Count > 0 ? looseEndsGroup : null;
         OtherSessions = otherSessionsGroup.Count > 0 ? otherSessionsGroup : null;
+    }
+
+    // A loose end that reads the same keeps its row, so an opened one stays open.
+    ReadOnlyCollection<WorkItemPageLooseEnd> CreateLooseEnds(WorkItemPartsDto read) {
+        var shown = (LooseEnds as WorkItemPageLooseEndsGroup)?.LooseEnds ?? ReadOnlyCollection<WorkItemPageLooseEnd>.Empty;
+        return new([.. read.LooseEnds.Select(looseEnd =>
+            shown.FirstOrDefault(row => row.LooseEndId == looseEnd.LooseEndId && row.Text == looseEnd.Text)
+            ?? new WorkItemPageLooseEnd(looseEnd.LooseEndId, looseEnd.Text))]);
     }
 
     List<WorkItemPagePart> CreateParts(WorkItemPartsDto read) =>
