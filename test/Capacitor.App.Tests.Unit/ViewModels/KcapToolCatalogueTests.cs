@@ -1,4 +1,6 @@
 using Capacitor.App.ViewModels;
+using Capacitor.Cli.Core.Mcp;
+using Capacitor.Telemetry.Catalog;
 
 namespace Capacitor.App.Tests.Unit.ViewModels;
 
@@ -35,7 +37,7 @@ public class KcapToolCatalogueTests {
     [Arguments("mcp__claude_ai_kcap-plans__declare_plan_document")]
     [Arguments("mcp__plugin_acme_acme__publish_artefact")]
     [Arguments("mcp__kcapfoo__save_memory")]
-    [Arguments("kcap_unknown_save_memory")]
+    [Arguments("kcap_unknown_no_such_tool")]
     [Arguments("kcap_")]
     [Arguments("kcap_plans")]
     [Arguments("xdeclare_plan_document")]
@@ -77,6 +79,46 @@ public class KcapToolCatalogueTests {
         await Assert.That(entry.Label).IsEqualTo(label);
         await Assert.That(entry.DetailKey).IsEqualTo(detailKey);
         await Assert.That(entry.Card).IsEqualTo(card);
+    }
+
+    /// A recording can hold any server name kcap or the user gave, and the row must not depend on which.
+    [Test]
+    [Arguments("kcap")]
+    [Arguments("kcap-work")]
+    [Arguments("kcap-knowledge")]
+    [Arguments("kcap-sharing")]
+    public async Task A_tool_reads_the_same_on_any_kcap_server(string server) {
+        foreach (var toolset in KcapMcpToolsets.Names)
+        foreach (var tool in McpServerTools.ByServer[$"kcap-{toolset}"]) {
+            var own = KcapToolCatalogue.Match($"mcp__plugin_kcap_kcap-{toolset}__{tool}");
+            await Assert.That(own).IsNotNull();
+            await Assert.That(KcapToolCatalogue.Match($"mcp__plugin_kcap_{server}__{tool}")).IsEqualTo(own).Because($"{tool} of {toolset}");
+            await Assert.That(KcapToolCatalogue.ForeignServer($"mcp__plugin_kcap_{server}__{tool}")).IsNull();
+        }
+        await Assert.That(KcapToolCatalogue.Match("kcap_work_update_plan_task")).IsEqualTo(KcapToolCatalogue.Match("kcap_plans_update_plan_task"));
+    }
+
+    [Test]
+    [Arguments("kcap-pages", "retired_tool", ToolCategory.Artefact)]
+    [Arguments("kcap-artefacts", "retired_tool", ToolCategory.Artefact)]
+    [Arguments("kcap-artefacts", "publish_artefact", ToolCategory.Artefact)]
+    [Arguments("kcap-sharing", "retired_tool", ToolCategory.Sharing)]
+    [Arguments("kcap-knowledge", "retired_tool", ToolCategory.Memory)]
+    [Arguments("kcap-workitems", "retract_work_relation", ToolCategory.Work)]
+    [Arguments("kcap-review", "retired_tool", ToolCategory.Session)]
+    public async Task A_retired_tool_keeps_the_category_of_the_server_it_was_recorded_on(string server, string tool, ToolCategory category) =>
+        await Assert.That(KcapToolCatalogue.Match($"mcp__{server}__{tool}")!.Category).IsEqualTo(category);
+
+    /// The judge has tools of its own under names the toolsets use too.
+    [Test]
+    [Arguments("mcp__kcap-judge__get_transcript")]
+    [Arguments("mcp__plugin_kcap_kcap-judge__list_turns")]
+    [Arguments("mcp__kcap-flow-result__submit_review_result")]
+    [Arguments("mcp__kcap__retired_tool")]
+    [Arguments("mcp__my-kcap__get_plan")]
+    public async Task A_call_to_no_toolset_is_not_claimed(string name) {
+        await Assert.That(KcapToolCatalogue.Match(name)).IsNull();
+        await Assert.That(KcapToolCatalogue.ForeignServer(name)).IsNotNull();
     }
 
     /// A kcap tool the catalogue does not list still reads as ours: category from the server

@@ -1012,7 +1012,7 @@ sealed class McpWorkItemsServer(ConfigRoot config, ProfileContext profiles, Toke
             new("object", new() {
                 ["repo_hash"] = new("string", "Repository to rank for. Defaults to the repository this server runs in."),
                 ["limit"]     = new("integer", "How many rows to return. Default 5, max 20.")
-            }, []), McpToolAnnotations.Read),
+            }, []), McpToolAnnotations.Additive),
 
         new("declare_loose_end",
             "Record a loose end — a concrete piece of work this session leaves unfinished (a missing test, "

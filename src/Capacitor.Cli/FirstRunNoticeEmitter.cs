@@ -30,8 +30,8 @@ static class FirstRunNoticeEmitter {
 
     // The tour reads through these two MCP servers; setup's Next-steps box gates on the same pair.
     static bool ToursAreReachable(HarnessId harness, HarnessRegistry harnesses) =>
-        McpServerNudgeAvailability.IsRegisteredFor(harness, harnesses, "kcap-sessions")
-     && McpServerNudgeAvailability.IsRegisteredFor(harness, harnesses, "kcap-analytics");
+        McpServerNudgeAvailability.IsRegisteredFor(harness, harnesses, "sessions")
+     && McpServerNudgeAvailability.IsRegisteredFor(harness, harnesses, "analytics");
 
     internal static string Build(bool offerTour) {
         const string notice =

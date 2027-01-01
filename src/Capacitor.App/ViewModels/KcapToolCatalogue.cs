@@ -1,4 +1,6 @@
 using System.Collections.Frozen;
+using Capacitor.Cli.Core.Mcp;
+using Capacitor.Telemetry.Catalog;
 
 namespace Capacitor.App.ViewModels;
 
@@ -117,7 +119,8 @@ public static class KcapToolCatalogue {
     static readonly FrozenDictionary<string, KcapToolEntry> ByTool =
         Entries.ToFrozenDictionary(e => e.Tool, StringComparer.Ordinal);
 
-    /// Category per kcap server, for a kcap tool the table does not list.
+    /// Category per toolset, by the server name a recording gives it on its own, for a kcap tool the table does not list.
+    /// A recording can hold tools no toolset has any more, and there the server is all there is to go by.
     static readonly FrozenDictionary<string, ToolCategory> ServerCategories = new Dictionary<string, ToolCategory>(StringComparer.Ordinal) {
         ["kcap-pages"]     = ToolCategory.Artefact,
         ["kcap-artefacts"] = ToolCategory.Artefact,
@@ -134,14 +137,27 @@ public static class KcapToolCatalogue {
         ["kcap-pass"]      = ToolCategory.Work,
     }.ToFrozenDictionary(StringComparer.Ordinal);
 
+    /// The same category by tool, for a server that has several toolsets. Not table entries, because a bare name there is
+    /// claimed as kcap's.
+    static readonly FrozenDictionary<string, ToolCategory> ToolsetCategories = McpServerTools.ByServer
+        .Where(s => ServerCategories.ContainsKey(s.Key))
+        .SelectMany(s => s.Value, (s, tool) => (Tool: tool, Category: ServerCategories[s.Key]))
+        .ToFrozenDictionary(t => t.Tool, t => t.Category, StringComparer.Ordinal);
+
     public static KcapToolEntry? Match(string? toolName) {
         if (string.IsNullOrEmpty(toolName)) return null;
         var (server, tool) = Split(toolName);
-        if (server is not null && !ServerCategories.ContainsKey(server)) return null;
-        if (ByTool.TryGetValue(tool, out var entry)) return entry;
-        if (server is not null && ServerCategories.TryGetValue(server, out var category))
-            return new KcapToolEntry(tool, category, Humanise(tool), null);
-        return null;
+        if (server is null) return ByTool.GetValueOrDefault(tool);
+        if (CategoryOf(server, tool) is not { } category) return null;
+        return ByTool.GetValueOrDefault(tool) ?? new KcapToolEntry(tool, category, Humanise(tool), null);
+    }
+
+    /// Null unless the call is one of kcap's: a server's name says it is kcap's, and the tool which toolset it is from.
+    static ToolCategory? CategoryOf(string server, string tool) {
+        if (!KcapMcpServers.HasToolsets(server)) return null;
+        if (ToolsetCategories.TryGetValue(tool, out var category)) return category;
+        if (ServerCategories.TryGetValue(server, out category)) return category;
+        return ByTool.GetValueOrDefault(tool)?.Category;
     }
 
     /// "Linear · create issue" for a prefixed name from another server; null for anything else.
@@ -198,7 +214,8 @@ public static class KcapToolCatalogue {
             var underscore = piRest.IndexOf('_');
             if (underscore > 0 && underscore < piRest.Length - 1) {
                 var piServer = "kcap-" + piRest[..underscore];
-                if (ServerCategories.ContainsKey(piServer)) return (piServer, piRest[(underscore + 1)..]);
+                var piTool   = piRest[(underscore + 1)..];
+                if (CategoryOf(piServer, piTool) is not null) return (piServer, piTool);
             }
         }
         if (!name.StartsWith(McpPrefix, StringComparison.Ordinal)) return (null, name);
@@ -214,7 +231,7 @@ public static class KcapToolCatalogue {
     public static string? ForeignServer(string? toolName) {
         if (string.IsNullOrEmpty(toolName)) return null;
         var (server, tool) = Split(toolName);
-        if (string.IsNullOrEmpty(server) || tool.Length == 0 || ServerCategories.ContainsKey(server)) return null;
+        if (string.IsNullOrEmpty(server) || tool.Length == 0 || CategoryOf(server, tool) is not null) return null;
         return Humanise(NormalizeForeignServer(server));
     }
 

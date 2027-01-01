@@ -85,6 +85,8 @@ public class McpToolAnnotationsTests {
         // A settled run lets the next request queue another.
         await Assert.That(Tool("kcap-workitems", "request_work_item_eval").Annotations).IsEqualTo(McpToolAnnotations.Additive);
         await Assert.That(Tool("kcap-workitems", "cancel_work_item_eval").Annotations).IsEqualTo(McpToolAnnotations.Destructive);
+        // The server records what it suggested as presented to the calling session.
+        await Assert.That(Tool("kcap-workitems", "get_next_work").Annotations).IsEqualTo(McpToolAnnotations.Additive);
         // A status read acknowledges the pending messages it rendered, so it is not a pure read.
         await Assert.That(Tool("kcap-flows", "get_flow_status").Annotations.ReadOnlyHint).IsFalse();
         await Assert.That(Tool("kcap-flows", "get_review_flow_status").Annotations.ReadOnlyHint).IsFalse();

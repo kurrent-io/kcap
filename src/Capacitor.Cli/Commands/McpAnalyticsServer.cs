@@ -49,9 +49,7 @@ sealed class McpAnalyticsServer(ConfigRoot config, ProfileContext profiles, Toke
 
     internal const string ServerInstructions =
         "Query kcap's AI coding-agent analytics (sessions, tool/skill/token usage, cost, " +
-        "commits, PRs, evals) with governed read-only SQL. Call get_analytics_schema once to learn the " +
-        "views, then write Postgres SELECTs for query_analytics. Rejections include the reason — fix the " +
-        "SQL and retry.";
+        "commits, PRs, evals) with governed read-only SQL.";
 
     /// <summary>Whether the call's tool can read the working directory's repository: a query can, the schema cannot, and
     /// only a reader is worth the lookup a repository with no remote costs.</summary>

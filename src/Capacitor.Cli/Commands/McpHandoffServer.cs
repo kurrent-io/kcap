@@ -34,9 +34,8 @@ sealed class McpHandoffServer(ConfigRoot config, ProfileContext profiles, TokenS
 
     internal const string ServerInstructions =
         "Use continue_session when the user asks you to continue, resume or pick up another session's work — " +
-        "typically one whose agent was killed. It attaches this session to that session's work items and " +
-        "unfinished plans. If it refuses because the session may still be running, ask the user before " +
-        "retrying with force: true. Then check the working tree before resuming: a task left in progress may be half-done.";
+        "typically one whose agent was killed. Then check the working tree before resuming: a task left in " +
+        "progress may be half-done.";
 
     internal async Task<string> HandleToolCallAsync(JsonNode id, JsonObject request, HttpClient client, string baseUrl, string? currentSessionId) {
         var paramsNode = request["params"]?.AsObject();

@@ -192,6 +192,42 @@ public class McpPassServerTests {
         await Assert.That(Text(response)).Contains($"{Url}/passes?tab=sent");
     }
 
+    /// <summary>A lapsed login is refused before anything is stored, so the agent may try again once the user is logged in.</summary>
+    [Test]
+    public async Task A_send_or_approval_refused_for_want_of_a_login_is_said_not_to_have_happened() {
+        var lapsed = new CapacitorApiException(401, "Not logged in");
+        var api    = new FakePassesApi { SendFails = lapsed };
+
+        var sent = await Server(api).HandleToolCallAsync(9, Call("pass", PassArguments()));
+
+        await Assert.That(IsError(sent)).IsTrue();
+        await Assert.That(Text(sent)).Contains("Not sent: Not logged in");
+        await Assert.That(Text(sent)).DoesNotContain("Do not pass or message again");
+
+        var approving = Server(new FakePassesApi { SendResult = FakePassesApi.AwaitingApproval(ApprovalText, SessionGrant), AnswerFails = lapsed });
+        await approving.HandleToolCallAsync(9, Call("pass", PassArguments()));
+        var approved = await approving.HandleToolCallAsync(9, Call("approve_pass", new JsonObject { ["approval_id"] = "p1" }));
+
+        await Assert.That(IsError(approved)).IsTrue();
+        await Assert.That(Text(approved)).Contains("Not approved: Not logged in");
+        await Assert.That(Text(approved)).DoesNotContain("Do not pass or message again");
+    }
+
+    /// <summary>An unreadable answer is no answer; one that leaves passes out comes from a server without them.</summary>
+    [Test]
+    public async Task PassesApi_OfferCheck_TellsAnUnreadableAnswerFromANo() {
+        using var stub = WireMockServer.Start();
+        var path = WireMock.RequestBuilders.Request.Create().WithPath("/api/users/me/surfaces").UsingGet();
+        var api  = Api(stub.Urls[0]);
+
+        stub.Given(path).RespondWith(Response.Create().WithStatusCode(HttpStatusCode.OK).WithBody("<html>"));
+        await Assert.That(async () => await api.PassesOfferedAsync()).Throws<CapacitorApiException>();
+
+        stub.Reset();
+        stub.Given(path).RespondWith(Response.Create().WithStatusCode(HttpStatusCode.OK).WithHeader("Content-Type", "application/json").WithBody("{}"));
+        await Assert.That(await api.PassesOfferedAsync()).IsFalse();
+    }
+
     /// <summary>Only the client's own timeout becomes a handled failure: the server's budget running out stays a
     /// cancellation, which is what lets it answer that the server did not answer in time.</summary>
     [Test]

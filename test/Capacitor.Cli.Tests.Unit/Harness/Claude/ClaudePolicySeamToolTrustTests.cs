@@ -10,7 +10,7 @@ public class ClaudePolicySeamToolTrustTests {
     [TempConfigRoot] public required TempConfigRoot Config { get; init; }
 
     const string Sid = "9dc2775376454e4691ecc2d69973c152";
-    const string Merge = "mcp__plugin_kcap_kcap-workitems__merge_work_item";
+    const string LeaveWork = "mcp__plugin_kcap_kcap-workitems__leave_work";
 
     static JsonObject WorkItemsPlugin => Server("plugin:kcap:kcap-workitems", "plugin");
 
@@ -50,6 +50,12 @@ public class ClaudePolicySeamToolTrustTests {
     [Arguments("kcap-sessions", "search_sessions")]
     [Arguments("kcap-handoff", "continue_session")]
     [Arguments("kcap-analytics", "query_analytics")]
+    [Arguments("kcap-work", "start_work")]
+    [Arguments("kcap-work", "update_plan_task")]
+    [Arguments("kcap-work", "search_sessions")]
+    [Arguments("kcap-work", "get_pr_summary")]
+    [Arguments("kcap-work", "continue_session")]
+    [Arguments("kcap-work", "query_analytics")]
     public async Task Every_tool_of_a_server_kcap_auto_approves_is_allowed_in_auto_mode(string server, string tool) =>
         await Assert.That(await DecisionForPluginTool(server, tool)).IsEqualTo("allow");
 
@@ -57,12 +63,21 @@ public class ClaudePolicySeamToolTrustTests {
     [Arguments("kcap-knowledge", "list_skills")]
     [Arguments("kcap-memory", "search_memories")]
     [Arguments("kcap-pages", "get_page")]
+    [Arguments("kcap-pass", "find_colleague")]
+    [Arguments("kcap-knowledge", "search_memories")]
+    [Arguments("kcap-sharing", "get_page")]
+    [Arguments("kcap-sharing", "list_sharing_grants")]
+    [Arguments("kcap-sharing", "find_colleague")]
     [Arguments("kcap-flows", "list_flow_definitions")]
     public async Task A_read_on_any_other_kcap_server_is_allowed_in_auto_mode(string server, string tool) =>
         await Assert.That(await DecisionForPluginTool(server, tool)).IsEqualTo("allow");
 
     [Test]
     [Arguments("kcap-pages", "publish_page")]
+    [Arguments("kcap-knowledge", "save_memory")]
+    [Arguments("kcap-sharing", "publish_page")]
+    [Arguments("kcap-sharing", "set_sharing_grant")]
+    [Arguments("kcap-sharing", "pass")]
     [Arguments("kcap-memory", "save_memory")]
     [Arguments("kcap-knowledge", "curate_fact_cluster")]
     [Arguments("kcap-flows", "start_flow")]
@@ -77,19 +92,26 @@ public class ClaudePolicySeamToolTrustTests {
     [Arguments("plugin_kcap_kcap-workitems", "plugin")]
     [Arguments("plugin:kcap:kcap-workitems", "project")]
     [Arguments("plugin:kcap:kcap-workitems", null)]
+    [Arguments("plugin_kcap_kcap-work", "plugin")]
+    [Arguments("plugin:kcap:kcap-work", "project")]
+    [Arguments("plugin:kcap:kcap-work", "user")]
+    [Arguments("plugin:kcap:kcap-work", "local")]
+    [Arguments("Plugin:kcap:kcap-workitems", "plugin")]
+    [Arguments("kcap-work", "user")]
+    [Arguments("kcap", "user")]
     public async Task A_server_that_only_looks_like_the_plugin_stays_with_the_classifier(string name, string? source) =>
-        await Assert.That(await DecisionFor(Merge, Server(name, source))).IsNull();
+        await Assert.That(await DecisionFor(LeaveWork, Server(name, source))).IsNull();
 
     [Test]
     public async Task A_call_with_no_server_report_stays_with_the_classifier() =>
-        await Assert.That(await DecisionFor(Merge, mcpServer: null)).IsNull();
+        await Assert.That(await DecisionFor(LeaveWork, mcpServer: null)).IsNull();
 
     [Test]
     public async Task A_wrong_typed_server_report_stays_with_the_classifier() =>
-        await Assert.That(await DecisionFor(Merge, JsonValue.Create("plugin"))).IsNull();
+        await Assert.That(await DecisionFor(LeaveWork, JsonValue.Create("plugin"))).IsNull();
 
     [Test]
-    [Arguments("mcp__plugin_other_kcap-workitems__merge_work_item", "plugin:other:kcap-workitems")]
+    [Arguments("mcp__plugin_other_kcap-workitems__leave_work", "plugin:other:kcap-workitems")]
     [Arguments("mcp__plugin_kcap_kcap-unknown__read", "plugin:kcap:kcap-unknown")]
     [Arguments("mcp__plugin_linear_linear__save_issue", "plugin:linear:linear")]
     public async Task Another_plugins_tool_is_left_alone(string tool, string server) =>
@@ -97,19 +119,20 @@ public class ClaudePolicySeamToolTrustTests {
 
     [Test]
     [Arguments("default")]
+    [Arguments("Auto")]
     [Arguments("acceptEdits")]
     [Arguments("plan")]
     [Arguments("dontAsk")]
     [Arguments("bypassPermissions")]
     [Arguments(null)]
     public async Task Only_auto_mode_is_trusted(string? mode) =>
-        await Assert.That(await DecisionFor(Merge, WorkItemsPlugin, mode)).IsNull();
+        await Assert.That(await DecisionFor(LeaveWork, WorkItemsPlugin, mode)).IsNull();
 
     /// <summary>A rendered session runs tighten-only, so rule allows do not reach it. Trust has to,
     /// or a hosted auto-mode session stays blocked by the classifier.</summary>
     [Test]
     public async Task A_rendered_session_is_trusted_too() =>
-        await Assert.That(await DecisionFor(Merge, WorkItemsPlugin, rendered: true)).IsEqualTo("allow");
+        await Assert.That(await DecisionFor(LeaveWork, WorkItemsPlugin, rendered: true)).IsEqualTo("allow");
 
     [Test]
     [Arguments("deny", false)]
@@ -117,14 +140,14 @@ public class ClaudePolicySeamToolTrustTests {
     [Arguments("ask", false)]
     [Arguments("ask", true)]
     public async Task A_policy_rule_outranks_trust(string outcome, bool rendered) {
-        WriteUserPolicy($"version: 1\nrules:\n  - match: {{ kind: mcp_tool, server: plugin_kcap_kcap-workitems, tool: merge_work_item }}\n    outcome: {outcome}\n");
-        await Assert.That(await DecisionFor(Merge, WorkItemsPlugin, rendered: rendered)).IsEqualTo(outcome);
+        WriteUserPolicy($"version: 1\nrules:\n  - match: {{ kind: mcp_tool, server: plugin_kcap_kcap-workitems, tool: leave_work }}\n    outcome: {outcome}\n");
+        await Assert.That(await DecisionFor(LeaveWork, WorkItemsPlugin, rendered: rendered)).IsEqualTo(outcome);
     }
 
     [Test]
     public async Task A_governed_session_is_trusted_where_no_rule_decides() {
         WriteUserPolicy("version: 1\nrules:\n  - match: { kind: shell, command: \"git push --force*\" }\n    outcome: deny\n");
-        await Assert.That(await DecisionFor(Merge, WorkItemsPlugin)).IsEqualTo("allow");
+        await Assert.That(await DecisionFor(LeaveWork, WorkItemsPlugin)).IsEqualTo("allow");
         await Assert.That(SpooledPolicyEvents.Decisions(Config.Root, Sid).Count).IsEqualTo(0);
     }
 }

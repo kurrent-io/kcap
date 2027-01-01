@@ -261,7 +261,7 @@ public class OpenCodePluginV2Tests {
     public async Task Kcap_mcp_calls_are_stamped_with_the_calling_session() {
         var hook = V2[V2.IndexOf("ctx.tool.hook(\"execute.before\"", StringComparison.Ordinal)..];
 
-        await Assert.That(hook).Contains("if (!sid || !CALLER_SESSION_TOOLS.has(call?.tool)) return");
+        await Assert.That(hook).Contains("if (!sid || !CALLER_SESSION_TOOL.test(call?.tool)) return");
         await Assert.That(hook).Contains("""if (input.session_id !== undefined && input.session_id !== null && input.session_id !== "") return""");
         await Assert.That(hook).Contains("if (!v2.started.has(sid) || v2.children.has(sid)) return");
         await Assert.That(hook).Contains("input.session_id = sid");

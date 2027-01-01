@@ -68,16 +68,15 @@ static class HarnessRequesterContext {
             () => KasCaller(getEnv));
 
     /// <summary>The KAS session behind the tool call this server is answering. Only a Kiro-started server looks:
-    /// kiro-cli's KAS engine marks its servers with its user agent, and Crew marks its pooled ones. kcap registers
-    /// <c>kcap mcp &lt;server&gt;</c> with Kiro as <c>kcap-&lt;server&gt;</c>.</summary>
+    /// kiro-cli's KAS engine marks its servers with its user agent, and Crew marks its pooled ones.</summary>
     internal static string? KasCaller(Func<string, string?> getEnv) {
-        if (McpCurrentCall.Value is not { } call) return null;
+        if (McpCurrentCall.Value is not { } call || !McpToolsetTools.Has(call.Tool)) return null;
         if (string.IsNullOrEmpty(getEnv("KIRO_CUSTOM_USER_AGENT")) && string.IsNullOrEmpty(getEnv("KIROCREW_SPAWNED"))) return null;
 
         var kiro = new KiroPaths(UserHome.FromEnvironment(), getEnv("KIRO_HOME"));
 
         return UnlessQuiet(
-            KiroToolCaller.Find(kiro.SessionsRoot, $"kcap-{call.Server}", call.Tool, call.Arguments, TimeProvider.System.GetUtcNow().UtcDateTime),
+            KiroToolCaller.Find(kiro.SessionsRoot, call.Tool, call.Arguments, TimeProvider.System.GetUtcNow().UtcDateTime),
             ConfigRoot.FromEnvironment());
     }
 

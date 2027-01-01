@@ -602,6 +602,7 @@ switch (command) {
         ClientAgent.Process = ClientAgent.Mcp;
         if (args.Length < 2) {
             Console.Error.WriteLine("Usage: kcap mcp review|judge|sessions|flows|flow-result|memory|workitems|plans|analytics|pages|knowledge|pass …");
+            Console.Error.WriteLine("  kcap mcp --toolsets <names> [--read-only] [--owner <owner> --repo <repo> --pr <number>] [--driver <vendor>]");
             Console.Error.WriteLine("  kcap mcp review [--owner <owner> --repo <repo> --pr <number>]");
             Console.Error.WriteLine("  kcap mcp judge --session <sessionId>");
             Console.Error.WriteLine("  kcap mcp sessions");
@@ -618,23 +619,31 @@ switch (command) {
             return 1;
         }
 
-        switch (args[1]) {
-            case "review": {
-                var mcpOwner = GetArg(args, "--owner");
-                var mcpRepo  = GetArg(args, "--repo");
-                var mcpPr    = GetArg(args, "--pr");
+        // A command that ignored these would serve more than it was asked to.
+        if (args[1] is not ['-', ..] && args.Skip(2).FirstOrDefault(a => a.Split('=')[0] is "--toolsets" or "--read-only") is { } misplaced) {
+            Console.Error.WriteLine($"kcap mcp {args[1]} does not take {misplaced}. Use: kcap mcp --toolsets <names> [--read-only]");
 
-                // Explicit PR args — use directly
-                if (mcpOwner is not null && mcpRepo is not null && mcpPr is not null && int.TryParse(mcpPr, out var mcpPrNum)) {
-                    return await Run<McpReviewServer>().RunAsync(mcpOwner, mcpRepo, mcpPrNum);
+            return 1;
+        }
+
+        switch (args[1]) {
+            case ['-', ..]: {
+                if (McpToolsetOptions.Parse(args[1..], out var refusal) is not { } options) {
+                    Console.Error.WriteLine(refusal);
+
+                    return 1;
                 }
 
-                if (ReviewLaunchBuilder.TryParseBoundPr(Environment.GetEnvironmentVariable(ReviewLaunchBuilder.BoundPrEnvVar),
-                        out var boundOwner, out var boundRepo, out var boundPr))
-                    return await Run<McpReviewServer>().RunAsync(boundOwner, boundRepo, boundPr);
+                if (options.Warning is { } warning) Console.Error.WriteLine(warning);
 
-                // No args — auto-detect from git
-                return await Run<McpReviewServer>().RunAutoAsync();
+                return await Run<McpToolsetServer>().RunAsync(options with { Pr = options.Pr ?? PrFromEnvironment() });
+            }
+            case "review": {
+                var argumentsPr = GetArg(args, "--owner") is { } owner && GetArg(args, "--repo") is { } repo && int.TryParse(GetArg(args, "--pr"), out var pr)
+                    ? new PrIdentity(owner, repo, pr)
+                    : null;
+
+                return await Run<McpReviewServer>().RunAsync(argumentsPr ?? PrFromEnvironment());
             }
             case "judge": {
                 var session = GetArg(args, "--session");
@@ -1174,6 +1183,12 @@ static string? GetArg(string[] arguments, string flag) {
 
     return idx >= 0 && idx + 1 < arguments.Length ? arguments[idx + 1] : null;
 }
+
+// The PR of a review a harness runs with the user's own servers, to which it passes only its environment on.
+static PrIdentity? PrFromEnvironment() =>
+    ReviewLaunchBuilder.TryParseBoundPr(Environment.GetEnvironmentVariable(ReviewLaunchBuilder.BoundPrEnvVar), out var owner, out var repo, out var pr)
+        ? new(owner, repo, pr)
+        : null;
 
 string? ResolveSessionId(string[] args, int skipCount = 1, string[]? valueFlags = null) =>
     ArgParsing.ResolveSessionId(args, skipCount, valueFlags);

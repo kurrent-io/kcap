@@ -14,25 +14,13 @@ namespace Capacitor.Cli.Commands;
 
 sealed class McpReviewServer(ConfigRoot config, ProfileContext profiles, TokenStore tokens, ICapacitorHttpClient http,
         TelemetryStartup startup, GitProviderRouter router, WorkingDirectory workdir, TimeProvider time) {
-    /// <summary>
-    /// Run with an explicit session-default PR (used by <c>kcap review &lt;pr&gt;</c>).
-    /// Tool calls may still override the default by passing a <c>pr</c> argument.
-    /// </summary>
-    public Task<int> RunAsync(string owner, string repo, int prNumber)
-        => RunCoreAsync(new PrIdentity(owner, repo, prNumber));
-
-    /// <summary>
-    /// Run without an explicit session default (used by the plugin's argless MCP
-    /// registration). PR identity comes from each tool call's <c>pr</c> argument,
-    /// or as a fallback from git auto-detection against the current branch.
-    /// </summary>
-    public Task<int> RunAutoAsync() => RunCoreAsync(null);
+    /// <inheritdoc cref="Toolset(PrIdentity?)"/>
+    public Task<int> RunAsync(PrIdentity? bound) => McpServerHost.RunAsync("kcap-review", "review", [Toolset(bound)], Services);
 
     McpHostServices Services => new(config, profiles, tokens, http, startup, time);
 
-    Task<int> RunCoreAsync(PrIdentity? bound) => McpServerHost.RunAsync("kcap-review", "review", [Toolset(bound)], Services);
-
-    /// <param name="bound">The PR a call without <c>pr</c> is about; null looks the branch's own up.</param>
+    /// <param name="bound">The PR a call without <c>pr</c> is about, as <c>kcap review &lt;pr&gt;</c> sets it; null looks the
+    /// branch's own up.</param>
     internal McpToolset Toolset(PrIdentity? bound) => Toolset(bound, DetectPrFromGitAsync);
 
     /// <param name="detectPr">Asked once, by the first call that needs the branch's PR: most sessions never make one.</param>

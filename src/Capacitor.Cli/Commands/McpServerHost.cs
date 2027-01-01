@@ -7,9 +7,8 @@ namespace Capacitor.Cli.Commands;
 
 /// <summary>Runs a kcap MCP server over stdio that serves one or more toolsets.</summary>
 static class McpServerHost {
-    /// <param name="serverName">The <c>serverInfo</c> name and the telemetry server label.</param>
-    /// <param name="logLabel">The subcommand, as it appears in <c>kcap mcp {logLabel}</c> diagnostics. The server must be
-    /// registered as <c>kcap-{logLabel}</c>: a Kiro session is found from the server name its call was made to.</param>
+    /// <param name="serverName">The <c>serverInfo</c> name.</param>
+    /// <param name="logLabel">Follows <c>kcap mcp</c> in diagnostics.</param>
     /// <param name="readOnly">Serves only the tools annotated as read-only.</param>
     public static async Task<int> RunAsync(
             string serverName, string logLabel, IReadOnlyList<McpToolset> toolsets, McpHostServices services, bool readOnly = false) {
@@ -23,7 +22,7 @@ static class McpServerHost {
         var telemetry = StartTelemetry(startup, config, time, loggedIn);
 
         await using var mcp = new McpTelemetry(
-            telemetry, config, serverName, toolsets.SelectMany(t => t.Tools).Select(t => t.Name).ToHashSet(), time);
+            telemetry, config, ToolsByTelemetryServer(toolsets), time);
 
         await using var stdin  = Console.OpenStandardInput();
         await using var stdout = Console.OpenStandardOutput();
@@ -35,6 +34,11 @@ static class McpServerHost {
 
         return 0;
     }
+
+    /// <summary>Calls are counted under the name each toolset has as a server of its own, so the figures do not depend on which toolsets
+    /// share a process.</summary>
+    internal static IReadOnlyDictionary<string, IReadOnlySet<string>> ToolsByTelemetryServer(IReadOnlyList<McpToolset> toolsets) =>
+        toolsets.ToDictionary(t => $"kcap-{t.Name}", IReadOnlySet<string> (t) => t.Tools.Select(tool => tool.Name).ToHashSet());
 
     internal static CliTelemetry StartTelemetry(
             TelemetryStartup startup, ConfigRoot config, TimeProvider time, bool loggedIn, Func<ITelemetrySink>? sink = null) {

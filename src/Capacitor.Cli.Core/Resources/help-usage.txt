@@ -110,6 +110,7 @@ Sharing:
   sharing remove <objectKey> <audienceKey>               Take one audience's grant away
 
 MCP servers (stdio):
+  mcp --toolsets <names>             Several of the servers below in one process
   mcp review [--owner --repo --pr]   PR review context for agents
   mcp judge --session <id>           Per-session judge tools
   mcp sessions                       Search/inspect past sessions from agents

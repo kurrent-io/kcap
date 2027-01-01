@@ -48,7 +48,7 @@ static class WorkItemsNudgeEmitter {
     /// guidance naming them is never shown to an agent that cannot reach them.</summary>
     public static bool ToolsRegisteredFor(HarnessId harness, HarnessRegistry harnesses,
                                           string? codexConfigPath = null, SessionStartAudience? audience = null) =>
-        McpServerNudgeAvailability.IsRegisteredFor(harness, harnesses, "kcap-workitems", codexConfigPath, audience);
+        McpServerNudgeAvailability.IsRegisteredFor(harness, harnesses, "workitems", codexConfigPath, audience);
 
     public static string? Build(string? sessionId) {
         if (string.IsNullOrWhiteSpace(sessionId)) return null;

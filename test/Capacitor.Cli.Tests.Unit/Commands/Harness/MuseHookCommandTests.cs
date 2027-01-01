@@ -635,7 +635,7 @@ public class MuseHookCommandTests : IDisposable {
         StubMemoryIndex(3);
         StageParentLog();
         Home.CreateFile(Path.GetRelativePath(Home.Path, TestHarnesses.Under(Home).Of<MuseHarness>().Paths.SettingsJson),
-            """{"mcp_servers":{"kcap-workitems":{"command":"kcap"},"kcap-plans":{"command":"kcap"},"kcap-flows":{"command":"kcap"}}}""");
+            """{"mcp_servers":{"kcap-workitems":{"command":"kcap","args":["mcp","workitems"]},"kcap-plans":{"command":"kcap","args":["mcp","plans"]},"kcap-flows":{"command":"kcap","args":["mcp","flows"]}}}""");
         _server.Given(Request.Create().WithPath("/api/flows/definitions").UsingGet())
             .RespondWith(Response.Create().WithStatusCode(200).WithHeader("Content-Type", "application/json")
                 .WithBody("""{"definitions":[{"id":"code-review","offer":"proactive","when_to_use":"After a change is complete."}]}"""));

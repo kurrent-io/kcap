@@ -1,6 +1,21 @@
 kcap mcp — MCP server commands
 
 Usage: kcap mcp <subcommand>
+       kcap mcp --toolsets <names> [options]
+
+One server for several toolsets:
+  --toolsets <names>      Serve these from one process, separated by commas:
+                          workitems, plans, sessions, review, handoff,
+                          analytics, memory, knowledge, pages, sharing, pass,
+                          flows. Each has the tools of the subcommand with
+                          its name.
+  --read-only             List and accept only the tools that change nothing
+  --owner, --repo, --pr   With review: the PR its tools are about
+  --driver <vendor>       With flows: the harness this server runs in
+
+  A toolset this version does not know is left out with a warning; any other
+  mistake starts nothing and exits 1. An agent may cut instructions longer
+  than 4,096 characters, which a large combination can exceed.
 
 Subcommands:
   review                  Start the MCP review server (stdio) — implementation

@@ -356,7 +356,19 @@ public static partial class CodexConfigToml {
     /// stale-path scan input. Only string commands are returned (Codex has no argv-array shape).
     /// Read-only; never throws; empty when the file is missing/unreadable/has no table.
     /// </summary>
-    public static IReadOnlyList<(string Name, string Command)> ReadMcpServerCommands(string configPath) {
+    public static IReadOnlyList<(string Name, string Command)> ReadMcpServerCommands(string configPath) =>
+        [.. McpServersWithCommand(configPath).Select(s => (s.Name, (string)s.Table["command"])).OrderBy(s => s.Name, StringComparer.Ordinal)];
+
+    /// <summary>What each enabled server of the same table runs: its command, then its arguments. A server whose arguments
+    /// are not all strings is left out.</summary>
+    public static IReadOnlyList<(string Name, IReadOnlyList<string> CommandLine)> ReadEnabledMcpServerCommandLines(string configPath) =>
+        [.. McpServersWithCommand(configPath)
+            .Where(s => !s.Table.TryGetValue("enabled", out var enabled) || enabled is true)
+            .Select(s => (s.Name, Args: s.Table.TryGetValue("args", out var args) ? args as TomlArray : [], s.Table))
+            .Where(s => s.Args is not null && s.Args.All(a => a is string))
+            .Select(s => (s.Name, (IReadOnlyList<string>)[(string)s.Table["command"], .. s.Args!.Cast<string>()]))];
+
+    static IReadOnlyList<(string Name, TomlTable Table)> McpServersWithCommand(string configPath) {
         if (!File.Exists(configPath)) return [];
 
         try {
@@ -365,11 +377,7 @@ public static partial class CodexConfigToml {
             if (root is null || !root.TryGetValue("mcp_servers", out var v) || v is not TomlTable servers)
                 return [];
 
-            return servers
-                .Where(kv => kv.Value is TomlTable t && t.TryGetValue("command", out var c) && c is string)
-                .Select(kv => (kv.Key, (string)((TomlTable)kv.Value)["command"]))
-                .OrderBy(x => x.Key, StringComparer.Ordinal)
-                .ToArray();
+            return [.. servers.Where(kv => kv.Value is TomlTable t && t.TryGetValue("command", out var c) && c is string).Select(kv => (kv.Key, (TomlTable)kv.Value))];
         } catch {
             return [];
         }

@@ -14,7 +14,9 @@ internal sealed class PassesApi(ICapacitorHttpClient http, CapacitorServer serve
         if (response.StatusCode == HttpStatusCode.NotFound) return false;
         if (response.StatusCode != HttpStatusCode.OK) throw await CapacitorApiRequests.FailureAsync(response);
 
-        return (await ReadAsync(response, CapacitorJsonContext.Default.UserSurfacesDto, ct))?.Passes == true;
+        return await ReadAsync(response, CapacitorJsonContext.Default.UserSurfacesDto, ct) is { } surfaces
+            ? surfaces.Passes
+            : throw new CapacitorApiException(200, "The server's answer could not be read.");
     }
 
     public async Task<IReadOnlyList<UserCandidateDto>> SearchColleaguesAsync(string query, CancellationToken ct = default) {

@@ -33,6 +33,11 @@ sealed class FakePassesApi : IPassesApi {
     /// Never answers the offer check; only the caller's token ends the wait.
     public bool OfferedHangs { get; init; }
 
+    /// Answers the offer check in place of the settings above.
+    public Func<Task<bool>>? OnOffered { get; init; }
+
+    public int OfferedAsked { get; private set; }
+
     /// The token the offer check was given.
     public CancellationToken OfferedToken { get; private set; }
 
@@ -46,6 +51,9 @@ sealed class FakePassesApi : IPassesApi {
 
     public Task<bool> PassesOfferedAsync(CancellationToken ct = default) {
         OfferedToken = ct;
+        OfferedAsked++;
+
+        if (OnOffered is { } answer) return answer();
 
         return OfferedHangs ? HangAsync<bool>(ct) : OfferedFails is { } fails ? Task.FromException<bool>(fails) : Task.FromResult(Offered);
     }

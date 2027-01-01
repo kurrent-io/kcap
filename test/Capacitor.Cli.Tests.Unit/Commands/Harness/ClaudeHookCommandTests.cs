@@ -1,6 +1,7 @@
 using System.Net;
 using System.Runtime.CompilerServices;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using Capacitor.Cli.Commands;
 using Capacitor.Cli.Commands.Harness;
 using Capacitor.Cli.Core;
@@ -2986,7 +2987,7 @@ public class ClaudeHookCommandTests {
             Directory.CreateDirectory(installPath);
             File.WriteAllText(Path.Combine(installPath, ".mcp.json"),
                 """{"mcpServers":{""" + string.Join(",", serverNames.Select(n =>
-                    System.Text.Json.JsonSerializer.Serialize(n) + """:{"command":"kcap","args":["mcp"]}""")) + "}}");
+                    $$"""{{System.Text.Json.JsonSerializer.Serialize(n)}}:{"command":"kcap","args":["mcp","{{n["kcap-".Length..]}}"]}""")) + "}}");
             File.WriteAllText(Path.Combine(claude, "plugins", "installed_plugins.json"),
                 "{ \"plugins\": { \"kcap@kcap\": [ { \"scope\": \"user\", \"installPath\": " +
                 System.Text.Json.JsonSerializer.Serialize(installPath) + ", \"version\": \"1.0.0\" } ] } }");
@@ -3124,6 +3125,26 @@ public class ClaudeHookCommandTests {
 
         await Assert.That(hook["async"]?.GetValue<bool>() ?? false).IsFalse();
         await Assert.That(start.Split(' ')).Contains(ClaudePassNotices.CapableFlag);
+    }
+
+    /// <summary>The hook is synchronous, so matching any other tool would hold up every call to it.</summary>
+    [Test]
+    [Arguments("hooks.json")]
+    [Arguments("hooks.windows.json")]
+    public async Task The_task_list_hook_runs_on_the_plan_tools_of_any_kcap_server_and_nothing_else(string file) {
+        var manifest = JsonNode.Parse(File.ReadAllText(Path.Combine(RepoRoot(), "kcap", "hooks", file)))!;
+        var matcher  = new Regex(manifest["hooks"]!["PostToolUse"]!.AsArray()
+            .Single(e => e!["matcher"]?.GetValue<string>().Contains("get_plan", StringComparison.Ordinal) is true)!["matcher"]!.GetValue<string>());
+
+        foreach (var server in (string[])["kcap-plans", "kcap-work", "kcap", "kcap_mine"])
+        foreach (var prefix in (string[])["mcp__plugin_kcap_", "mcp__"])
+        foreach (var (toolset, tools) in McpToolsetTools.ByToolset)
+        foreach (var tool in tools)
+            await Assert.That(matcher.IsMatch($"{prefix}{server}__{tool.Name}")).IsEqualTo(toolset == "plans").Because($"{prefix}{server}__{tool.Name}");
+
+        foreach (var name in (string[])["mcp__plugin_kcap_linear__get_plan", "mcp__linear__get_plan", "mcp__my-kcap__get_plan", "mcp__kcapfoo__get_plan", "mcp__claude_ai_kcap-plans__get_plan", "mcp__kcap__get_plans", "get_plan"])
+            await Assert.That(matcher.IsMatch(name)).IsFalse().Because(name);
+        await Assert.That(matcher.IsMatch("Agent")).IsTrue();
     }
 
     /// <summary>On Windows without Git Bash, Claude blocks the tool call when a synchronous hook that leaves

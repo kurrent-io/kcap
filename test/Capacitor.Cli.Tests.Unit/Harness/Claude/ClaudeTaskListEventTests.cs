@@ -26,6 +26,7 @@ public class ClaudeTaskListEventTests {
     [Test]
     [Arguments("mcp__plugin_kcap_kcap-plans__set_plan_tasks")]
     [Arguments("mcp__kcap-plans__update_plan_task")]
+    [Arguments("mcp__plugin_kcap_kcap-work__update_plan_task")]
     public async Task A_kcap_plans_task_write_is_a_plan(string tool) {
         await Assert.That(ClaudeTaskListEvent.Parse(Payload(tool))?.Kind).IsEqualTo(ClaudeTaskListEvent.Moment.PlanWritten);
     }

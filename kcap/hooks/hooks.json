@@ -86,7 +86,7 @@
         ]
       },
       {
-        "matcher": "Agent|mcp__.*kcap-plans__.*",
+        "matcher": "Agent|^mcp__(plugin_.+_)?kcap([-_].*)?__(declare_plan_document|set_plan_tasks|update_plan_task|get_plan)$",
         "hooks": [
           {
             "type": "command",

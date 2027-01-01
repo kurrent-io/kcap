@@ -90,6 +90,28 @@ public class McpTelemetryTests {
             .IsEquivalentTo([new McpToolsDailyEvent(Day, "kcap-memory", "get_turn", 1, 0, DurationBucket.OneToFiveSeconds)]);
     }
 
+    /// <summary>A process that holds several servers' tools reports each call as its own server would.</summary>
+    [Test]
+    public async Task Each_call_is_counted_under_the_server_that_has_the_tool() {
+        var probe = StartCapturing();
+        var tools = new Dictionary<string, IReadOnlySet<string>> {
+            ["kcap-memory"]   = new HashSet<string> { "search_memories" },
+            ["kcap-sessions"] = new HashSet<string> { "get_turn" },
+        };
+
+        await using (var mcp = new McpTelemetry(probe.Telemetry, Config.Root, tools, _time)) {
+            mcp.ToolCalled("get_turn", ok: true, TimeSpan.Zero);
+            mcp.ToolCalled("search_memories", ok: false, TimeSpan.Zero);
+            mcp.ToolCalled("no_such_tool", ok: false, TimeSpan.Zero);
+        }
+
+        await Assert.That(TakeDue(Day.AddDays(1))).IsEquivalentTo([
+            new McpToolsDailyEvent(Day, "kcap-sessions", "get_turn", 1, 0, DurationBucket.UnderOneSecond),
+            new McpToolsDailyEvent(Day, "kcap-memory", "search_memories", 1, 1, DurationBucket.UnderOneSecond),
+            new McpToolsDailyEvent(Day, "other", "other", 1, 1, DurationBucket.UnderOneSecond),
+        ]);
+    }
+
     /// <summary>A killed server runs no exit handler, so pending calls reach disk every few minutes.</summary>
     [Test]
     public async Task Pending_calls_are_saved_periodically() {
