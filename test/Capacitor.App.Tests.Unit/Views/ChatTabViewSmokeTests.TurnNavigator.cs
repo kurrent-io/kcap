@@ -105,6 +105,18 @@ public partial class ChatTabViewSmokeTests {
         }
     });
 
+    /// How far down its free track an outline of this height sits with its top here, from 0 to 1. Rows measured by a
+    /// drag change the outline's height, so a drag keeps this rather than the outline's top.
+    static double Travel(ChatTurnMap map, double top, double height) {
+        const double inset = ChatTurnMap.Inset;
+        return (top - inset) / (map.Bounds.Height - 2 * inset - height);
+    }
+
+    static double Travel(ChatTurnMap map) {
+        var outline = map.Viewport()!.Value;
+        return Travel(map, outline.Top, outline.Height);
+    }
+
     [Test]
     [NotInParallel("AvaloniaSession")]
     public Task Navigator_replaces_the_scrollbar() => RunOnUiAsync(async () => {
@@ -152,7 +164,7 @@ public partial class ChatTabViewSmokeTests {
             host.Window.MouseDown(grab, MouseButton.Left);
             host.Window.MouseMove(grab.WithY(grab.Y - 40));
             host.Settle();
-            await Assert.That(map.Viewport()!.Value.Top).IsEqualTo(outline.Top - 40).Within(1);
+            await Assert.That(Travel(map)).IsEqualTo(Travel(map, outline.Top - 40, outline.Height)).Within(0.002);
             await Assert.That(navigator.FindControl<Border>("TurnPeek")!.IsEffectivelyVisible).IsFalse();
             host.Window.MouseUp(grab.WithY(grab.Y - 40), MouseButton.Left);
             host.Settle();
