@@ -41,11 +41,13 @@ public class ServerSessionsServiceTests {
         var settled = new ConcurrentQueue<SessionListing>();
         using var listings = service.Settled.Subscribe(settled.Enqueue);
 
+        var before = listing.Calls.Count;
         service.List("p1", RailScope.Team);
         await Eventually(() => !settled.IsEmpty, "settled");
 
         await Assert.That(settled.Distinct()).IsEquivalentTo([new SessionListing("p1", RailScope.Team)]);
-        await Assert.That(listing.Calls.Any(q => q is { State: "ended", Owner: null, ProjectId: null })).IsFalse();
+        await Assert.That(listing.Calls.Skip(before).Where(q => q.State == "ended").Select(q => (q.Owner, q.ProjectId)))
+            .IsEquivalentTo([((string?)null, (string?)"p1")]);
     }
 
     /// Returning to a scope while the other one's read is still out must not read as answered: its rows were cleared.
