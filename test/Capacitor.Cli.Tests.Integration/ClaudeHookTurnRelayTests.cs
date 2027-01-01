@@ -46,14 +46,15 @@ public class ClaudeHookTurnRelayTests : IDisposable {
         psi.Environment["KCAP_RENDERED_AGENT"] = "0";
         psi.Environment["KCAP_AGENT_ID"] = "agent-1";
         psi.Environment["KCAP_DAEMON_URL"] = $"http://127.0.0.1:{_bridge.Ports[0]}/tok";
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var process = Process.Start(psi) ?? throw new InvalidOperationException("failed to start kcap");
         _spawned.Add(process);
-        try { await process.StandardInput.WriteAsync(payload); }
+        try { await process.StandardInput.WriteAsync(payload.AsMemory(), cts.Token); }
         catch (IOException) { }
         finally { try { process.StandardInput.Close(); } catch (IOException) { } }
-        _ = await process.StandardOutput.ReadToEndAsync();
-        _ = await process.StandardError.ReadToEndAsync();
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var stdout = process.StandardOutput.ReadToEndAsync(cts.Token);
+        var stderr = process.StandardError.ReadToEndAsync(cts.Token);
+        await Task.WhenAll(stdout, stderr);
         await process.WaitForExitAsync(cts.Token);
     }
 
