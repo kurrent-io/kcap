@@ -5,6 +5,7 @@ using Microsoft.Extensions.Time.Testing;
 using WireMock.RequestBuilders;
 using WireMock.ResponseBuilders;
 using WireMock.Server;
+using WireMock.Settings;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Recording.PrDetection;
 
@@ -16,13 +17,17 @@ public class CodexHookInputWaitRelayTests {
     [TempHome] public required TempHome Home { get; init; }
     [TempConfigRoot] public required TempConfigRoot Config { get; init; }
 
+    /// On the address the hook dials. By default the server listens on every address, where another process can hold
+    /// the same port on loopback alone and take the relay.
+    static WireMockServer StartBridge() => WireMockServer.Start(new WireMockServerSettings { Urls = ["http://127.0.0.1:0"] });
+
     /// The payload carries no transcript, so neither the watcher nor the server post runs: the
     /// relay is the only thing this hook can reach the network with.
     [Test]
     [Arguments("Stop", true)]
     [Arguments("UserPromptSubmit", false)]
     public async Task Hosted_turn_boundaries_relay_to_the_daemon_bridge(string eventName, bool waiting) {
-        using var bridge = WireMockServer.Start();
+        using var bridge = StartBridge();
         bridge.Given(Request.Create().WithPath("/tok/codex/input-wait").UsingPost())
             .RespondWith(Response.Create().WithStatusCode(204));
         var hosted = new HostedAgent("agent-1", IsRendered: false, new DaemonBridge.Loopback($"http://127.0.0.1:{bridge.Ports[0]}/tok"));
@@ -43,7 +48,7 @@ public class CodexHookInputWaitRelayTests {
     /// restart off the parent without reading it as the parent starting a turn.
     [Test]
     public async Task A_child_tool_call_relays_its_verdict_as_the_childs() {
-        using var bridge = WireMockServer.Start();
+        using var bridge = StartBridge();
         bridge.Given(Request.Create().WithPath("/tok/codex/input-wait").UsingPost())
             .RespondWith(Response.Create().WithStatusCode(204));
         var hosted = new HostedAgent("agent-1", IsRendered: false, new DaemonBridge.Loopback($"http://127.0.0.1:{bridge.Ports[0]}/tok"));
