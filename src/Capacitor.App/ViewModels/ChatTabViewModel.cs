@@ -725,6 +725,12 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         HasQueuedMessages || HasDeliveryNotices || Held is { HasItems: true }
         || !(ShowsNotResumedNotice && _input.Availability != SendAvailability.Ready);
 
+    /// The usage limit that stopped the last turn, until another starts. It asks nothing, so the composer stays open.
+    public UsageLimitNoticeDto? UsageLimitNotice {
+        get;
+        private set => this.RaiseAndSetIfChanged(ref field, value);
+    }
+
     UsageLimitNoticeDto? _usageLimit;
     TerminalDialogDto? _terminalDialog;
     string? _interruption;
@@ -1832,6 +1838,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         if (signedOut != _signedOut) (_signInRestorePending, _signInRestored) = (signedOut, false);
         _signedOut = signedOut;
         RestoreLapsedMessage();
+        UsageLimitNotice = info.UsageLimit is { Kind: UsageLimitKinds.Failed } limit ? limit : null;
         ApplyTerminalMenu(info.UsageLimit, info.TerminalDialog);
         RefreshActivityNote();
         if (!switched) RefreshQueue();

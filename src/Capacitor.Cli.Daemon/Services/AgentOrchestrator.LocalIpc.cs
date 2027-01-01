@@ -196,7 +196,7 @@ internal partial class AgentOrchestrator {
                 // Null until the agent's first subagent report, a number from then on: the clock's
                 // count only while the agent is live, since nothing runs under a terminal one.
                 LiveSubagents: a.ActivityClock.LiveSubagents is { } live ? (a.Status == "Running" ? live : 0) : null,
-                UsageLimit: a.Status == "Running" ? a.UsageLimit : null,
+                UsageLimit: a.Status == "Running" ? a.UsageLimit ?? a.Runtime.UsageLimit : null,
                 TerminalDialog: a.Status == "Running" ? a.TerminalDialog : null,
                 SignInRequired: a.Status == "Running" && a.SignInRequired,
                 WorkingSince: a is { Status: "Running", ActivityClock.WorkingFor: { } working }

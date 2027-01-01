@@ -7,6 +7,7 @@ using Capacitor.Cli.Core.Accounts;
 using Capacitor.Cli.Core.Accounts.Readings;
 using Capacitor.Cli.Core.Acp;
 using Capacitor.Cli.Core.Harness.Codex;
+using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Daemon.Acp;
 using Capacitor.Cli.Daemon.Services;
 using Microsoft.Extensions.Logging;
@@ -187,7 +188,7 @@ internal sealed partial class CodexAppServerHostedAgentRuntime : IHostedAgentRun
         }
         _dispatcher = new CodexTurnInputDispatcher(
             startTurn: IssueTurnStartAsync, steerTurn: IssueTurnSteerAsync,
-            logger: logger, ct: _cts.Token, onTurnInFlight: flip => _clock?.SetTurnInFlight(flip),
+            logger: logger, ct: _cts.Token, onTurnInFlight: OnTurnInFlight,
             // Deferring the first turn seals the dispatcher — externally-reachable input arriving during
             // the source-claim window enqueues and waits; BeginFirstTurnAsync unseals it.
             sealedAtStart: deferFirstTurn, compact: IssueCompactAsync);
@@ -229,6 +230,12 @@ internal sealed partial class CodexAppServerHostedAgentRuntime : IHostedAgentRun
     /// <summary>Latest cumulative token usage reported over <c>thread/tokenUsage/updated</c>, or null
     /// if none has arrived yet.</summary>
     public CodexTokenUsage? Usage { get; private set; }
+
+    // Written on the read loop and by the dispatcher, read by the status snapshot.
+    volatile UsageLimitNoticeDto? _usageLimit;
+
+    /// <inheritdoc/>
+    public UsageLimitNoticeDto? UsageLimit => _usageLimit;
 
     // ── IAcpTranscriptSource ──────────────────────────────────────────
     // The canonical session id is the app-server thread id (== the rollout filename id and the hook
@@ -583,6 +590,12 @@ internal sealed partial class CodexAppServerHostedAgentRuntime : IHostedAgentRun
 
     // ── Notifications & the always-decline approval bridge ─────────────────────────────────────
 
+    // The clock publishes the status row, so the limit is cleared first.
+    void OnTurnInFlight(bool inFlight) {
+        if (inFlight) _usageLimit = null;
+        _clock?.SetTurnInFlight(inFlight);
+    }
+
     void HandleNotification(AcpNotification n) {
         switch (n.Method) {
             // Every thread of the session reports here. A subagent's turns, usage and model are not the hosted agent's.
@@ -596,8 +609,15 @@ internal sealed partial class CodexAppServerHostedAgentRuntime : IHostedAgentRun
                 break;
             case "turn/completed": {
                 var turn = n.Params is { } p ? p.Obj("turn") : null;
-                if (turn?.Str("status") is "failed")
-                    _logger.LogWarning("codex app-server: turn failed: {Error}", turn?.Obj("error")?.Str("message") ?? "(no error message)");
+                if (turn?.Str("status") is "failed") {
+                    var error   = turn?.Obj("error");
+                    var message = error?.Str("message");
+                    _logger.LogWarning("codex app-server: turn failed: {Error}", message ?? "(no error message)");
+                    // Codex often sends the reset time only in the message. Set before the dispatcher ends the turn,
+                    // which publishes the status row.
+                    if (error?.Str("codexErrorInfo") is "usageLimitExceeded")
+                        _usageLimit = new UsageLimitNoticeDto(UsageLimitKinds.Failed, message ?? "", prompt: "", options: null);
+                }
                 _dispatcher.OnTurnCompleted(turn?.Str("id"));
                 break;
             }

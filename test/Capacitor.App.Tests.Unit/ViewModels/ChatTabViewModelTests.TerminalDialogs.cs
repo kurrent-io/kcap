@@ -54,6 +54,27 @@ public partial class ChatTabViewModelTests {
         });
     }
 
+    /// The turn is already over, so the notice asks nothing and a message can still be sent.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_usage_limit_that_stopped_the_turn_is_shown_and_a_message_can_be_sent() {
+        await RunOnUiAsync(async () => {
+            var h = new Harness(TranscriptChat.For("codex"), input: new KeyRecordingInput());
+            var notice = new UsageLimitNoticeDto(UsageLimitKinds.Failed, "You've hit your usage limit. Try again at 9:30 AM.", "", null);
+            try {
+                await h.PushAsync(Agent("a1", "codex", hasTerminal: false) with { Status = "Running", UsageLimit = notice });
+                h.Chat.ComposerText = "keep going";
+
+                await Assert.That(h.Chat.UsageLimitNotice).IsEqualTo(notice);
+                await Assert.That(h.Chat.HasTerminalMenu).IsFalse();
+                await Assert.That(await h.Chat.SendCommand.CanExecute.FirstAsync()).IsTrue();
+
+                await h.PushAsync(Agent("a1", "codex", hasTerminal: false) with { Status = "Running" });
+                await Assert.That(h.Chat.UsageLimitNotice).IsNull();
+            } finally { await h.TeardownAsync(); }
+        });
+    }
+
     [Test]
     [NotInParallel("AvaloniaSession")]
     public async Task A_usage_limit_choice_sends_one_digit_and_a_failed_send_can_be_retried() {
