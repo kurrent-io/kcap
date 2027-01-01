@@ -372,7 +372,7 @@
                                         AutomationProperties.Name="{Binding Label, StringFormat='Add slice to {0}'}"
                                         Command="{Binding $parent[local:WorkItemPageView].((workItemPage:WorkItemPageViewModel)DataContext).ComposeCommand}"
                                         CommandParameter="{Binding Status}" Click="OnAddSliceClick">
-                                    <views:AppIcon Kind="Plus" Size="14" Foreground="{StaticResource KcapMutedBrush}" />
+                                    <views:AppIcon Kind="Plus" Size="16" Foreground="{StaticResource KcapMutedBrush}" />
                                 </Button>
                             </DataTemplate>
                         </ContentControl.DataTemplates>
@@ -455,7 +455,7 @@
                                                     <Button Grid.Column="1" Classes="kcapGhost kcapIcon makePart" ToolTip.Tip="Make slice" VerticalAlignment="Top" Margin="0,-4,-4,-4"
                                                             Command="{Binding $parent[local:WorkItemPageView].((workItemPage:WorkItemPageViewModel)DataContext).MakePartCommand}"
                                                             CommandParameter="{Binding}" AutomationProperties.Name="{Binding Text, StringFormat='Make {0} a slice'}">
-                                                        <views:AppIcon Kind="Plus" Size="14" Foreground="{StaticResource KcapMutedBrush}" />
+                                                        <views:AppIcon Kind="Plus" Size="16" Foreground="{StaticResource KcapMutedBrush}" />
                                                     </Button>
                                                 </Grid>
                                             </Border>
@@ -602,7 +602,7 @@
                                     <Button x:Name="AddPartButton" Classes="kcapGhost kcapIcon" ToolTip.Tip="Add slice"
                                             AutomationProperties.Name="Add slice" Command="{Binding ComposeCommand}"
                                             CommandParameter="{x:Static vm:WorkStatus.Open}" Click="OnAddSliceClick">
-                                        <views:AppIcon Kind="Plus" Size="14" Foreground="{StaticResource KcapMutedBrush}" />
+                                        <views:AppIcon Kind="Plus" Size="16" Foreground="{StaticResource KcapMutedBrush}" />
                                     </Button>
                                 </StackPanel>
                             </Grid>

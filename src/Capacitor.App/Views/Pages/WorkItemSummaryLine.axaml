@@ -14,7 +14,7 @@
     <StackPanel Orientation="Horizontal" Spacing="6">
         <TextBlock Text="Work item" />
         <TextBlock Text="·" />
-        <views:AppIcon Kind="{Binding StatusIcon}" Size="14" VerticalAlignment="Center"
+        <views:AppIcon Kind="{Binding StatusIcon}" Size="12" VerticalAlignment="Center"
                        Foreground="{Binding Status, Converter={x:Static views:WorkStatusBrushConverter.Instance}}" />
         <TextBlock Text="{Binding StatusLabel}" />
         <TextBlock Text="·" IsVisible="{Binding HasSlices}" />

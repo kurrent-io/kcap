@@ -89,7 +89,7 @@ public sealed class FilterPicker : Button {
             rows.ItemsSource = matches.Select((c, at) => new FilterPickerRow(c, StartsGroup: at > 0 && at == listed)).ToList();
             empty.IsVisible = matches.Count == 0;
         }
-        rows.ItemTemplate = new FuncDataTemplate<FilterPickerRow>((item, _) => item is null ? null : Row(item));
+        rows.ItemTemplate = new FuncDataTemplate<FilterPickerRow?>((item, _) => item is null ? null : Row(item));
         search.TextChanged += (_, _) => Narrow();
         search.KeyDown += (_, e) => {
             if (e.Key == Key.Enter && matches.Count > 0) {
