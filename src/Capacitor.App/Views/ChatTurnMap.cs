@@ -9,7 +9,7 @@ namespace Capacitor.App.Views;
 /// stretch standing for history not loaded yet is dotted.
 internal sealed class ChatTurnMap : Control {
     internal const int MaxBuckets = 96;
-    internal const double Inset = 5;
+    const double Inset = 5;
     // The pill's rounded ends reach past the stretch of transcript it stands for, so the turn at the top of the
     // view sits on its straight part rather than in a cap.
     const double CapRoom = 9;
