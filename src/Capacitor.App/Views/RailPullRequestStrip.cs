@@ -283,7 +283,8 @@ public sealed class RailPullRequestStrip : Panel {
                 Spacing = 3,
                 Children = {
                     new TextBlock {
-                        Text = item.Label, FontSize = TypeScale.Body, TextTrimming = TextTrimming.CharacterEllipsis,
+                        Text = item.Label, FontSize = TypeScale.Body, TextWrapping = TextWrapping.Wrap, MaxLines = 2,
+                        TextTrimming = TextTrimming.CharacterEllipsis,
                         Foreground = (IBrush)this.FindResource("KcapTextBrush")!,
                     },
                     new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*"), Children = { state, detail } },
@@ -294,7 +295,6 @@ public sealed class RailPullRequestStrip : Panel {
         };
         option.Classes.Add("kcapGhost");
         AutomationProperties.SetName(option, $"Open {item.Detail}: {item.Label}");
-        StructuredTooltip.SetModel(option, item.PickerTip);
         option.Click += (_, _) => {
             flyout.Hide();
             session.OpenPullRequestChoiceCommand.Execute(item).Subscribe();

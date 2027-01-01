@@ -5,16 +5,23 @@
              x:Class="Capacitor.App.Views.Pages.SessionsPageRowView"
              x:DataType="sessionsPage:SessionsPageRow">
     <Grid ColumnDefinitions="20,*,Auto">
-        <views:SessionStatusSlot Height="18" DataContext="{Binding Status}" />
+        <Panel Height="18" VerticalAlignment="Top">
+            <Panel IsVisible="{Binding !VendorLeads}">
+                <views:SessionStatusSlot Height="18" DataContext="{Binding Status}" />
+            </Panel>
+            <Border Width="12" Height="12" HorizontalAlignment="Left" VerticalAlignment="Center" Background="Transparent"
+                    IsVisible="{Binding VendorLeads}"
+                    AutomationProperties.Name="{Binding Vendor, Converter={x:Static views:VendorLabelConverter.Instance}}"
+                    AutomationProperties.AccessibilityView="Content">
+                <ContentControl HorizontalAlignment="Center" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw"
+                                Content="{Binding Vendor, Converter={x:Static views:VendorGlyphConverter.Instance}, ConverterParameter=12}" />
+            </Border>
+        </Panel>
         <StackPanel Grid.Column="1" Spacing="2">
             <TextBlock Text="{Binding Title}" FontSize="13.5" TextTrimming="CharacterEllipsis" />
-            <DockPanel>
-                <ContentControl Width="12" Height="12" Margin="0,0,5,0" VerticalAlignment="Center" IsVisible="{Binding Vendor, Converter={x:Static ObjectConverters.IsNotNull}}"
-                                AutomationProperties.Name="{Binding Vendor, Converter={x:Static views:VendorLabelConverter.Instance}}"
-                                Content="{Binding Vendor, Converter={x:Static views:VendorGlyphConverter.Instance}, ConverterParameter=12}" />
-                <TextBlock Text="{Binding Subtitle}" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
-                           Foreground="{StaticResource KcapMutedBrush}" />
-            </DockPanel>
+            <TextBlock Text="{Binding Subtitle}" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+                       Foreground="{StaticResource KcapMutedBrush}"
+                       IsVisible="{Binding Subtitle, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
         </StackPanel>
         <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Top" Margin="8,1,0,0">
             <views:OwnerAvatar VerticalAlignment="Center" Initials="{Binding OwnerInitials}" Url="{Binding OwnerAvatarUrl}"
