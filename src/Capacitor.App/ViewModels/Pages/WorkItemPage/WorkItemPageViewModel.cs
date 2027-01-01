@@ -8,6 +8,7 @@ using System.Reactive.Subjects;
 using Capacitor.App.Services;
 using Capacitor.App.ViewModels.NextWork;
 using Capacitor.Remote.Models;
+using Lucide.Avalonia;
 using ReactiveUI.Reactive;
 
 namespace Capacitor.App.ViewModels.Pages.WorkItemPage;
@@ -95,6 +96,26 @@ public sealed partial class WorkItemPageViewModel : ReactiveObject, IPage {
 
     public double ProgressSweep { get; private set => this.RaiseAndSetIfChanged(ref field, value); }
 
+    public WorkStatus Status {
+        get;
+        private set {
+            this.RaiseAndSetIfChanged(ref field, value);
+            this.RaisePropertyChanged(nameof(StatusLabel));
+            this.RaisePropertyChanged(nameof(StatusIcon));
+        }
+    } = WorkStatus.Open;
+
+    public string StatusLabel => Status.Label();
+    public LucideIconKind StatusIcon => Status.Icon();
+
+    public bool HasSlices { get; private set => this.RaiseAndSetIfChanged(ref field, value); }
+
+    public bool ShowsNoSlices { get; private set => this.RaiseAndSetIfChanged(ref field, value); }
+
+    public bool ShowsNoLinks { get; private set => this.RaiseAndSetIfChanged(ref field, value); }
+
+    public string SlicesDoneText { get; private set => this.RaiseAndSetIfChanged(ref field, value); } = "";
+
     public string ProgressText { get; private set => this.RaiseAndSetIfChanged(ref field, value); } = "";
 
     public bool IsLoading { get; private set => this.RaiseAndSetIfChanged(ref field, value); } = true;
@@ -102,6 +123,17 @@ public sealed partial class WorkItemPageViewModel : ReactiveObject, IPage {
     public string? Message { get; private set => this.RaiseAndSetIfChanged(ref field, value); }
 
     public ReadOnlyCollection<WorkItemPageGroup> Groups { get; private set => this.RaiseAndSetIfChanged(ref field, value); } = ReadOnlyCollection<WorkItemPageGroup>.Empty;
+
+    public ReadOnlyCollection<WorkItemPageGroup> StatusGroups { get; private set => this.RaiseAndSetIfChanged(ref field, value); } = ReadOnlyCollection<WorkItemPageGroup>.Empty;
+
+    /// Null when there are none.
+    public WorkItemPageGroup? LooseEnds { get; private set => this.RaiseAndSetIfChanged(ref field, value); }
+
+    /// The sessions on the work item but in no slice; null when there are none.
+    public WorkItemPageGroup? OtherSessions { get; private set => this.RaiseAndSetIfChanged(ref field, value); }
+
+    public WorkItemPageCappedList<WorkItemPageLink> ShownLinks { get; } = new();
+    public WorkItemPageCappedList<WorkItemPublishedPage> ShownPages { get; } = new();
 
     public WorkItemPageTree Tree { get; private set => this.RaiseAndSetIfChanged(ref field, value); } = WorkItemPageTree.Empty;
 

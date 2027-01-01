@@ -24,6 +24,8 @@ public abstract class WorkItemPageGroup : ReactiveObject {
 
     public string Label { get; }
 
+    public string Heading => Label.ToUpperInvariant();
+
     public LucideIconKind Icon { get; }
 
     public abstract int Count { get; }

@@ -157,8 +157,24 @@
         <Setter Property="BorderThickness" Value="0" />
     </Style>
 
+    <Style Selector="Border.workItemIslandShadow">
+        <Setter Property="Background" Value="{StaticResource KcapReadingPaneBrush}" />
+    </Style>
+    <Style Selector="Border.workItemIslandShadow.starter">
+        <Setter Property="BorderBrush" Value="{StaticResource KcapBorderBrush}" />
+        <Setter Property="BorderThickness" Value="0,0,1,0" />
+    </Style>
+    <!-- The line between a chat and the work item docked beside it; Modern has the gap between islands. -->
+    <Style Selector="Border.dockedPage">
+        <Setter Property="BorderBrush" Value="{StaticResource KcapBorderBrush}" />
+        <Setter Property="BorderThickness" Value="1,0,0,0" />
+    </Style>
+    <Style Selector=":is(TopLevel).modern Border.dockedPage">
+        <Setter Property="BorderThickness" Value="0" />
+    </Style>
     <Style Selector=":is(TopLevel).modern Border.workspaceIslandShadow,
                      :is(TopLevel).modern Border.launcherIslandShadow,
+                     :is(TopLevel).modern Border.workItemIslandShadow,
                      :is(TopLevel).modern pages|ListPage /template/ Border#PART_IslandShadow">
         <Setter Property="Margin" Value="5,52,5,10" />
         <Setter Property="CornerRadius" Value="16" />
@@ -168,6 +184,7 @@
     </Style>
     <Style Selector=":is(TopLevel).modernGlass Border.workspaceIslandShadow,
                      :is(TopLevel).modernGlass Border.launcherIslandShadow,
+                     :is(TopLevel).modernGlass Border.workItemIslandShadow,
                      :is(TopLevel).modernGlass pages|ListPage /template/ Border#PART_IslandShadow">
         <Setter Property="BoxShadow" Value="{DynamicResource KcapModernIslandShadow}" />
     </Style>
@@ -223,12 +240,14 @@
                      :is(TopLevel).modern rail|SessionRailView ScrollBar:vertical,
                      :is(TopLevel).modern TabControl.settingsSidebar ScrollBar:vertical,
                      :is(TopLevel).modern views|LauncherPaneView ScrollBar:vertical,
+                     :is(TopLevel).modern ScrollViewer#WorkItemScroll /template/ ScrollBar#PART_VerticalScrollBar,
                      :is(TopLevel).modern pages|ListPage /template/ ScrollViewer#PART_Scroll /template/ ScrollBar#PART_VerticalScrollBar">
         <Setter Property="Margin" Value="0,12,1,12" />
     </Style>
     <Style Selector=":is(TopLevel).modern rail|SessionRailView ScrollViewer#RailScroll,
                      :is(TopLevel).modern views|WorkContextView ScrollViewer#PaneScroll,
                      :is(TopLevel).modern views|LauncherPaneView > ScrollViewer,
+                     :is(TopLevel).modern ScrollViewer#WorkItemScroll,
                      :is(TopLevel).modern pages|ListPage /template/ ScrollViewer#PART_Scroll,
                      :is(TopLevel).modern TabControl.settingsSidebar /template/ ScrollViewer#PART_SidebarScroll,
                      :is(TopLevel).modern ScrollViewer#InboxList">

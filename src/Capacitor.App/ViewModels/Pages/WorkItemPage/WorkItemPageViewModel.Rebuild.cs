@@ -56,12 +56,16 @@ public sealed partial class WorkItemPageViewModel {
 
     void UpdateHeader(WorkItemPartsDto read) {
         Title = read.WorkItem.Title;
+        Status = WorkStatusExtensions.ParseWorkStatus(read.Status);
         Goal = string.IsNullOrWhiteSpace(read.Goal) ? null : read.Goal.Trim();
     }
 
     void UpdateProgress(IReadOnlyList<WorkItemPagePart> parts) {
         var doneCount = parts.Count(part => part.Status == WorkStatus.Done);
         ProgressText = parts.Count == 0 ? "" : $"{doneCount}/{parts.Count}";
+        SlicesDoneText = $"{doneCount} of {parts.Count} {(parts.Count == 1 ? "slice" : "slices")} done";
+        HasSlices = parts.Count > 0;
+        ShowsNoSlices = parts.Count == 0 && Composing is null;
         ProgressSweep = parts.Count == 0 ? 0 : 360.0 * doneCount / parts.Count;
     }
 
@@ -81,6 +85,9 @@ public sealed partial class WorkItemPageViewModel {
             otherSessionsGroup,
         ];
         Groups = new([.. listOrder.Where(group => group.Count > 0 || group is WorkItemPageStatusGroup { IsComposing: true })]);
+        StatusGroups = new([.. Groups.Where(group => group is WorkItemPageStatusGroup)]);
+        LooseEnds = looseEndsGroup.Count > 0 ? looseEndsGroup : null;
+        OtherSessions = otherSessionsGroup.Count > 0 ? otherSessionsGroup : null;
     }
 
     List<WorkItemPagePart> CreateParts(WorkItemPartsDto read) =>
@@ -149,11 +156,14 @@ public sealed partial class WorkItemPageViewModel {
     public ReactiveCommand<Unit, Unit> ClosePageCommand { get; }
 
     void ShowResources(WorkItemPartsDto read) {
-        Links = new([.. WorkItemPageLink.From(read.Links).Concat(read.Parts.SelectMany(part => WorkItemPageLink.From(part.Links, part.Title))).DistinctBy(link => link.Url ?? link.ShortKey)]);
+        Links = new([.. WorkItemPageLink.From(read.Links).Concat(read.Parts.SelectMany(part => WorkItemPageLink.From(part.Links, part.Title))).DistinctBy(link => link.Url ?? link.ShortKey).OrderBy(link => link.IsSettled)]);
+        ShowsNoLinks = Links.Count == 0;
         Pages = new([.. read.Pages.Select(page => new WorkItemPublishedPage(page.ArtefactId,
             string.IsNullOrWhiteSpace(page.Title) ? "Untitled page" : page.Title,
             $"Page · v{page.LatestVersion} · {FormatRelativeTime(page.UpdatedAt)}",
             page.Url))]);
+        ShownLinks.Set(Links);
+        ShownPages.Set(Pages);
     }
 
     void OpenLink(WorkItemPageLink link) {

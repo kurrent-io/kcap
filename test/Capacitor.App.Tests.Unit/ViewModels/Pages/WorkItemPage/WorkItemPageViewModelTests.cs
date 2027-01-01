@@ -58,6 +58,30 @@ public class WorkItemPageViewModelTests {
         await Assert.That(page.Message).IsNotNull();
     });
 
+    /// Without slices the page offers to add one until the field for it opens, and what is on the work item itself
+    /// stays apart from the slices, so both layouts can show it.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_work_item_without_slices_says_so_and_keeps_its_loose_ends() => AvaloniaSession.WithImmediateRxScheduler(async () => {
+        var api = new FakeWorkItemPageApi {
+            Status = "in_review", Parts = [], Sessions = [.. FakeWorkItemPageApi.In(null, "s1")],
+            LooseEnds = [new() { LooseEndId = "l1", Text = "Rename the page" }],
+        };
+        using var directory = new FakeAgentDirectory();
+        using var page = Page(api, directory);
+
+        await Assert.That(page.StatusLabel).IsEqualTo("In review");
+        await Assert.That((page.HasSlices, page.ShowsNoSlices)).IsEqualTo((false, true));
+        await Assert.That((page.LooseEnds?.Count, page.OtherSessions?.Count)).IsEqualTo((1, 1));
+
+        await page.ComposeCommand.Execute(WorkStatus.Open);
+        await Assert.That(page.ShowsNoSlices).IsFalse();
+        await Assert.That(page.StatusGroups).HasSingleItem();
+
+        page.CloseComposer();
+        await Assert.That(page.ShowsNoSlices).IsTrue();
+    });
+
     /// Resources lists the work item's own links and its slices' links once each, a slice's link naming its slice.
     [Test]
     [NotInParallel("AvaloniaSession")]
@@ -73,6 +97,27 @@ public class WorkItemPageViewModelTests {
 
         await Assert.That(page.Links.Select(link => (link.DisplayKey, link.PartTitle)))
             .IsEquivalentTo([("WI-1", (string?)null), ("PR#12", "Card form")], CollectionOrdering.Matching);
+    });
+
+    /// A long list of resources shows a few until it is expanded, what is still open first, and stays expanded when the
+    /// page is read again.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task Long_resources_show_the_open_ones_first_until_expanded() => AvaloniaSession.WithImmediateRxScheduler(async () => {
+        static WorkItemLinkDto Pr(int number, string state) => new() { Kind = "pr", ShortKey = $"!{number}", State = state, Url = $"https://github.com/o/r/pull/{number}" };
+        var api = new FakeWorkItemPageApi { Links = [Pr(1, "merged"), Pr(2, "closed"), Pr(3, "open"), Pr(4, "merged"), Pr(5, "open")] };
+        using var directory = new FakeAgentDirectory();
+        using var page = Page(api, directory);
+
+        await Assert.That(page.ShownLinks.Visible.Select(link => link.DisplayKey)).IsEquivalentTo(["PR#3", "PR#5", "PR#1"], CollectionOrdering.Matching);
+        await Assert.That(page.ShownLinks.ToggleLabel).IsEqualTo("Show 2 more");
+
+        await page.ShownLinks.ToggleCommand.Execute();
+        page.HoldRebuilds(true);
+        await page.ComposeCommand.Execute(WorkStatus.Open);
+        page.HoldRebuilds(false);
+
+        await Assert.That(page.ShownLinks.Visible).Count().IsEqualTo(5);
     });
 
     static WorkItemPartDetailDto Waiting(string id, params string[] on) =>

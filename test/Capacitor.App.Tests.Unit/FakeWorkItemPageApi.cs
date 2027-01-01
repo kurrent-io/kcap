@@ -12,6 +12,8 @@ public sealed class FakeWorkItemPageApi : IWorkItemPageApi {
     public IObservable<IReadOnlySet<string>> SuggestedSessions => Observable.Return<IReadOnlySet<string>>(FrozenSet<string>.Empty);
     public List<WorkItemLinkDto> Links { get; init; } = [];
     public List<WorkItemPartDetailDto> Parts { get; init; } = [Part("p1", "in_progress")];
+    public string Status { get; init; } = "";
+    public List<WorkItemLooseEndDto> LooseEnds { get; init; } = [];
     public List<WorkItemSessionDto> Sessions { get; init; } = [.. In("p1", "s1")];
 
     public static WorkItemPartDetailDto Part(string id, string status) => new() { WorkItemId = id, Title = id == "p1" ? "Card form" : id, Status = status };
@@ -26,7 +28,7 @@ public sealed class FakeWorkItemPageApi : IWorkItemPageApi {
     string? _goal = "Pay in two steps";
 
     public Task<WorkItemPartsDto?> ReadAsync(string workItemId, CancellationToken ct) => Task.FromResult<WorkItemPartsDto?>(
-        new() { WorkItem = new() { WorkItemId = workItemId, Title = _title }, Goal = _goal, Parts = Parts, Links = Links, Sessions = Sessions });
+        new() { WorkItem = new() { WorkItemId = workItemId, Title = _title }, Goal = _goal, Status = Status, LooseEnds = LooseEnds, Parts = Parts, Links = Links, Sessions = Sessions });
     public Task<bool> RenameAsync(string workItemId, string title, CancellationToken ct) => Record($"title {title}", () => _title = title);
     public Task<bool> SetGoalAsync(string workItemId, string? goal, CancellationToken ct) => Record($"goal {goal ?? "<none>"}", () => _goal = goal);
     public Task<bool> SetStatusAsync(string workItemId, string? status, CancellationToken ct) => Record($"status {workItemId} {status ?? "<links>"}");
