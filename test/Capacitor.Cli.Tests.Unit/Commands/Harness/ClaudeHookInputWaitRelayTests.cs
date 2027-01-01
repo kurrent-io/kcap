@@ -45,7 +45,6 @@ public class ClaudeHookInputWaitRelayTests {
 
     [Test]
     [Arguments("Stop", null, true)]
-    [Arguments("UserPromptSubmit", null, false)]
     [Arguments("PreToolUse", null, false)]
     [Arguments("PreToolUse", "toolu_01LCUSYc3zfS3cvBtUJChxfJ", false)]
     public async Task Hosted_turn_boundaries_relay_to_the_daemon_bridge(string eventName, string? toolUseId, bool waiting) {
@@ -60,6 +59,25 @@ public class ClaudeHookInputWaitRelayTests {
         var relayed = bridge.LogEntries.Single(e => e.RequestMessage.Path == "/tok/claude/input-wait");
         var body    = JsonNode.Parse(relayed.RequestMessage.Body!)!;
         await Assert.That(body["waiting"]!.GetValue<bool>()).IsEqualTo(waiting);
+        await Assert.That(body["agent_id"]!.GetValue<string>()).IsEqualTo("agent-1");
+        await Assert.That(body["session_id"]!.GetValue<string>()).IsEqualTo(Sid);
+        await Assert.That(body["cwd"]!.GetValue<string>()).IsEqualTo("/tmp");
+    }
+
+    /// The manifest runs only the side hooks on a prompt, so the turn it starts is reported by the
+    /// relay Program runs beside them, not by the main handler.
+    [Test]
+    public async Task A_hosted_prompt_reaches_the_daemon_bridge_as_a_turn_start() {
+        using var bridge = WireMockServer.Start();
+        bridge.Given(Request.Create().WithPath("/tok/claude/input-wait").UsingPost())
+            .RespondWith(Response.Create().WithStatusCode(204));
+        var hosted  = new HostedAgent("agent-1", IsRendered: false, new DaemonBridge.Loopback($"http://127.0.0.1:{bridge.Ports[0]}/tok"));
+        var command = new ClaudeHookCommand(Config.Root, Resolutions.At("http://server.example", Config.Root), new HookClock(new FakeTimeProvider()), Home, TestHarnesses.Under(Home), hosted, new FixedCapacitorHttpClient(), TestWatchers.For(Config.Root, Resolutions.At("http://server.example", Config.Root), new FixedCapacitorHttpClient()), SystemProcessStarter.Instance, router: new GitProviderRouter(), workdir: new WorkingDirectory(AppContext.BaseDirectory), accounts: TestAccounts.None);
+
+        await command.RelayToDaemonAsync($$"""{"hook_event_name":"UserPromptSubmit","session_id":"{{Sid}}","cwd":"/tmp","prompt":"hello"}""");
+
+        var body = JsonNode.Parse(bridge.LogEntries.Single(e => e.RequestMessage.Path == "/tok/claude/input-wait").RequestMessage.Body!)!;
+        await Assert.That(body["waiting"]!.GetValue<bool>()).IsFalse();
         await Assert.That(body["agent_id"]!.GetValue<string>()).IsEqualTo("agent-1");
         await Assert.That(body["session_id"]!.GetValue<string>()).IsEqualTo(Sid);
         await Assert.That(body["cwd"]!.GetValue<string>()).IsEqualTo("/tmp");

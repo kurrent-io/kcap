@@ -99,6 +99,44 @@ public class ChatDeliveryStateTests {
         } finally { await h.Chat.TeardownAsync(); }
     });
 
+    /// A hosted agent's daemon presses the Enter, and again when no turn follows, so a message an idle agent never
+    /// takes reads as not picked up. The row is held, so it asks for a discard before the message is sent again. The
+    /// discard puts it back in the composer, and waits for a draft there to go rather than overwrite it or lose the row.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_hosted_agents_message_an_idle_agent_never_takes_reads_not_picked_up() => RunOnUiAsync(async () => {
+        var h = new Rig(awaitingInput: true);
+        try {
+            await h.SeededAsync();
+            h.Chat.ComposerText = "mine";
+            await h.Chat.SendCommand.Execute();
+            h.Queue.OnNext([Item("mine", Guid.NewGuid())]);
+            var own = h.Chat.QueuedMessages.Single();
+            await Assert.That(own.PickupNote).IsEqualTo(QueuedChatMessage.IdlePickupNote);
+
+            await h.TickForAsync(ChatTabViewModel.DaemonPickupWait);
+
+            await Assert.That(own.IsNotPickedUp).IsTrue();
+            await Assert.That(own.PickupNote).IsEqualTo(QueuedChatMessage.NotPickedUpHeldNote);
+            await Assert.That(own.CanSendNow).IsFalse();
+            await Assert.That(own.CanDiscard).IsTrue();
+
+            h.Chat.ComposerText = "a draft";
+            await h.Chat.DiscardQueuedCommand.Execute(own);
+
+            await Assert.That(h.Chat.QueuedMessages).Contains(own);
+            await Assert.That(h.Chat.ComposerText).IsEqualTo("a draft");
+            await Assert.That(h.Chat.ComposerHint).IsEqualTo(ChatTabViewModel.DiscardNeedsComposerNotice);
+
+            h.Chat.ComposerText = "";
+            await h.Chat.DiscardQueuedCommand.Execute(own);
+
+            await Assert.That(h.Chat.QueuedMessages).IsEmpty();
+            await Assert.That(h.Chat.ComposerText).IsEqualTo("mine");
+            await Assert.That(h.Chat.ComposerHint).IsNotEqualTo(ChatTabViewModel.DiscardNeedsComposerNotice);
+        } finally { await h.Chat.TeardownAsync(); }
+    });
+
     /// A state this build does not know is shown as a hosted agent's message is, with no delivery line.
     [Test]
     [NotInParallel("AvaloniaSession")]
@@ -277,25 +315,32 @@ public class ChatDeliveryStateTests {
         public readonly Subject<IReadOnlyList<QueuedInputItem>> Queue = new();
         public readonly BehaviorSubject<ChatSessionInfo> Session;
         public readonly ChatTabViewModel Chat;
+        readonly FakeTimeProvider _time = new();
 
-        public Rig(bool attached = false, IObservable<ViewerIdentityDto?>? identity = null) {
+        public Rig(bool attached = false, IObservable<ViewerIdentityDto?>? identity = null, bool? awaitingInput = null) {
             var lane = new FakeServerLane();
             lane.StatusSubject.OnNext(new(ServerLaneState.Connected, Subject: "u2"));
             var access = new BehaviorSubject<SessionAccessState>(SessionAccessState.Established);
             var row = AgentRow.FromRemote(new AgentInstanceDto {
                 AgentId = "a1", SessionId = "s1", Status = "running", DaemonName = "work-mac", OwnerUserId = "u2", Vendor = "claude",
-                Attached = attached,
+                Attached = attached, AwaitingInput = awaitingInput,
             });
             var session = Session = new BehaviorSubject<ChatSessionInfo>(ChatSessionInfo.FromRemote(row, ended: false));
             var input = new ServerChatInput("a1", lane, access, session, hasTerminal: !attached,
                 senderIdentity: identity ?? Observable.Return<ViewerIdentityDto?>(new() { UserId = "u2" }));
-            var time = new FakeTimeProvider();
             Chat = new ChatTabViewModel(
                 "a1", AgentOrigin.Remote, session, Observable.Return<string[]?>(null), input, new NoAttachmentUploader(),
-                _ => new SeedFeed(), new RecordingOpener(), time, new FakePermissionService(), new SessionRuns(time), serverQueue: Queue);
+                _ => new SeedFeed(), new RecordingOpener(), _time, new FakePermissionService(), new SessionRuns(_time), serverQueue: Queue);
         }
 
         public Task SeededAsync() => WaitUntilAsync(() => Chat.HasSeed, what: "the seed");
+
+        public async Task TickForAsync(TimeSpan span) {
+            for (var waited = TimeSpan.Zero; waited <= span; waited += ChatTabViewModel.PollInterval) {
+                _time.Advance(ChatTabViewModel.PollInterval);
+                await (Chat.PendingReadForTesting ?? Task.CompletedTask);
+            }
+        }
     }
 
     /// Resets once, which seeds the chat, and reads nothing after.

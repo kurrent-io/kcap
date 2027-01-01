@@ -671,6 +671,32 @@ public partial class ChatTabViewModelTests {
         });
     }
 
+    /// Where the daemon presses the Enter it presses the second one too, so the pane adds none and
+    /// marks the row only once the daemon's retry has had its time.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task An_unechoed_send_the_daemon_submits_reads_not_picked_up_without_an_enter_from_the_pane() {
+        await RunOnUiAsync(async () => {
+            var input = new ScriptedInput { DaemonSubmitsValue = true };
+            var h = new Harness(TranscriptChat.For("claude"), input: input);
+            var path = Tmp.CreateFile("t.jsonl", [AssistantLine]);
+            await h.PushAsync(Dto(path) with { AwaitingInput = true });
+            await SendAsync(h, input, "look");
+
+            await TickForAsync(h, ChatTabViewModel.PickupWait * 2);
+            await Assert.That(h.Chat.QueuedMessages).IsEmpty();
+            await Assert.That(h.Chat.Items.OfType<UserTurnItem>().Single(t => t.IsSending).Text).IsEqualTo("look");
+
+            await TickForAsync(h, ChatTabViewModel.DaemonPickupWait);
+            var queued = h.Chat.QueuedMessages.Single();
+            await Assert.That(queued.IsNotPickedUp).IsTrue();
+            await Assert.That(queued.PickupNote).IsEqualTo(QueuedChatMessage.NotPickedUpNote);
+            await Assert.That(queued.CanSendNow).IsTrue();
+            await Assert.That(input.Resubmits).IsEqualTo(0);
+            await h.TeardownAsync();
+        });
+    }
+
     /// A send made mid-turn waits in the agent's own queue until the turn ends, so the clock runs
     /// only while the agent is not working.
     [Test]

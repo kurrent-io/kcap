@@ -14,7 +14,9 @@ public sealed class QueuedChatMessage(string text, int composerEdits, int genera
     public const string IdlePickupNote = "The agent is not in a step";
     public const string UnknownPickupNote = "Waiting for delivery confirmation from the agent";
     public const string NotCancelledDiscardTip = "Stop tracking this message. It is not cancelled: the agent may still receive it.";
+    public const string NotPickedUpDiscardTip = "Put this message back in the composer to send it again. It is not cancelled: the agent may still receive it.";
     public const string NotPickedUpNote = "The agent hasn't picked this up. Check its terminal, then send it again or discard it";
+    public const string NotPickedUpHeldNote = "The agent hasn't picked this up. Check its terminal, then discard it and send it again";
     public const string ReturnedNote = "This message was not confirmed while the agent reconnected. Check the chat before sending it again.";
 
     public string Text { get; } = text;
@@ -74,10 +76,11 @@ public sealed class QueuedChatMessage(string text, int composerEdits, int genera
     }
 
     /// Which wait the row describes. A channel that is still delivering the last paste is not a step. The server's
-    /// word on a message to an attached agent outranks what this pane can tell.
+    /// word on a message to an attached agent outranks what this pane can tell. A row the server holds has no
+    /// Send again: a second copy would be the one its echo leaves pending.
     public string? PickupNote => DeliveryState is not null
         ? IsSettled ? null : DeliveryNote
-        : !IsAwaitingPickup ? null : IsNotPickedUp ? NotPickedUpNote : _agentIdle switch {
+        : !IsAwaitingPickup ? null : IsNotPickedUp ? IsServerHeld ? NotPickedUpHeldNote : NotPickedUpNote : _agentIdle switch {
             true => IdlePickupNote,
             false => AwaitingPickupNote,
             null => UnknownPickupNote,
@@ -122,6 +125,7 @@ public sealed class QueuedChatMessage(string text, int composerEdits, int genera
             field = value;
             this.RaisePropertyChanged();
             this.RaisePropertyChanged(nameof(PickupNote));
+            this.RaisePropertyChanged(nameof(DiscardTip));
         }
     }
 
@@ -155,7 +159,8 @@ public sealed class QueuedChatMessage(string text, int composerEdits, int genera
     public bool ShowsUnconfirmed => IsUnconfirmed && DeliveryState is null;
     /// What a discard does. Only a message the server still holds for an attached agent can be cancelled; a hosted
     /// agent's, or one already handed to the session, can't be recalled.
-    public string DiscardTip => DeliveryState == "held" ? AttachedAgentCopy.DiscardCancels : NotCancelledDiscardTip;
+    public string DiscardTip => DeliveryState == "held" ? AttachedAgentCopy.DiscardCancels
+        : IsNotPickedUp ? NotPickedUpDiscardTip : NotCancelledDiscardTip;
     public bool ShowsForeignUnconfirmed => IsForeign && DeliveryState is null;
 
     internal void SetDelivery(string? state, string? reason) {

@@ -106,6 +106,7 @@ internal sealed class ServerChatInput : ChatInput {
     /// Escape is a PTY keystroke; a frame-driven harness has nothing it would reach. An attached session's mod takes it
     /// as an interrupt.
     public override bool CanInterrupt => (_hasTerminal || _session?.ModInterrupts == true) && CanAcceptText && _viewer.CanPressKeys;
+    public override bool DaemonSubmits => !_disposed && _hasTerminal;
 
     public override string? ControlNote => _disposed || Availability == SendAvailability.Ended ? null
         : _viewer.InputHeld ? $"{_viewer.ApprovalMode}. {AgentViewerAccess.HeldReason}"
