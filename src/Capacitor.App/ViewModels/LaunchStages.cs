@@ -3,8 +3,9 @@ namespace Capacitor.App.ViewModels;
 /// Display text for a launch the daemon has not published yet. The stage vocabulary is each
 /// runtime's own and open, so anything unnamed here is still rendered rather than dropped.
 public static class LaunchStages {
-    public static string Label(string? stage) => stage switch {
-        null or "" => "Launch accepted",
+    /// <summary>Null until the runtime reports a stage; PTY launches never report one.</summary>
+    public static string? Label(string? stage) => stage switch {
+        null or "" => null,
         "spawned" => "Process started",
         "initialized" => "Initialized",
         "session_created" => "Session created",
@@ -14,7 +15,8 @@ public static class LaunchStages {
         _ => Humanize(stage),
     };
 
-    public static string StartingText(string vendor, string? stage) => $"Starting {VendorLabel(vendor)} · {Label(stage)}";
+    public static string StartingText(string vendor, string? stage) =>
+        Label(stage) is { } label ? $"Starting {VendorLabel(vendor)} · {label}" : $"Starting {VendorLabel(vendor)}";
 
     /// <summary>The harness's own name; only a vendor this build has never heard of falls back to its token.</summary>
     internal static string VendorLabel(string vendor) =>
