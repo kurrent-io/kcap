@@ -32,7 +32,7 @@
                             <Grid RowDefinitions="40,*">
                                 <!-- The page title shrinks into this strip once its large title scrolls away. -->
                                 <Panel Grid.Row="0" ZIndex="4" IsHitTestVisible="False">
-                                    <views:BackdropBlur Name="PART_CompactHeaderBlur" Kind="TopEdge" Margin="0,0,0,-24" TintOpacity="0.64" Opacity="0" />
+                                    <views:BackdropBlur Name="PART_CompactHeaderBlur" Kind="TopEdge" Margin="0,0,0,-24" Opacity="0" />
                                     <Border Name="PART_CompactHeader" BorderBrush="{StaticResource KcapBorderBrush}" BorderThickness="0,0,0,1"
                                             IsHitTestVisible="False">
                                         <TextBlock Name="PART_CompactTitle" Margin="32,0" VerticalAlignment="Center"

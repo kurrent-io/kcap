@@ -21,7 +21,7 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
         <Panel x:Name="HeaderOverlay" Grid.Row="0" ZIndex="5" Classes.terminalActive="{Binding IsTerminalActive}">
-            <views:BackdropBlur Kind="TopEdge" Margin="0,0,0,-28" TintOpacity="0.64" />
+            <views:BackdropBlur Kind="TopEdge" Margin="0,0,0,-28" />
             <Border x:Name="SessionHeader" Classes="workspaceHeader"
                     Padding="20,16,16,16" PointerPressed="OnHeaderPointerPressed">
             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">

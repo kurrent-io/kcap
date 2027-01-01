@@ -638,6 +638,24 @@
                      :is(TopLevel).modern TabItem.settingsNav">
         <Setter Property="FocusAdorner" Value="{x:Null}" />
     </Style>
+    <!-- A templated control clips to its bounds by default, which cuts a shadow or ring drawn outside a rounded rim
+         down to slivers in the corners. A button is let out only while it draws one. -->
+    <Style Selector=":is(TopLevel).modern TextBox.kcapField,
+                     :is(TopLevel).modern TextBox.kcapField /template/ DataValidationErrors,
+                     :is(TopLevel).modern ComboBox.kcapField,
+                     :is(TopLevel).modern ComboBox.kcapField /template/ DataValidationErrors,
+                     :is(TopLevel).modern Button:focus-visible,
+                     :is(TopLevel).modern ToggleButton:focus-visible,
+                     :is(TopLevel).modern Button.kcapPrimary,
+                     :is(TopLevel).modern views|WorkContextView Button.toggle,
+                     :is(TopLevel).modern ContentControl.pendingCard,
+                     :is(TopLevel).modern NotificationCard,
+                     :is(TopLevel).modern views|ChatTurnNavigator,
+                     :is(TopLevel).modern views|LaunchComposerView,
+                     :is(TopLevel).modern views|PullRequestCard,
+                     :is(TopLevel).modern TabControl.settingsSidebar :is(UserControl)">
+        <Setter Property="ClipToBounds" Value="False" />
+    </Style>
     <!-- A BoxShadow, not an Effect: an Effect renders the button's text in an offscreen layer, which shifts the glyphs on hover. Declared before the focus rings so they win. -->
     <Style Selector=":is(TopLevel).modernGlass Button.kcapPrimary:not(:disabled):not(.sendIdle):pointerover /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="BoxShadow" Value="{DynamicResource KcapModernPrimaryGlow}" />
