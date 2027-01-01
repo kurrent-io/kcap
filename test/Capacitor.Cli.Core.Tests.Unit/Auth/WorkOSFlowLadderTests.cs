@@ -25,6 +25,27 @@ public class WorkOSFlowLadderTests {
     }
 
     /// <summary>
+    /// The port is free only until something else on the machine takes it, and the browser binds it a
+    /// moment after it was picked, so a refused bind tries another port. A refused bind leaves the
+    /// browser unused.
+    /// </summary>
+    static async Task InvokeOnAFreePortAsync(LoopbackBrowser browser, CancellationToken ct = default) {
+        for (var attempt = 1; ; attempt++) {
+            var port = OAuthLoginFlow.GetAvailablePort();
+
+            try {
+                await browser.InvokeAsync(
+                    new Duende.IdentityModel.OidcClient.Browser.BrowserOptions(
+                        "https://example.test/authorize", $"http://127.0.0.1:{port}/callback") {
+                        Timeout = TimeSpan.FromMinutes(5)
+                    }, ct);
+
+                return;
+            } catch (HttpListenerException) when (attempt < 5) { }
+        }
+    }
+
+    /// <summary>
     /// The load-bearing claim of the flow ladder: nothing but an explicit request skips the browser. There
     /// is no environment input at all, because IsHeadless() is true for every SSH session including
     /// the ones where loopback works perfectly.
@@ -63,17 +84,12 @@ public class WorkOSFlowLadderTests {
             launcher: new RecordingBrowser(), time: TimeProvider.System, progress: progress,
             hint: withHint ? OAuthLoginFlow.WorkOSBrowserHint() : null);
 
-        var       port = OAuthLoginFlow.GetAvailablePort();
-        using var cts  = new CancellationTokenSource();
+        using var cts = new CancellationTokenSource();
         await cts.CancelAsync();
 
         // Cancelled up front: the announce happens before the wait, so this exercises the output and
         // then leaves rather than sitting on the listener.
-        await Assert.That(async () => await browser.InvokeAsync(
-                  new Duende.IdentityModel.OidcClient.Browser.BrowserOptions(
-                      "https://example.test/authorize", $"http://127.0.0.1:{port}/callback") {
-                      Timeout = TimeSpan.FromMinutes(5)
-                  }, cts.Token))
+        await Assert.That(async () => await InvokeOnAFreePortAsync(browser, cts.Token))
             .Throws<OperationCanceledException>();
 
         await Assert.That(progress.BrowserOpenings).Count().IsEqualTo(1);
@@ -214,13 +230,8 @@ public class WorkOSFlowLadderTests {
     public async Task The_loopback_browser_gives_up_silently_when_it_cannot_launch() {
         var progress = new RecordingAuthProgress();
         var browser  = new LoopbackBrowser(new RecordingBrowser(opens: false), TimeProvider.System, progress);
-        var port     = OAuthLoginFlow.GetAvailablePort();
 
-        await Assert.That(async () => await browser.InvokeAsync(
-                  new Duende.IdentityModel.OidcClient.Browser.BrowserOptions(
-                      "https://example.test/authorize", $"http://127.0.0.1:{port}/callback") {
-                      Timeout = TimeSpan.FromMinutes(5)
-                  }))
+        await Assert.That(async () => await InvokeOnAFreePortAsync(browser))
             .Throws<BrowserLaunchException>();
 
         await Assert.That(progress.BrowserOpenings).IsEmpty();
