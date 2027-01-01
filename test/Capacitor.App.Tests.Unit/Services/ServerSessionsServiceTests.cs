@@ -18,12 +18,12 @@ public class ServerSessionsServiceTests {
         using var _ = service;
         ScriptDefault(listing);
         Connect(lane);
-        await Eventually(() => service.Ended.Count == 20, "first page");
+        await Published(service, () => service.Ended.Count == 20, "first page");
         await service.ShowMoreAsync();
-        await Eventually(() => service.Ended.Count == 40, "two pages");
+        await Published(service, () => service.Ended.Count == 40, "two pages");
 
         service.Project = "p1";
-        await Eventually(() => listing.Calls.Any(q => q.ProjectId == "p1") && service.Ended.Count == 20, "project's first page");
+        await Published(service, () => listing.Calls.Any(q => q.ProjectId == "p1") && service.Ended.Count == 20, "project's first page");
 
         var scoped = listing.Calls.Where(q => q.ProjectId == "p1").ToList();
         await Assert.That(scoped.All(q => q is { State: "ended", Offset: 0 })).IsTrue();
@@ -37,7 +37,7 @@ public class ServerSessionsServiceTests {
         using var _ = service;
         ScriptDefault(listing);
         Connect(lane);
-        await Eventually(() => service.Ended.Count == 20, "first page");
+        await Published(service, () => service.Ended.Count == 20, "first page");
         var settled = new ConcurrentQueue<SessionListing>();
         using var listings = service.Settled.Subscribe(settled.Enqueue);
 
@@ -55,7 +55,7 @@ public class ServerSessionsServiceTests {
         using var _ = service;
         ScriptDefault(listing);
         Connect(lane);
-        await Eventually(() => service.Ended.Count == 20, "first page");
+        await Published(service, () => service.Ended.Count == 20, "first page");
         var settled = new ConcurrentQueue<(SessionListing Listing, int Ended)>();
         using var listings = service.Settled.Subscribe(listed => settled.Enqueue((listed, service.Ended.Count)));
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -156,6 +156,13 @@ public class ServerSessionsServiceTests {
         }
     }
 
+    /// Waits for a read's rows, then for the read to end: it fills the caches before its snapshot and signals
+    /// go out, all under the lock that reading Project takes.
+    static async Task Published(ServerSessionsService service, Func<bool> rows, string what) {
+        await Eventually(rows, what);
+        _ = service.Project;
+    }
+
     static void Connect(FakeServerLane lane, string subject = "u1", int epoch = 1) =>
         lane.StatusSubject.OnNext(new ServerLaneStatus(ServerLaneState.Connected, Subject: subject, Epoch: epoch));
 
@@ -189,7 +196,7 @@ public class ServerSessionsServiceTests {
 
         Connect(lane);
 
-        await Eventually(() => service.Ended.Count == 20, "first ended page");
+        await Published(service, () => service.Ended.Count == 20, "first ended page");
         await Assert.That(listing.Count("active", "me", 0)).IsEqualTo(1);
         await Assert.That(listing.Count("active", null, 0)).IsEqualTo(1);
         await Assert.That(listing.Count("ended", "me", 0)).IsEqualTo(1);
@@ -205,17 +212,17 @@ public class ServerSessionsServiceTests {
         using var _ = service;
         ScriptDefault(listing);
         Connect(lane);
-        await Eventually(() => service.Ended.Count == 20, "first page");
+        await Published(service, () => service.Ended.Count == 20, "first page");
 
         await service.ShowMoreAsync();
-        await Eventually(() => service.Ended.Count == 40, "second page");
+        await Published(service, () => service.Ended.Count == 40, "second page");
         await Assert.That(listing.Count("ended", "me", 20)).IsEqualTo(1);
 
         // The next refresh no longer returns s40: it must leave the set, not linger from the old page.
         listing.Answer("ended", "me", 20, 212, Rows("s", 21, 19));
         lane.SessionPushesSubject.OnNext(new SessionPush(SessionPushKind.ActiveRemoved, "live-me"));
         await Eventually(() => listing.Count("ended", "me", 20) == 2, "prefix re-read");
-        await Eventually(() => service.Ended.Count == 39, "replaced, not merged");
+        await Published(service, () => service.Ended.Count == 39, "replaced, not merged");
         await Assert.That(service.Ended.Lookup("s40").HasValue).IsFalse();
         // Connect, Show more and the push each read the whole prefix from its first page.
         await Assert.That(listing.Count("ended", "me", 0)).IsEqualTo(3);
@@ -227,9 +234,9 @@ public class ServerSessionsServiceTests {
         using var _ = service;
         ScriptDefault(listing);
         Connect(lane);
-        await Eventually(() => service.Ended.Count == 20, "first page");
+        await Published(service, () => service.Ended.Count == 20, "first page");
         await service.ShowMoreAsync();
-        await Eventually(() => service.Ended.Count == 40, "two pages");
+        await Published(service, () => service.Ended.Count == 40, "two pages");
 
         // Thirty sessions ended since: the newest forty are now n1..n30 then s1..s10.
         var fresh = Rows("n", 1, 30).Concat(Rows("s", 1, 20)).ToArray();
@@ -271,7 +278,7 @@ public class ServerSessionsServiceTests {
         var mark = time.Armed;
         Connect(lane);
         await Eventually(() => listing.Count("ended", "me", 0) == 1, "refused page");
-        await Eventually(() => service.Live.Count == 2, "live rows kept from the refused reconcile");
+        await Published(service, () => service.Live.Count == 2, "live rows kept from the refused reconcile");
         // A hold armed after the clock moves would end past the retry time.
         await Eventually(() => time.ArmedSince(mark, TimeSpan.FromSeconds(30)), "the hold after the refusal");
 
@@ -284,7 +291,7 @@ public class ServerSessionsServiceTests {
 
         listing.Answer("ended", "me", 0, 212, Rows("s", 1, 20));
         time.Advance(TimeSpan.FromSeconds(2));
-        await Eventually(() => service.Ended.Count == 20, "the held reconcile");
+        await Published(service, () => service.Ended.Count == 20, "the held reconcile");
         await Task.Delay(100);
         await Assert.That(listing.Count("active", "me", 0)).IsEqualTo(2);
     }
@@ -298,7 +305,7 @@ public class ServerSessionsServiceTests {
         ScriptDefault(listing, pagesScripted: 1);
         listing.Gate = async _ => await Task.Yield();
         Connect(lane);
-        await Eventually(() => service.Ended.Count == 20, "first page");
+        await Published(service, () => service.Ended.Count == 20, "first page");
         listing.Refuse("ended", "me", 20, TimeSpan.FromSeconds(1));
         var mark = time.Armed;
 
@@ -321,7 +328,7 @@ public class ServerSessionsServiceTests {
         ScriptDefault(listing, pagesScripted: 1);
         listing.Gate = async _ => await Task.Yield();
         Connect(lane);
-        await Eventually(() => service.Ended.Count == 20, "first page");
+        await Published(service, () => service.Ended.Count == 20, "first page");
         listing.Refuse("ended", "me", 20, TimeSpan.FromSeconds(1));
 
         var mark = time.Armed;
@@ -367,12 +374,12 @@ public class ServerSessionsServiceTests {
         listing.Refuse("ended", "me", 0, TimeSpan.FromMinutes(10));
         Connect(lane, "u1");
         await Eventually(() => listing.Count("ended", "me", 0) == 1, "refused page");
-        await Eventually(() => service.Live.Count == 2, "the refused read published, its hold set");
+        await Published(service, () => service.Live.Count == 2, "the refused read published, its hold set");
 
         listing.Answer("ended", "me", 0, 212, Rows("s", 1, 20));
         Connect(lane, "u2", epoch: 2);
 
-        await Eventually(() => service.Ended.Count == 20, "the new account's read");
+        await Published(service, () => service.Ended.Count == 20, "the new account's read");
     }
 
     /// A refusal that answers the previous account's read, landing after the switch, holds nothing.
@@ -396,7 +403,7 @@ public class ServerSessionsServiceTests {
         Connect(lane, "u2", epoch: 2);
         release.SetResult();
 
-        await Eventually(() => service.Ended.Count == 20, "the new account's read");
+        await Published(service, () => service.Ended.Count == 20, "the new account's read");
     }
 
     [Test]
@@ -407,10 +414,10 @@ public class ServerSessionsServiceTests {
         ServerSessionsPaging? paging = null;
         using var sub = service.Paging.Subscribe(p => paging = p);
         Connect(lane);
-        await Eventually(() => service.Ended.Count == 20, "first page");
+        await Published(service, () => service.Ended.Count == 20, "first page");
 
         for (var i = 1; i < 25; i++) await service.ShowMoreAsync();
-        await Eventually(() => service.Ended.Count == 500, "twenty-five pages");
+        await Published(service, () => service.Ended.Count == 500, "twenty-five pages");
         await Eventually(() => paging is { Pages: 25 }, "paging at cap");
         await Assert.That(paging!.AtCap).IsTrue();
         await Assert.That(paging.CanShowMore).IsFalse();
@@ -441,7 +448,7 @@ public class ServerSessionsServiceTests {
 
         Connect(lane);
 
-        await Eventually(() => service.Ended.Count == 2, "team ended page");
+        await Published(service, () => service.Ended.Count == 2, "team ended page");
         await Assert.That(listing.Count("active", "me", 0)).IsEqualTo(0);
         await Assert.That(listing.Count("ended", null, 0)).IsEqualTo(1);
         await Assert.That(service.MineLive.Count).IsEqualTo(0);
@@ -461,7 +468,7 @@ public class ServerSessionsServiceTests {
 
         Connect(lane);
 
-        await Eventually(() => service.Live.Count == 600, "six hundred live rows");
+        await Published(service, () => service.Live.Count == 600, "six hundred live rows");
         await Eventually(() => notShown == 100, "remainder reported");
         await Assert.That(listing.Calls.Count(q => q.State == "active")).IsEqualTo(6);
     }
@@ -472,7 +479,7 @@ public class ServerSessionsServiceTests {
         using var _ = service;
         ScriptDefault(listing);
         Connect(lane, "u1", 1);
-        await Eventually(() => service.Ended.Count == 20 && service.Live.Count == 2, "u1 rows");
+        await Published(service, () => service.Ended.Count == 20 && service.Live.Count == 2, "u1 rows");
         var idCounts = new List<int>();
         using var idsSub = service.ViewerIds.Subscribe(v => { lock (idCounts) idCounts.Add(v.Count); });
         await Eventually(() => { lock (idCounts) return idCounts.Count > 0 && idCounts[^1] == 1; }, "u1 ids");
@@ -481,7 +488,7 @@ public class ServerSessionsServiceTests {
         listing.Gate = _ => gate.Task;
         Connect(lane, "u2", 2);
 
-        await Eventually(() => service.Ended.Count == 0 && service.Live.Count == 0 && service.MineLive.Count == 0, "caches cleared");
+        await Published(service, () => service.Ended.Count == 0 && service.Live.Count == 0 && service.MineLive.Count == 0, "caches cleared");
         // The ids are emptied at the switch and only then re-read for the new account.
         await Eventually(() => { lock (idCounts) return idCounts.Contains(0); }, "ids cleared at the switch");
         int[] counts;
@@ -493,7 +500,7 @@ public class ServerSessionsServiceTests {
         listing.Gate = null;
         listing.Answer("ended", "me", 0, 1, Row("u2-only"));
         gate.SetResult();
-        await Eventually(() => service.Ended.Count == 1, "u2 rows");
+        await Published(service, () => service.Ended.Count == 1, "u2 rows");
         await Assert.That(service.Ended.Lookup("u2-only").HasValue).IsTrue();
     }
 
@@ -521,7 +528,7 @@ public class ServerSessionsServiceTests {
         Connect(lane, "u2", 2);
         gate.SetResult();
 
-        await Eventually(() => service.Ended.Lookup("u2-only").HasValue && service.Live.Lookup("u2-live").HasValue, "u2 rows");
+        await Published(service, () => service.Ended.Lookup("u2-only").HasValue && service.Live.Lookup("u2-live").HasValue, "u2 rows");
         await Assert.That(service.Live.Count).IsEqualTo(1);
         await Assert.That(service.Ended.Count).IsEqualTo(1);
         await Assert.That(staleLivePublished).IsFalse();
@@ -621,7 +628,7 @@ public class ServerSessionsServiceTests {
         listing.Gate = null;
         gate.SetResult();
         await showMore;
-        await Eventually(() => service.Ended.Count == 40, "two pages after the gate");
+        await Published(service, () => service.Ended.Count == 40, "two pages after the gate");
         await Assert.That(listing.Count("ended", "me", 20)).IsEqualTo(1);
         await Assert.That(service.Ended.Keys.Distinct(StringComparer.Ordinal).Count()).IsEqualTo(40);
     }
@@ -633,7 +640,7 @@ public class ServerSessionsServiceTests {
         using var _ = service;
         ScriptDefault(listing);
         Connect(lane);
-        await Eventually(() => service.Ended.Count == 20, "first page");
+        await Published(service, () => service.Ended.Count == 20, "first page");
 
         lane.SessionPushesSubject.OnNext(new SessionPush(SessionPushKind.ActiveChanged, "live-me"));
 
@@ -653,7 +660,7 @@ public class ServerSessionsServiceTests {
         ScriptDefault(listing);
         var seen = new List<ServerSessionsSnapshot>();
         Connect(lane);
-        await Eventually(() => service.Ended.Count == 20, "first page");
+        await Published(service, () => service.Ended.Count == 20, "first page");
         using var sub = service.Snapshots.Subscribe(s => { lock (seen) seen.Add(s); });
 
         listing.Answer("active", "me", 0, 0);
@@ -675,8 +682,8 @@ public class ServerSessionsServiceTests {
         var (lane, listing, _, service) = Build();
         using var _ = service;
         ScriptDefault(listing);
-        var seen = new List<ServerSessionsSnapshot>();
-        using var sub = service.Snapshots.Subscribe(seen.Add);
+        var seen = new ConcurrentQueue<ServerSessionsSnapshot>();
+        using var sub = service.Snapshots.Subscribe(seen.Enqueue);
 
         Connect(lane);
 
@@ -695,7 +702,7 @@ public class ServerSessionsServiceTests {
         ScriptDefault(listing);
         listing.Answer("ended", null, 0, 2, Row("t1", owner: "other"), Row("t2", owner: "other"));
         Connect(lane);
-        await Eventually(() => service.Ended.Count == 20, "mine prefix");
+        await Published(service, () => service.Ended.Count == 20, "mine prefix");
         var seen = new List<ServerSessionsSnapshot>();
         using var sub = service.Snapshots.Subscribe(seen.Add);
         var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -707,7 +714,7 @@ public class ServerSessionsServiceTests {
         listing.Gate = null;
         gate.SetResult();
 
-        await Eventually(() => listing.Count("ended", "me", 0) >= 2 && service.Ended.Count == 20, "mine re-read");
+        await Published(service, () => listing.Count("ended", "me", 0) >= 2 && service.Ended.Count == 20, "mine re-read");
         await Assert.That(seen.Any(s => s.Ended.Any(r => r.SessionId == "t1"))).IsFalse();
     }
 
@@ -718,7 +725,7 @@ public class ServerSessionsServiceTests {
         using var _ = service;
         ScriptDefault(listing, endedTotal: 20, pagesScripted: 1);
         Connect(lane);
-        await Eventually(() => service.Ended.Count == 20, "first page");
+        await Published(service, () => service.Ended.Count == 20, "first page");
         ServerSessionsSnapshot? latest = null;
         using var sub = service.Snapshots.Subscribe(s => latest = s);
 
@@ -740,7 +747,7 @@ public class ServerSessionsServiceTests {
         using var _ = service;
         ScriptDefault(listing);
         Connect(lane);
-        await Eventually(() => service.Live.Lookup("live-me").HasValue && service.Ended.Count == 20, "first read");
+        await Published(service, () => service.Live.Lookup("live-me").HasValue && service.Ended.Count == 20, "first read");
         ServerSessionsSnapshot? latest = null;
         using var sub = service.Snapshots.Subscribe(s => latest = s);
 
@@ -762,7 +769,7 @@ public class ServerSessionsServiceTests {
         using var _ = service;
         ScriptDefault(listing);
         Connect(lane);
-        await Eventually(() => service.Ended.Count == 20, "first page");
+        await Published(service, () => service.Ended.Count == 20, "first page");
         var seen = new List<ServerSessionsSnapshot>();
         using var sub = service.Snapshots.Subscribe(seen.Add);
         var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -812,7 +819,7 @@ public class ServerSessionsServiceTests {
         using var _ = service;
         ScriptDefault(listing);
         Connect(lane);
-        await Eventually(() => service.Ended.Count == 20, "first page");
+        await Published(service, () => service.Ended.Count == 20, "first page");
         var order = new List<string>();
         using var dropped = service.Dropped.Subscribe(id => order.Add($"dropped {id}"));
         using var snapshots = service.Snapshots.Where(s => s.Ended.All(r => r.SessionId != "s3")).Take(1).Subscribe(_ => order.Add("snapshot"));
@@ -831,7 +838,7 @@ public class ServerSessionsServiceTests {
         using var _ = service;
         ScriptDefault(listing);
         Connect(lane);
-        await Eventually(() => service.Ended.Count == 20, "first page");
+        await Published(service, () => service.Ended.Count == 20, "first page");
         var liveReads = listing.Count("active", "me", 0);
         var pageGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var rerunGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -858,7 +865,7 @@ public class ServerSessionsServiceTests {
         using var _ = service;
         ScriptDefault(listing);
         Connect(lane);
-        await Eventually(() => service.Ended.Count == 20, "first page");
+        await Published(service, () => service.Ended.Count == 20, "first page");
 
         // The server no longer lists it either, so the reconcile the push also triggers agrees.
         listing.Answer("ended", "me", 0, 211, [.. Rows("s", 1, 21).Where(r => r.SessionId != "s3")]);
@@ -866,7 +873,7 @@ public class ServerSessionsServiceTests {
 
         await Eventually(() => !service.Ended.Lookup("s3").HasValue, "deleted row gone");
         await Eventually(() => listing.Count("ended", "me", 0) == 2, "prefix backfilled");
-        await Eventually(() => service.Ended.Count == 20, "next-oldest row filled the page");
+        await Published(service, () => service.Ended.Count == 20, "next-oldest row filled the page");
     }
 
     /// Retention exempts the open row from the page cut, not from whose sessions the scope shows.
@@ -877,9 +884,9 @@ public class ServerSessionsServiceTests {
         ScriptDefault(listing);
         listing.Answer("ended", null, 0, 2, Row("t1", owner: "other"), Row("t2", owner: "other"));
         Connect(lane);
-        await Eventually(() => service.Ended.Count == 20, "mine prefix");
+        await Published(service, () => service.Ended.Count == 20, "mine prefix");
         service.Scope = RailScope.Team;
-        await Eventually(() => service.Ended.Lookup("t1").HasValue, "team prefix");
+        await Published(service, () => service.Ended.Lookup("t1").HasValue, "team prefix");
         service.Keep("t1");
         ServerSessionsSnapshot? latest = null;
         using var sub = service.Snapshots.Subscribe(s => latest = s);
@@ -887,7 +894,7 @@ public class ServerSessionsServiceTests {
         service.Scope = RailScope.Mine;
 
         await Assert.That(latest!.Ended.Any(r => r.SessionId == "t1")).IsFalse();
-        await Eventually(() => service.Ended.Count == 20, "mine re-read");
+        await Published(service, () => service.Ended.Count == 20, "mine re-read");
         await Assert.That(latest!.Ended.Any(r => r.SessionId == "t1")).IsFalse();
     }
 
@@ -899,7 +906,7 @@ public class ServerSessionsServiceTests {
         using var _ = service;
         ScriptDefault(listing);
         Connect(lane);
-        await Eventually(() => service.Ended.Count == 20, "first read");
+        await Published(service, () => service.Ended.Count == 20, "first read");
 
         // Each window's read is waited out: reads run on their own thread, and one still running folds the next window into it.
         for (var window = 0; window < 4; window++) {
@@ -924,7 +931,7 @@ public class ServerSessionsServiceTests {
             lane, listing.Fetch, _ => Task.FromResult<SessionOwnerOptionDto[]?>(Owners("me")), new FakeTimeProvider(), pushScheduler: scheduler, pageSize: 20);
         ScriptDefault(listing);
         Connect(lane);
-        await Eventually(() => service.Ended.Count == 20, "first read");
+        await Published(service, () => service.Ended.Count == 20, "first read");
         var reads = listing.Count("active", null, 0);
 
         for (var i = 0; i < 20; i++) {
@@ -950,7 +957,7 @@ public class ServerSessionsServiceTests {
         var seen = new List<bool>();
         using var sub = service.Current.Subscribe(seen.Add);
         Connect(lane);
-        await Eventually(() => service.Ended.Count == 20, "first read");
+        await Published(service, () => service.Ended.Count == 20, "first read");
         lane.StatusSubject.OnNext(new ServerLaneStatus(ServerLaneState.Retrying));
 
         await service.ShowMoreAsync();
@@ -970,7 +977,7 @@ public class ServerSessionsServiceTests {
         IReadOnlySet<string>? ids = null;
         using var sub = service.ViewerIds.Subscribe(v => ids = v);
         Connect(lane);
-        await Eventually(() => service.Ended.Count == 20, "first read");
+        await Published(service, () => service.Ended.Count == 20, "first read");
 
         time.Advance(TimeSpan.FromSeconds(60));
         time.Advance(TimeSpan.FromSeconds(60));
@@ -988,9 +995,9 @@ public class ServerSessionsServiceTests {
         var attempts = 0;
         var gates = new List<TaskCompletionSource<SessionOwnerOptionDto[]?>>();
         var (lane, listing, _, service) = Build(owners: _ => {
-            attempts++;
             var gate = new TaskCompletionSource<SessionOwnerOptionDto[]?>(TaskCreationOptions.RunContinuationsAsynchronously);
             lock (gates) gates.Add(gate);
+            attempts++;
             return gate.Task;
         });
         using var _ = service;
@@ -999,6 +1006,8 @@ public class ServerSessionsServiceTests {
         using var sub = service.ViewerIds.Subscribe(v => ids = v);
         Connect(lane, epoch: 1);
         await Eventually(() => attempts == 1, "first owners read");
+        // A connect before the first listing read starts would fold both into one.
+        await Published(service, () => service.Ended.Count == 20, "the first connection's listing read");
         Connect(lane, epoch: 2);
         await Eventually(() => listing.Count("ended", "me", 0) == 2, "the second connection's listing read");
 
@@ -1019,17 +1028,17 @@ public class ServerSessionsServiceTests {
         ScriptDefault(listing);
         listing.Answer("ended", null, 0, 0);
         Connect(lane);
-        await Eventually(() => service.Ended.Count == 20, "mine prefix");
+        await Published(service, () => service.Ended.Count == 20, "mine prefix");
         service.Scope = RailScope.Team;
-        await Eventually(() => service.Live.Count == 2, "team live set");
-        var seen = new List<ServerSessionsSnapshot>();
-        using var sub = service.Snapshots.Subscribe(seen.Add);
+        await Published(service, () => service.Live.Count == 2, "team live set");
+        var seen = new ConcurrentQueue<ServerSessionsSnapshot>();
+        using var sub = service.Snapshots.Subscribe(seen.Enqueue);
         var before = seen.Count;
 
         service.Scope = RailScope.Mine;
 
         await Assert.That(seen.Skip(before).Any(s => s.Live.Count == 0 && s.MineLive.Count == 0)).IsTrue();
-        await Eventually(() => service.MineLive.Count == 1 && service.Live.Count == 2, "mine read lands");
+        await Published(service, () => service.MineLive.Count == 1 && service.Live.Count == 2, "mine read lands");
     }
 
     /// The viewer stays unresolved only as long as the owners read keeps failing.
@@ -1044,7 +1053,7 @@ public class ServerSessionsServiceTests {
         IReadOnlySet<string>? ids = null;
         using var sub = service.ViewerIds.Subscribe(v => ids = v);
         Connect(lane);
-        await Eventually(() => service.Ended.Count == 20, "first read");
+        await Published(service, () => service.Ended.Count == 20, "first read");
         await Assert.That(ids!.Count).IsEqualTo(0);
 
         time.Advance(TimeSpan.FromSeconds(60));
@@ -1059,7 +1068,7 @@ public class ServerSessionsServiceTests {
         using var _ = service;
         ScriptDefault(listing);
         Connect(lane);
-        await Eventually(() => service.Ended.Count == 20, "first page");
+        await Published(service, () => service.Ended.Count == 20, "first page");
         var reads = listing.Count("ended", "me", 0);
 
         time.Advance(TimeSpan.FromSeconds(61));
@@ -1079,7 +1088,7 @@ public class ServerSessionsServiceTests {
         using var _ = service;
         ScriptDefault(listing);
         Connect(lane);
-        await Eventually(() => service.Ended.Count == 20 && service.MineLive.Count == 1, "first read");
+        await Published(service, () => service.Ended.Count == 20 && service.MineLive.Count == 1, "first read");
 
         service.ApplyRename("live-me", "Renamed");
         service.ApplyRename("s1", "First");
@@ -1107,12 +1116,12 @@ public class ServerSessionsServiceTests {
         using var _ = service;
         ScriptDefault(listing);
         Connect(lane, "u1", 1);
-        await Eventually(() => service.Ended.Count == 20, "first read");
+        await Published(service, () => service.Ended.Count == 20, "first read");
         service.ApplyRename("s1", "Renamed");
 
         Connect(lane, "u2", 2);
         await service.ReconcileAsync();
-        await Eventually(() => service.Ended.Count == 20, "second account's read");
+        await Published(service, () => service.Ended.Count == 20, "second account's read");
 
         await Assert.That(TitleIn(service.Ended, "s1")).IsEqualTo("s1");
     }
@@ -1127,7 +1136,7 @@ public class ServerSessionsServiceTests {
         using var _ = service;
         ScriptDefault(listing);
         Connect(lane);
-        await Eventually(() => service.Ended.Count == 20 && service.MineLive.Count == 1, "first read");
+        await Published(service, () => service.Ended.Count == 20 && service.MineLive.Count == 1, "first read");
         service.ApplyRename("live-me", "Renamed");
 
         var old = Row("live-me", "active");
@@ -1154,7 +1163,7 @@ public class ServerSessionsServiceTests {
         using var _ = service;
         ScriptDefault(listing);
         Connect(lane);
-        await Eventually(() => service.Ended.Count == 20 && service.MineLive.Count == 1, "first read");
+        await Published(service, () => service.Ended.Count == 20 && service.MineLive.Count == 1, "first read");
         service.ApplyRename("live-me", "Renamed");
 
         var blank = Row("live-me", "active") with { Title = null };
@@ -1199,10 +1208,10 @@ public class ServerSessionsServiceTests {
     static async Task ShowPages(FakeServerLane lane, ScriptedListing listing, ServerSessionsService service, int pages) {
         ScriptDefault(listing, pagesScripted: pages);
         Connect(lane);
-        await Eventually(() => service.Ended.Count == 20, "first page");
+        await Published(service, () => service.Ended.Count == 20, "first page");
         for (var shown = 40; shown <= pages * 20; shown += 20) {
             await service.ShowMoreAsync();
-            await Eventually(() => service.Ended.Count == shown, $"{shown} rows");
+            await Published(service, () => service.Ended.Count == shown, $"{shown} rows");
         }
     }
 
