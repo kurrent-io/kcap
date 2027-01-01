@@ -23,7 +23,7 @@ static class PlansNudgeEmitter {
                                   HarnessRegistry harnesses, string? codexConfigPath = null,
                                   SessionStartAudience? audience = null) {
         if (optedOut) return null;
-        if (!McpServerNudgeAvailability.IsRegisteredFor(harness, harnesses, "kcap-plans", codexConfigPath, audience)) return null;
+        if (!McpServerNudgeAvailability.IsRegisteredFor(harness, harnesses, "plans", codexConfigPath, audience)) return null;
         return Build(sessionId);
     }
 

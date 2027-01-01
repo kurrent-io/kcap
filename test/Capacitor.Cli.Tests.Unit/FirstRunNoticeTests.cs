@@ -1,11 +1,14 @@
 using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Harness;
+using Capacitor.Cli.Core.Harness.Cursor;
 using Capacitor.Cli.Core.Setup;
 
 namespace Capacitor.Cli.Tests.Unit;
 
 public class FirstRunNoticeTests {
+    [TempHome] public required TempHome Home { get; init; }
+
     static (FirstRunNoticeStore Store, ConfigRoot Config) Fresh(TempDir dir) {
         var config = new ConfigRoot(dir.Path, ManagedSource.None);
 
@@ -81,6 +84,23 @@ public class FirstRunNoticeTests {
         await Assert.That(FirstRunNoticeEmitter.Build(offerTour: false)).DoesNotContain("kcap-guided-tour");
         // The rest of the notice stands on its own without it.
         await Assert.That(FirstRunNoticeEmitter.Build(offerTour: false)).Contains("set up");
+    }
+
+    [Test]
+    [Arguments("sessions,analytics", true)]
+    [Arguments("sessions", false)]
+    [Arguments("analytics", false)]
+    public async Task The_tour_is_offered_where_the_two_toolsets_it_reads_are_registered(string toolsets, bool offered) {
+        using var dir = new TempDir();
+        var (store, config) = Fresh(dir);
+        store.Arm();
+        var harnesses = TestHarnesses.Under(Home);
+        Home.CreateFile(Path.GetRelativePath(Home.Path, harnesses.Of<CursorHarness>().Paths.UserMcpJson),
+            $$"""{"mcpServers":{"kcap":{"command":"kcap","args":["mcp","--toolsets","{{toolsets}}"] } } }""");
+
+        var notice = FirstRunNoticeEmitter.Resolve(false, config, HarnessId.Cursor, harnesses);
+
+        await Assert.That(notice!.Contains("kcap-guided-tour", StringComparison.Ordinal)).IsEqualTo(offered);
     }
 
     // Every setup run that installs hooks arms the marker, a re-run on a long-recorded machine

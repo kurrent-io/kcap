@@ -18,11 +18,11 @@ public class McpServerNudgeAvailabilityPlansTests {
         var extension = Path.GetRelativePath(Home.Path, Harnesses.Of<PiHarness>().Paths.KcapMcpExtension);
 
         Home.CreateFile(extension, """const KCAP_MCP_SERVERS = ["review", "workitems", "plans"];""");
-        await Assert.That(McpServerNudgeAvailability.IsRegisteredFor(HarnessId.Pi, Harnesses, "kcap-plans")).IsTrue();
+        await Assert.That(McpServerNudgeAvailability.IsRegisteredFor(HarnessId.Pi, Harnesses, "plans")).IsTrue();
 
         Home.CreateFile(extension, """const KCAP_MCP_SERVERS = ["review", "workitems"];""");
-        await Assert.That(McpServerNudgeAvailability.IsRegisteredFor(HarnessId.Pi, Harnesses, "kcap-plans")).IsFalse();
-        await Assert.That(McpServerNudgeAvailability.IsRegisteredFor(HarnessId.Pi, Harnesses, "kcap-workitems")).IsTrue();
+        await Assert.That(McpServerNudgeAvailability.IsRegisteredFor(HarnessId.Pi, Harnesses, "plans")).IsFalse();
+        await Assert.That(McpServerNudgeAvailability.IsRegisteredFor(HarnessId.Pi, Harnesses, "workitems")).IsTrue();
     }
 
     [Test]
@@ -30,13 +30,13 @@ public class McpServerNudgeAvailabilityPlansTests {
         var settings = Path.GetRelativePath(Home.Path, Harnesses.Of<KiroHarness>().Paths.SettingsMcpJson);
 
         Home.CreateFile(settings, """{"mcpServers":{"kcap-plans":{"command":"kcap","args":["mcp","plans"],"disabled":true}}}""");
-        await Assert.That(McpServerNudgeAvailability.IsRegisteredFor(HarnessId.Kiro, Harnesses, "kcap-plans")).IsFalse();
+        await Assert.That(McpServerNudgeAvailability.IsRegisteredFor(HarnessId.Kiro, Harnesses, "plans")).IsFalse();
 
         Home.CreateFile(settings, """{"mcpServers":{"kcap-plans":{"command":"kcap","args":["mcp","plans"],"disabled":"true"}}}""");
-        await Assert.That(McpServerNudgeAvailability.IsRegisteredFor(HarnessId.Kiro, Harnesses, "kcap-plans")).IsFalse();
+        await Assert.That(McpServerNudgeAvailability.IsRegisteredFor(HarnessId.Kiro, Harnesses, "plans")).IsFalse();
 
         Home.CreateFile(settings, """{"mcpServers":{"kcap-plans":{"command":"kcap","args":["mcp","plans"],"disabled":false}}}""");
-        await Assert.That(McpServerNudgeAvailability.IsRegisteredFor(HarnessId.Kiro, Harnesses, "kcap-plans")).IsTrue();
+        await Assert.That(McpServerNudgeAvailability.IsRegisteredFor(HarnessId.Kiro, Harnesses, "plans")).IsTrue();
     }
 
     [Test]
@@ -46,7 +46,7 @@ public class McpServerNudgeAvailabilityPlansTests {
         Home.CreateFile(Path.GetRelativePath(Home.Path, Harnesses.Of<MuseHarness>().Paths.SettingsJson),
             $$"""{"schema_version":1,"{{blockKey}}":{"kcap-plans":{"command":"kcap","args":["mcp","plans"]} } }""");
 
-        await Assert.That(McpServerNudgeAvailability.IsRegisteredFor(HarnessId.Muse, Harnesses, "kcap-plans")).IsTrue();
+        await Assert.That(McpServerNudgeAvailability.IsRegisteredFor(HarnessId.Muse, Harnesses, "plans")).IsTrue();
     }
 
     /// <summary>Muse loads no server from a settings file holding both spellings of its block.</summary>
@@ -55,7 +55,7 @@ public class McpServerNudgeAvailabilityPlansTests {
         Home.CreateFile(Path.GetRelativePath(Home.Path, Harnesses.Of<MuseHarness>().Paths.SettingsJson),
             """{"schema_version":1,"mcpServers":{"kcap-plans":{"command":"kcap","args":["mcp","plans"]}},"mcp_servers":{}}""");
 
-        await Assert.That(McpServerNudgeAvailability.IsRegisteredFor(HarnessId.Muse, Harnesses, "kcap-plans")).IsFalse();
+        await Assert.That(McpServerNudgeAvailability.IsRegisteredFor(HarnessId.Muse, Harnesses, "plans")).IsFalse();
     }
 
     /// <summary>An enabled plugin whose materialized .mcp.json predates kcap-plans must not nudge
@@ -74,18 +74,18 @@ public class McpServerNudgeAvailabilityPlansTests {
         }.ToJsonString());
         install.CreateFile(".mcp.json", """{"mcpServers":{"kcap-workitems":{"command":"kcap","args":["mcp","workitems"]}}}""");
 
-        await Assert.That(McpServerNudgeAvailability.IsRegisteredFor(HarnessId.Claude, Harnesses, "kcap-workitems")).IsTrue();
-        await Assert.That(McpServerNudgeAvailability.IsRegisteredFor(HarnessId.Claude, Harnesses, "kcap-plans")).IsFalse();
+        await Assert.That(McpServerNudgeAvailability.IsRegisteredFor(HarnessId.Claude, Harnesses, "workitems")).IsTrue();
+        await Assert.That(McpServerNudgeAvailability.IsRegisteredFor(HarnessId.Claude, Harnesses, "plans")).IsFalse();
 
         install.CreateFile(".mcp.json", """{"mcpServers":{"kcap-workitems":{},"kcap-plans":{"command":"kcap","args":["mcp","plans"]}}}""");
-        await Assert.That(McpServerNudgeAvailability.IsRegisteredFor(HarnessId.Claude, Harnesses, "kcap-plans")).IsTrue();
+        await Assert.That(McpServerNudgeAvailability.IsRegisteredFor(HarnessId.Claude, Harnesses, "plans")).IsTrue();
     }
 
     [Test]
     public async Task Claude_without_an_installed_payload_suppresses_every_server() {
         Home.CreateDir(".claude").CreateFile("settings.json", """{"enabledPlugins":{"kcap@kcap":true}}""");
 
-        await Assert.That(McpServerNudgeAvailability.IsRegisteredFor(HarnessId.Claude, Harnesses, "kcap-plans")).IsFalse();
-        await Assert.That(McpServerNudgeAvailability.IsRegisteredFor(HarnessId.Claude, Harnesses, "kcap-workitems")).IsFalse();
+        await Assert.That(McpServerNudgeAvailability.IsRegisteredFor(HarnessId.Claude, Harnesses, "plans")).IsFalse();
+        await Assert.That(McpServerNudgeAvailability.IsRegisteredFor(HarnessId.Claude, Harnesses, "workitems")).IsFalse();
     }
 }

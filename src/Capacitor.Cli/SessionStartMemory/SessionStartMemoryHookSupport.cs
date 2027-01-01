@@ -1,7 +1,6 @@
 using Capacitor.Cli.Commands;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Harness;
-using Capacitor.Cli.Core.Mcp;
 using Capacitor.Cli.Recording.PrDetection;
 
 namespace Capacitor.Cli.SessionStartMemory;
@@ -43,7 +42,7 @@ internal static class SessionStartMemoryHookSupport {
     /// <summary>Offering a flow the agent cannot start is worse than not offering it.</summary>
     public static bool FlowsLaneDisabled(HarnessId harness, HarnessRegistry harnesses, string? codexConfigPath = null,
                                          SessionStartAudience? audience = null) =>
-        !McpServerNudgeAvailability.IsRegisteredFor(harness, harnesses, KcapMcpServers.FlowsServerName, codexConfigPath, audience);
+        !McpServerNudgeAvailability.IsRegisteredFor(harness, harnesses, "flows", codexConfigPath, audience);
 
     /// <summary>
     /// Awaits an in-flight fragment fetch under the budget remaining AT THIS INSTANT — never the

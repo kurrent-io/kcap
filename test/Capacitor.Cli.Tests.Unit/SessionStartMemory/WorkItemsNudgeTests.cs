@@ -119,7 +119,7 @@ public class McpServerNudgeAvailabilityTests {
     public async Task Claude_without_an_effective_plugin_suppresses() {
         // A home with no installed kcap plugin → fail closed (no nudge). This is also what keeps the
         // Claude SessionStart hook tests (isolated home / CI) free of the nudge.
-        await Assert.That(McpServerNudgeAvailability.IsRegisteredFor(HarnessId.Claude, Harnesses, "kcap-workitems")).IsFalse();
+        await Assert.That(McpServerNudgeAvailability.IsRegisteredFor(HarnessId.Claude, Harnesses, "workitems")).IsFalse();
     }
 
     [Test]
@@ -135,7 +135,7 @@ public class McpServerNudgeAvailabilityTests {
             System.Text.Json.JsonSerializer.Serialize(installPath) + ", \"version\": \"1.0.0\" } ] } }");
         await File.WriteAllTextAsync(
             Path.Combine(claude, "settings.json"), "{ \"enabledPlugins\": { \"kcap@kcap\": true } }");
-        await Assert.That(McpServerNudgeAvailability.IsRegisteredFor(HarnessId.Claude, Harnesses, "kcap-workitems")).IsTrue();
+        await Assert.That(McpServerNudgeAvailability.IsRegisteredFor(HarnessId.Claude, Harnesses, "workitems")).IsTrue();
     }
 
     [Test]
@@ -143,20 +143,20 @@ public class McpServerNudgeAvailabilityTests {
         var path = Harnesses.Of<CursorHarness>().Paths.UserMcpJson;
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         await File.WriteAllTextAsync(path, """{"mcpServers":{"kcap-workitems":{"command":"kcap","args":["mcp","workitems"]}}}""");
-        await Assert.That(McpServerNudgeAvailability.IsRegisteredFor(HarnessId.Cursor, Harnesses, "kcap-workitems")).IsTrue();
+        await Assert.That(McpServerNudgeAvailability.IsRegisteredFor(HarnessId.Cursor, Harnesses, "workitems")).IsTrue();
     }
 
     [Test]
     public async Task Cursor_absent_entry_suppresses() {
         var path = Harnesses.Of<CursorHarness>().Paths.UserMcpJson;
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        await File.WriteAllTextAsync(path, """{"mcpServers":{"kcap-review":{"command":"kcap"}}}""");
-        await Assert.That(McpServerNudgeAvailability.IsRegisteredFor(HarnessId.Cursor, Harnesses, "kcap-workitems")).IsFalse();
+        await File.WriteAllTextAsync(path, """{"mcpServers":{"kcap-review":{"command":"kcap","args":["mcp","review"]}}}""");
+        await Assert.That(McpServerNudgeAvailability.IsRegisteredFor(HarnessId.Cursor, Harnesses, "workitems")).IsFalse();
     }
 
     [Test]
     public async Task Missing_config_file_suppresses() {
-        await Assert.That(McpServerNudgeAvailability.IsRegisteredFor(HarnessId.Cursor, Harnesses, "kcap-workitems")).IsFalse();
+        await Assert.That(McpServerNudgeAvailability.IsRegisteredFor(HarnessId.Cursor, Harnesses, "workitems")).IsFalse();
     }
 
     [Test]
@@ -164,7 +164,7 @@ public class McpServerNudgeAvailabilityTests {
         var path = Harnesses.Of<CursorHarness>().Paths.UserMcpJson;
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         await File.WriteAllTextAsync(path, "{ this is not json ");
-        await Assert.That(McpServerNudgeAvailability.IsRegisteredFor(HarnessId.Cursor, Harnesses, "kcap-workitems")).IsFalse();
+        await Assert.That(McpServerNudgeAvailability.IsRegisteredFor(HarnessId.Cursor, Harnesses, "workitems")).IsFalse();
     }
 
     [Test]
@@ -172,8 +172,8 @@ public class McpServerNudgeAvailabilityTests {
         var path = Harnesses.Of<OpenCodeHarness>().Paths.McpConfigJson;
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         // OpenCode's block key is `mcp`; an explicit "enabled": false reads as absent.
-        await File.WriteAllTextAsync(path, """{"mcp":{"kcap-workitems":{"type":"local","enabled":false}}}""");
-        await Assert.That(McpServerNudgeAvailability.IsRegisteredFor(HarnessId.OpenCode, Harnesses, "kcap-workitems")).IsFalse();
+        await File.WriteAllTextAsync(path, """{"mcp":{"kcap-workitems":{"type":"local","command":["kcap","mcp","workitems"],"enabled":false}}}""");
+        await Assert.That(McpServerNudgeAvailability.IsRegisteredFor(HarnessId.OpenCode, Harnesses, "workitems")).IsFalse();
     }
 
     [Test]
@@ -183,7 +183,7 @@ public class McpServerNudgeAvailabilityTests {
             var path = Harnesses.Of<CursorHarness>().Paths.UserMcpJson;
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             await File.WriteAllTextAsync(path, "{\"mcpServers\":{\"kcap-workitems\":" + badValue + "}}");
-            await Assert.That(McpServerNudgeAvailability.IsRegisteredFor(HarnessId.Cursor, Harnesses, "kcap-workitems"))
+            await Assert.That(McpServerNudgeAvailability.IsRegisteredFor(HarnessId.Cursor, Harnesses, "workitems"))
                 .IsFalse().Because($"value {badValue} is malformed");
         }
     }
@@ -193,8 +193,8 @@ public class McpServerNudgeAvailabilityTests {
         var path = Harnesses.Of<CursorHarness>().Paths.UserMcpJson;
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         // A string "false" (or any non-Boolean) enabled value must not read as enabled.
-        await File.WriteAllTextAsync(path, """{"mcpServers":{"kcap-workitems":{"command":"kcap","enabled":"false"}}}""");
-        await Assert.That(McpServerNudgeAvailability.IsRegisteredFor(HarnessId.Cursor, Harnesses, "kcap-workitems")).IsFalse();
+        await File.WriteAllTextAsync(path, """{"mcpServers":{"kcap-workitems":{"command":"kcap","args":["mcp","workitems"],"enabled":"false"}}}""");
+        await Assert.That(McpServerNudgeAvailability.IsRegisteredFor(HarnessId.Cursor, Harnesses, "workitems")).IsFalse();
     }
 
     [Test]
@@ -205,7 +205,7 @@ public class McpServerNudgeAvailabilityTests {
         // it — comment stripping must make the real one win.
         await File.WriteAllTextAsync(path,
             "// const KCAP_MCP_SERVERS = [\"workitems\"]\nconst KCAP_MCP_SERVERS = [\"review\", \"sessions\"];");
-        await Assert.That(McpServerNudgeAvailability.IsRegisteredFor(HarnessId.Pi, Harnesses, "kcap-workitems")).IsFalse();
+        await Assert.That(McpServerNudgeAvailability.IsRegisteredFor(HarnessId.Pi, Harnesses, "workitems")).IsFalse();
     }
 
     [Test]
@@ -214,7 +214,7 @@ public class McpServerNudgeAvailabilityTests {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         await File.WriteAllTextAsync(path,
             "/* KCAP_MCP_SERVERS = [\"workitems\"] */ const KCAP_MCP_SERVERS = [\"review\"];");
-        await Assert.That(McpServerNudgeAvailability.IsRegisteredFor(HarnessId.Pi, Harnesses, "kcap-workitems")).IsFalse();
+        await Assert.That(McpServerNudgeAvailability.IsRegisteredFor(HarnessId.Pi, Harnesses, "workitems")).IsFalse();
     }
 
     [Test]
@@ -223,15 +223,15 @@ public class McpServerNudgeAvailabilityTests {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         // "workitems" only as a substring of another element must not count.
         await File.WriteAllTextAsync(path, "const KCAP_MCP_SERVERS = [\"review\", \"workitems-extra\"];");
-        await Assert.That(McpServerNudgeAvailability.IsRegisteredFor(HarnessId.Pi, Harnesses, "kcap-workitems")).IsFalse();
+        await Assert.That(McpServerNudgeAvailability.IsRegisteredFor(HarnessId.Pi, Harnesses, "workitems")).IsFalse();
     }
 
     [Test]
     public async Task OpenCode_enabled_entry_is_available() {
         var path = Harnesses.Of<OpenCodeHarness>().Paths.McpConfigJson;
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        await File.WriteAllTextAsync(path, """{"mcp":{"kcap-workitems":{"type":"local","enabled":true}}}""");
-        await Assert.That(McpServerNudgeAvailability.IsRegisteredFor(HarnessId.OpenCode, Harnesses, "kcap-workitems")).IsTrue();
+        await File.WriteAllTextAsync(path, """{"mcp":{"kcap-workitems":{"type":"local","command":["kcap","mcp","workitems"],"enabled":true}}}""");
+        await Assert.That(McpServerNudgeAvailability.IsRegisteredFor(HarnessId.OpenCode, Harnesses, "workitems")).IsTrue();
     }
 
     [Test]
@@ -239,7 +239,7 @@ public class McpServerNudgeAvailabilityTests {
         var path = Harnesses.Of<PiHarness>().Paths.KcapMcpExtension;
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         await File.WriteAllTextAsync(path, """const KCAP_MCP_SERVERS = ["review", "sessions", "flows", "memory", "analytics", "workitems"];""");
-        await Assert.That(McpServerNudgeAvailability.IsRegisteredFor(HarnessId.Pi, Harnesses, "kcap-workitems")).IsTrue();
+        await Assert.That(McpServerNudgeAvailability.IsRegisteredFor(HarnessId.Pi, Harnesses, "workitems")).IsTrue();
     }
 
     [Test]
@@ -247,7 +247,7 @@ public class McpServerNudgeAvailabilityTests {
         var path = Harnesses.Of<PiHarness>().Paths.KcapMcpExtension;
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         await File.WriteAllTextAsync(path, """const KCAP_MCP_SERVERS = ["review", "sessions", "flows", "memory", "analytics"];""");
-        await Assert.That(McpServerNudgeAvailability.IsRegisteredFor(HarnessId.Pi, Harnesses, "kcap-workitems")).IsFalse();
+        await Assert.That(McpServerNudgeAvailability.IsRegisteredFor(HarnessId.Pi, Harnesses, "workitems")).IsFalse();
     }
 
     [Test]
@@ -256,7 +256,7 @@ public class McpServerNudgeAvailabilityTests {
         var codexConfig = tmp.CreateFile("config.toml",
             "[mcp_servers.kcap-workitems]\ncommand = \"kcap\"\nargs = [\"mcp\", \"workitems\"]\n");
         await Assert.That(
-            McpServerNudgeAvailability.IsRegisteredFor(HarnessId.Codex, Harnesses, "kcap-workitems", codexConfig)).IsTrue();
+            McpServerNudgeAvailability.IsRegisteredFor(HarnessId.Codex, Harnesses, "workitems", codexConfig)).IsTrue();
     }
 }
 

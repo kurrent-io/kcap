@@ -57,19 +57,16 @@ public static class OpenCodeExtensionInstaller {
         import { join, dirname } from "node:path"
 
         const MEMORY_MARKER = "<!-- kcap-memory-index:v1 -->"
-        // kcap MCP tools, as `<server>_<tool>`, whose optional session_id names the CALLING session.
+        // kcap MCP tools, as `<server>_<tool>` with any kcap server, whose optional session_id names the CALLING session.
         // Elsewhere it is a filter or a session to read, which a default would silently narrow or
         // replace; close_loose_end treats a session it defaulted differently from one it was given.
         // OpenCode v2 presents the same names, including for calls made inside Code Mode's execute.
-        const CALLER_SESSION_TOOLS = new Set([
-          "kcap-workitems_list_session_work", "kcap-workitems_start_work",
-          "kcap-workitems_publish_work", "kcap-workitems_leave_work",
-          "kcap-workitems_declare_loose_end",
-          "kcap-workitems_claim_loose_end", "kcap-workitems_release_loose_end",
-          "kcap-plans_declare_plan_document", "kcap-plans_set_plan_tasks",
-          "kcap-plans_update_plan_task", "kcap-plans_get_plan",
-          "kcap-flows_start_agent", "kcap-flows_get_flow_status", "kcap-flows_get_review_flow_status",
-        ])
+        const CALLER_SESSION_TOOL = new RegExp("^kcap([-_].*)?_(" + [
+          "list_session_work", "start_work", "publish_work", "leave_work",
+          "declare_loose_end", "claim_loose_end", "release_loose_end",
+          "declare_plan_document", "set_plan_tasks", "update_plan_task", "get_plan",
+          "start_agent", "get_flow_status", "get_review_flow_status",
+        ].join("|") + ")$")
 
         // OpenCode v1 also calls the v2 setup, after server and with a partial context. The first API
         // to start owns the process, so a session is never started by both.
@@ -587,7 +584,7 @@ public static class OpenCodeExtensionInstaller {
               try {
                 const sid = input?.sessionID
                 const args = output?.args
-                if (!sid || !CALLER_SESSION_TOOLS.has(input?.tool)) return
+                if (!sid || !CALLER_SESSION_TOOL.test(input?.tool)) return
                 if (!args || typeof args !== "object") return
                 if (args.session_id !== undefined && args.session_id !== null && args.session_id !== "") return
                 if (!started.has(sid)) {
@@ -948,7 +945,7 @@ public static class OpenCodeExtensionInstaller {
             try {
               const sid = call?.sessionID
               const input = call?.input
-              if (!sid || !CALLER_SESSION_TOOLS.has(call?.tool)) return
+              if (!sid || !CALLER_SESSION_TOOL.test(call?.tool)) return
               if (!input || typeof input !== "object") return
               if (input.session_id !== undefined && input.session_id !== null && input.session_id !== "") return
               const pending = v2.pendingStart.get(sid)

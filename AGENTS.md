@@ -37,10 +37,14 @@ running notes file that every PR edits.
   never by a model-layer refusal.
 - **kcap's own tools skip Claude's auto-mode classifier, and only there.** A plugin cannot ship
   permission rules and the classifier ignores MCP annotations, so the `PreToolUse` seam answers
-  `allow` for the `AutoApprove` servers and for read tools, when `permission_mode` is `auto` and no
-  rule decided the call, in rendered sessions too. Manual stays the user's control. Trust rests on
-  the hook payload's `mcp_server` report, never the tool name: a repository's `.mcp.json` can name a
-  server so its tools carry `mcp__plugin_kcap_`, and a call without the report gets no trust.
+  `allow` for the tools of the `KcapMcpToolsets.AutoApproved` toolsets and for read tools of the
+  others, when `permission_mode` is `auto` and no rule decided the call, in rendered sessions too.
+  Manual stays the user's control. The hook payload's `mcp_server` report must say that kcap's plugin
+  supplied the server, under a kcap name (`KcapMcpServers.HasToolsets`), and kcap must know the tool.
+  Only a server named `kcap-<approved toolset>` has every tool allowed, because a session open during an
+  update still runs the old server, with tools this kcap may not know. A tool name alone never earns
+  trust: a repository's `.mcp.json` can name a server so its tools carry `mcp__plugin_kcap_`, and a call
+  without the report gets no trust.
 - **The daemon never looks for a credential.** No keychain read, prompt, cache, persistence or
   default command: it forwards what the operator exported, or runs the one command they configured,
   and only when a borrowed launch needs it. Availability is configuration presence, never execution

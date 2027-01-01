@@ -20,7 +20,7 @@ static class SessionIdLineEmitter {
 
     public static bool AnyServerRegisteredFor(HarnessId harness, HarnessRegistry harnesses,
                                               string? codexConfigPath = null, SessionStartAudience? audience = null) =>
-        KcapMcpServers.All.Any(s => McpServerNudgeAvailability.IsRegisteredFor(harness, harnesses, s.Name, codexConfigPath, audience));
+        KcapMcpToolsets.Names.Any(t => McpServerNudgeAvailability.IsRegisteredFor(harness, harnesses, t, codexConfigPath, audience));
 
     public static string? Build(string? sessionId) {
         if (string.IsNullOrWhiteSpace(sessionId)) return null;

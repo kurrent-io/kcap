@@ -9,40 +9,46 @@ namespace Capacitor.Cli.Tests.Unit.Harness.OpenCode;
 public partial class OpenCodeSessionStampTests {
     const string Content = OpenCodeExtensionInstaller.ExtensionContent;
 
-    static readonly (string Server, McpTool[] Tools)[] Servers = [
-        ("kcap-workitems", McpWorkItemsServer.BuildToolsList()),
-        ("kcap-plans",     McpPlansServer.BuildToolsList()),
-        ("kcap-flows",     McpFlowsServer.BuildToolsList()),
-    ];
+    [GeneratedRegex("""const CALLER_SESSION_TOOL = new RegExp\("(?<open>[^"]*)" \+ \[(?<list>[^\]]*)\]\.join\("\|"\) \+ "(?<close>[^"]*)"\)""")]
+    private static partial Regex StampedToolLiteral();
 
-    [GeneratedRegex("""const CALLER_SESSION_TOOLS = new Set\(\[(?<list>[^\]]*)\]\)""")]
-    private static partial Regex StampedToolsLiteral();
+    static readonly Match Literal = StampedToolLiteral().Match(Content);
 
-    static IReadOnlyList<string> StampedTools() =>
-        [.. QuotedName().Matches(StampedToolsLiteral().Match(Content).Groups["list"].Value).Select(m => m.Groups[1].Value)];
+    static IReadOnlyList<string> StampedTools() => [.. QuotedName().Matches(Literal.Groups["list"].Value).Select(m => m.Groups[1].Value)];
+
+    /// <summary>The pattern the script builds; it uses nothing .NET reads differently.</summary>
+    static readonly Regex Stamped = new(Literal.Groups["open"].Value + string.Join("|", StampedTools()) + Literal.Groups["close"].Value);
 
     static string Hook() => Content[Content.IndexOf("\"tool.execute.before\"", StringComparison.Ordinal)..];
 
-    /// <summary>A name OpenCode would never present stamps nothing, silently; the server must declare the
-    /// tool and the tool must take a session_id.</summary>
+    /// <summary>A tool that is no longer served would stamp nothing, silently.</summary>
     [Test]
-    public async Task Every_stamped_tool_is_a_kcap_tool_that_takes_a_session_id() {
-        var stamped = StampedTools();
-        await Assert.That(stamped).IsNotEmpty();
+    public async Task Every_stamped_tool_takes_a_session_id() {
+        await Assert.That(StampedTools().Count).IsEqualTo(14);
 
-        foreach (var name in stamped) {
-            var tool = Servers.SelectMany(s => s.Tools.Select(t => (Name: $"{s.Server}_{t.Name}", t.InputSchema)))
-                .FirstOrDefault(t => t.Name == name);
+        foreach (var name in StampedTools())
+            await Assert.That(McpToolsetTools.ByToolset.Values.SelectMany(t => t).FirstOrDefault(t => t.Name == name)?.InputSchema.Properties.ContainsKey("session_id"))
+                .IsTrue().Because(name);
+    }
 
-            await Assert.That(tool.InputSchema?.Properties.ContainsKey("session_id")).IsTrue().Because(name);
+    [Test]
+    [Arguments("kcap")]
+    [Arguments("kcap-work")]
+    [Arguments("kcap-workitems")]
+    [Arguments("kcap_mine")]
+    public async Task Exactly_those_tools_are_stamped_on_any_kcap_server(string server) {
+        foreach (var tool in McpToolsetTools.ByToolset.Values.SelectMany(t => t).Select(t => t.Name)) {
+            await Assert.That(Stamped.IsMatch($"{server}_{tool}")).IsEqualTo(StampedTools().Contains(tool)).Because(tool);
+            await Assert.That(Stamped.IsMatch($"linear_{tool}")).IsFalse().Because(tool);
+            await Assert.That(Stamped.IsMatch($"kcapfoo_{tool}")).IsFalse().Because(tool);
         }
     }
 
     /// <summary>On list_loose_ends session_id is a filter, so a default narrows "my loose ends" to this
     /// session; close_loose_end retries without a session only one it defaulted itself.</summary>
     [Test]
-    [Arguments("kcap-workitems_list_loose_ends")]
-    [Arguments("kcap-workitems_close_loose_end")]
+    [Arguments("list_loose_ends")]
+    [Arguments("close_loose_end")]
     public async Task A_tool_whose_session_id_is_not_the_caller_is_never_stamped(string tool) =>
         await Assert.That(StampedTools()).DoesNotContain(tool);
 

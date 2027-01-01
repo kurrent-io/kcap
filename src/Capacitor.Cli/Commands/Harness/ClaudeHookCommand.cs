@@ -151,7 +151,7 @@ public sealed class ClaudeHookCommand(
 
             var profile = profiles.Effective;
             if (profile?.DisablePlansNudge is true) return 0;
-            if (!McpServerNudgeAvailability.IsRegisteredFor(HarnessId.Claude, harnesses, "kcap-plans")) return 0;
+            if (!McpServerNudgeAvailability.IsRegisteredFor(HarnessId.Claude, harnesses, "plans")) return 0;
 
             var ledger = new PlanReadNudgeLedger(config);
             if (ledger.WasNudged(read.SessionId, read.Path)) return 0;
@@ -346,7 +346,7 @@ public sealed class ClaudeHookCommand(
             }
 
             if (profile?.DisablePlansNudge is true) return 0;
-            if (!McpServerNudgeAvailability.IsRegisteredFor(HarnessId.Claude, harnesses, "kcap-plans")) return 0;
+            if (!McpServerNudgeAvailability.IsRegisteredFor(HarnessId.Claude, harnesses, "plans")) return 0;
 
             if (ledger.HasPlan(evt.SessionId)) {
                 var lagging = evt.Lagging(ledger.LoadTasks(evt.SessionId))

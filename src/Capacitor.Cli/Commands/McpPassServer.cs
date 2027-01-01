@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text;
 using System.Text.Json.Nodes;
+using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Http;
 
 namespace Capacitor.Cli.Commands;
@@ -9,7 +10,7 @@ namespace Capacitor.Cli.Commands;
 /// <summary>
 /// MCP tools for passing work to a colleague, or messaging one, from natural language.
 ///
-/// <para>The tools are listed only where the kcap server offers passes. Rules for using them live in their descriptions,
+/// <para>The tools are left out where the kcap server does not offer passes. Rules for using them live in their descriptions,
 /// because the server's instructions are sent before it is known whether they are offered. A pass that needs sharing
 /// returns at once with the question to put to the human; the agent asks it with its own question tool and approves
 /// through approve_pass only on their explicit yes. kcap's bell and Slack are a second place to answer, and the approval
@@ -19,9 +20,15 @@ namespace Capacitor.Cli.Commands;
 sealed class McpPassServer(IPassesApi passes, string serverUrl, TimeProvider time, Func<string?> sendingSession) {
     internal static readonly TimeSpan RequestBudget = TimeSpan.FromSeconds(100);
 
-    /// <summary><c>tools/list</c> waits this long for the offer check. Running out reads as not offered for the life of the
-    /// process, so it has to outlast a brief outage.</summary>
+    /// <summary><c>tools/list</c> waits this long for the offer check when passes have the process to themselves. Running out
+    /// then reads as not offered for the life of the process, so it has to outlast a brief outage.</summary>
     static readonly TimeSpan OfferedBudget = TimeSpan.FromSeconds(10);
+
+    /// <summary>The same wait where other tools are on the list. Pi gives start-up and listing 10 seconds together, and
+    /// waiting that long for passes would lose it the others too.</summary>
+    static readonly TimeSpan SharedOfferedBudget = TimeSpan.FromSeconds(3);
+
+    internal const string NotOffered = "Not available: this kcap server does not offer passing work to colleagues.";
 
     internal const string SendingSessionNotOwned = "sending_session_not_owned";
 
@@ -31,9 +38,27 @@ sealed class McpPassServer(IPassesApi passes, string serverUrl, TimeProvider tim
     /// follow-up.</summary>
     readonly ConcurrentDictionary<string, StartPassBody> _awaiting = new(StringComparer.Ordinal);
 
+    readonly Lock _checkLock = new();
+    Task<bool?>?  _check;
+
     public Task<int> RunAsync(McpHostServices services) => McpServerHost.RunAsync("kcap-pass", "pass", [Toolset()], services);
 
-    internal McpToolset Toolset() => new("pass", BuildToolsList(), CallAsync) { Instructions = ServerInstructions, IsOffered = IsOfferedAsync };
+    internal McpToolset Toolset() => Toolset(CallAsync, async () => await OfferedWithinAsync(OfferedBudget) is true);
+
+    /// <summary>For a process that serves other tools too. Clients list once, so the tools are left out only on a clear no:
+    /// a check that is slow or fails would otherwise lose them for the whole session.</summary>
+    internal McpToolset SharedToolset() => Toolset(
+        async (id, request) => {
+            if (!HttpClientExtensions.IsAcceptableUrl(serverUrl)) return McpResponses.ToolResult(id, HttpClientExtensions.SchemeMissingHint, isError: true);
+
+            return await OfferedWithinAsync(OfferedBudget) is false
+                ? McpResponses.ToolResult(id, NotOffered, isError: true)
+                : await CallAsync(id, request);
+        },
+        async () => await OfferedWithinAsync(SharedOfferedBudget) is not false);
+
+    static McpToolset Toolset(Func<JsonNode, JsonObject, Task<string>> call, Func<Task<bool>> isOffered) =>
+        new("pass", BuildToolsList(), call) { Instructions = ServerInstructions, IsOffered = isOffered };
 
     async Task<string> CallAsync(JsonNode id, JsonObject request) {
         try {
@@ -43,27 +68,30 @@ sealed class McpPassServer(IPassesApi passes, string serverUrl, TimeProvider tim
         }
     }
 
-    /// <summary>Anything but a clear yes is no: an older server, a failed read and a lapsed login all leave the tools
-    /// out rather than advertise ones that cannot work.</summary>
-    async Task<bool> IsOfferedAsync() {
+    /// <summary>Whether the server offers passes, null when it has not said within <paramref name="budget"/>. An answer
+    /// is kept; a check that got none is made again for the next caller.</summary>
+    async Task<bool?> OfferedWithinAsync(TimeSpan budget) {
+        Task<bool?> check;
+        lock (_checkLock) check = _check is null or { IsCompletedSuccessfully: true, Result: null } ? _check = AskAsync() : _check;
+
         try {
             // Only the wait ends: cancelling the request could cancel a token refresh that other calls share.
-            return await AskAsync().WaitAsync(OfferedBudget, time);
+            return await check.WaitAsync(budget, time);
         } catch (TimeoutException) {
-            return false;
+            return null;
         }
 
         // Catches everything, because nobody observes it once the wait has ended.
-        async Task<bool> AskAsync() {
+        async Task<bool?> AskAsync() {
             try {
-                using var budget = new CancellationTokenSource(RequestBudget, time);
+                using var request = new CancellationTokenSource(RequestBudget, time);
 
-                return await passes.PassesOfferedAsync(budget.Token);
+                return await passes.PassesOfferedAsync(request.Token);
             } catch (Exception ex) {
                 if (ex is not (CapacitorApiException or OperationCanceledException))
                     await McpStdioLoop.LogAsync($"kcap mcp: could not tell whether passes are offered: {ex}");
 
-                return false;
+                return null;
             }
         }
     }
@@ -163,7 +191,7 @@ sealed class McpPassServer(IPassesApi passes, string serverUrl, TimeProvider tim
         } catch (OperationCanceledException) when (ct.IsCancellationRequested) {
             return SendUnknown(id, "the server did not answer in time");
         } catch (CapacitorApiException ex) {
-            return SendUnknown(id, ex.Message);
+            return ex.Status == 401 ? McpResponses.ToolResult(id, $"Not sent: {ex.Message}", isError: true) : SendUnknown(id, ex.Message);
         }
 
         return result switch {
@@ -214,7 +242,7 @@ sealed class McpPassServer(IPassesApi passes, string serverUrl, TimeProvider tim
         } catch (OperationCanceledException) when (request.IsCancellationRequested) {
             return AnswerUnknown(id, "the server did not answer in time");
         } catch (CapacitorApiException ex) {
-            return AnswerUnknown(id, ex.Message);
+            return ex.Status == 401 ? McpResponses.ToolResult(id, $"Not approved: {ex.Message}", isError: true) : AnswerUnknown(id, ex.Message);
         }
 
         if (result is PassAnswerResult.Answered { Answer.Outcome: not "pending" }) _awaiting.TryRemove(passId, out _);

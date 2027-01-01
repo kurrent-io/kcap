@@ -37,7 +37,7 @@ public class KiroToolCallerTests {
         return KiroKasSessions.MessagesPath(dir.Path);
     }
 
-    Guid? Find(JsonNode args) => KiroToolCaller.Find(Tmp.Path, "kcap-workitems", Tool, args, DateTime.UtcNow);
+    Guid? Find(JsonNode args) => KiroToolCaller.Find(Tmp.Path, Tool, args, DateTime.UtcNow);
 
     [Test]
     [Arguments(false)]
@@ -58,6 +58,37 @@ public class KiroToolCallerTests {
         Session(Other, Pending("t2", Tool, Args, direct, server: "other-server"));
 
         await Assert.That(Find(Args)).IsEqualTo(Caller);
+    }
+
+    /// <summary>What a config calls the server is a label: the tool's name already tells it apart from every other of kcap's.</summary>
+    [Test]
+    [Arguments("kcap", true)]
+    [Arguments("kcap-work", true)]
+    [Arguments("kcap-judge", false)]
+    [Arguments("my-kcap", false)]
+    [Arguments("kcapfoo", false)]
+    [Arguments("workitems", false)]
+    public async Task Any_server_of_kcaps_can_be_the_one_called(string server, bool found) {
+        Session(Caller, Pending("t1", Tool, Args, direct: false, server));
+        await Assert.That(Find(Args)).IsEqualTo(found ? Caller : null);
+
+        Session(Caller, Pending("t1", Tool, Args, direct: true, server));
+        await Assert.That(Find(Args)).IsEqualTo(found ? Caller : null);
+    }
+
+    [Test]
+    public async Task A_tool_whose_name_only_ends_the_same_is_not_this_call() {
+        Session(Caller, Pending("t1", "re" + Tool, Args, direct: true));
+
+        await Assert.That(Find(Args)).IsNull();
+    }
+
+    [Test]
+    public async Task The_same_call_pending_on_two_kcap_servers_names_neither_session() {
+        Session(Caller, Pending("t1", Tool, Args, direct: false, server: "kcap-workitems"));
+        Session(Other, Pending("t2", Tool, Args, direct: false, server: "kcap-work"));
+
+        await Assert.That(Find(Args)).IsNull();
     }
 
     [Test]
