@@ -68,13 +68,13 @@ public class RemoteSessionViewModelTests {
                 Func<AgentRow, HandoffComposerViewModel>? handoff = null, HandoffOutcomeReader? handoffOutcomes = null,
                 IPageContentSource? pageContent = null, IUrlOpener? opener = null, bool? webView = null,
                 IObservable<SessionModelCatalog>? models = null,
-                IHeldMessagesApi? heldMessages = null, DesktopUsage? usage = null) {
+                IHeldMessagesApi? heldMessages = null, Action? requestSignIn = null, DesktopUsage? usage = null) {
             Directory.Rows.AddOrUpdate(row);
             return new RemoteSessionViewModel(row, Directory, Access, Permissions, Actions, Lane, FakeSessionEvents.Paged(_ => Task.FromResult(Detail)), opener ?? new RecordingOpener(), Time, WorkSource, () => new FakeTerminalSurface(), planArtifacts, commands, pullRequests: pullRequests, plans: plans, readSubagent: readSubagent, readings: readings,
                 remoteAgents: Remote, notifier: Notifier, serverSessions: Sessions, handoff: handoff, handoffOutcomes: handoffOutcomes,
                 pageContent: pageContent, pageLinks: webView is null ? null : new PageLinkRouter(() => "https://a.kcap.ai"),
                 webView: webView is { } available ? new FixedWebViewAvailability(available) : null, heldMessages: heldMessages,
-                models: models, usage: usage);
+                models: models, requestSignIn: requestSignIn, usage: usage);
         }
 
         /// One chat poll: the pane reads its feed on the timer this harness owns.
@@ -1239,6 +1239,64 @@ public class RemoteSessionViewModelTests {
             // than replacing them, so a dropped lane does not blank the transcript.
             await Assert.That(vm.ShowsChatPane).IsTrue();
             await Assert.That(vm.AccessNote).IsEqualTo("Not connected to the server");
+            await vm.TeardownAsync();
+        });
+    }
+
+    /// A signed-out lane is not retrying, so the session must not say it is.
+    [Test]
+    public async Task A_signed_out_lane_offers_sign_in_in_place_of_the_reconnect_spinner() {
+        await RunOnUiAsync(async () => {
+            using var h = new Harness();
+            var signIns = 0;
+            var vm = h.Build(Harness.Row(), requestSignIn: () => signIns++);
+            await WaitUntilAsync(() => vm.Access == RemoteSessionAccess.Ready, what: "ready");
+
+            h.Lane.StatusSubject.OnNext(new ServerLaneStatus(ServerLaneState.SignedOut));
+            await WaitUntilAsync(() => vm.ConnectionNotice is { IsBusy: false }, what: "a settled notice");
+            vm.ConnectionNotice!.Action!.Execute(null);
+
+            await Assert.That(signIns).IsEqualTo(1);
+            await vm.TeardownAsync();
+        });
+    }
+
+    /// A local server takes no sign-in, so there is none to ask for.
+    [Test]
+    public async Task A_signed_out_lane_with_no_sign_in_to_offer_offers_a_retry() {
+        await RunOnUiAsync(async () => {
+            using var h = new Harness();
+            var vm = h.Build(Harness.Row());
+            await WaitUntilAsync(() => vm.Access == RemoteSessionAccess.Ready, what: "ready");
+
+            h.Lane.StatusSubject.OnNext(new ServerLaneStatus(ServerLaneState.SignedOut));
+            await WaitUntilAsync(() => vm.ConnectionNotice is { IsBusy: false }, what: "a settled notice");
+
+            await Assert.That(vm.ConnectionNotice!.Action).IsSameReferenceAs(vm.RetryConnectionCommand);
+            await vm.TeardownAsync();
+        });
+    }
+
+    /// The server names the session, so nothing is starting while the app cannot hear from it.
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task A_signed_out_lane_replaces_the_starting_notice_of_an_agent_with_no_session_yet(bool takesSignIn) {
+        await RunOnUiAsync(async () => {
+            using var h = new Harness();
+            var signIns = 0;
+            var vm = h.Build(Harness.Row(sessionId: null), requestSignIn: takesSignIn ? () => signIns++ : null);
+            await Assert.That(vm.ConnectionNotice!.IsBusy).IsTrue();
+
+            h.Lane.StatusSubject.OnNext(new ServerLaneStatus(ServerLaneState.SignedOut));
+            await WaitUntilAsync(() => vm.ConnectionNotice is { IsBusy: false }, what: "a settled notice");
+
+            if (takesSignIn) {
+                vm.ConnectionNotice!.Action!.Execute(null);
+                await Assert.That(signIns).IsEqualTo(1);
+            } else {
+                await Assert.That(vm.ConnectionNotice!.Action).IsSameReferenceAs(vm.RetryConnectionCommand);
+            }
             await vm.TeardownAsync();
         });
     }

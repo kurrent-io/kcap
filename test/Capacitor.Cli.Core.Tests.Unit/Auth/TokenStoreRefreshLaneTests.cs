@@ -1,5 +1,7 @@
 using System.Net;
 using Capacitor.Cli.Core.Auth;
+using Capacitor.Cli.Core.Config;
+using Microsoft.Extensions.Time.Testing;
 
 namespace Capacitor.Cli.Core.Tests.Unit.Auth;
 
@@ -111,5 +113,49 @@ public class TokenStoreRefreshLaneTests {
 
         await Assert.That(await reader).IsNull();
         await Assert.That(script.Seen).IsEmpty();
+    }
+
+    static StoredTokens ExpiredFrom(string provider) => Expired with {
+        Provider  = provider,
+        ServerUrl = "https://kcap.example.com",
+    };
+
+    /// A caller that can wait must be able to tell a sign-in that needs replacing from a network that is not up yet.
+    [Test]
+    [Arguments(AuthProvider.WorkOS, HttpStatusCode.ServiceUnavailable, true)]
+    [Arguments(AuthProvider.WorkOS, HttpStatusCode.BadRequest, false)]
+    [Arguments(AuthProvider.GitHubApp, HttpStatusCode.ServiceUnavailable, true)]
+    [Arguments(AuthProvider.GitHubApp, HttpStatusCode.Unauthorized, false)]
+    public async Task An_unanswered_refresh_is_told_apart_from_a_refused_one(string provider, HttpStatusCode answer, bool unanswered) {
+        using var script = new AuthHttpScript(_ => AuthHttp.Status(answer, "{}"));
+        var store = StoreWithoutReplays(script);
+        await store.SaveAsync("default", ExpiredFrom(provider));
+
+        var resolution = await store.GetValidTokensForServerAsync("default", "https://kcap.example.com");
+
+        await Assert.That(resolution.Status).IsEqualTo(AuthStatus.Expired);
+        await Assert.That(resolution.RefreshUnanswered).IsEqualTo(unanswered);
+    }
+
+    [Test]
+    public async Task A_refresh_lock_held_by_a_peer_throughout_counts_as_unanswered() {
+        using var script = new AuthHttpScript(_ => AuthHttp.Json("""{"access_token":"fresh"}"""));
+        var time  = new FakeTimeProvider(DateTimeOffset.UtcNow) { AutoAdvanceAmount = TimeSpan.FromMinutes(1) };
+        var store = AuthFixtures.NewTokenStore(Config.Root, script, time: time);
+        await store.SaveAsync("default", ExpiredFrom(AuthProvider.WorkOS));
+
+        TokenResolution resolution;
+        await using (new FileStream(Path.ChangeExtension(store.TokenPath("default"), ".lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
+            resolution = await store.GetValidTokensForServerAsync("default", "https://kcap.example.com").WaitAsync(TimeSpan.FromSeconds(20));
+
+        await Assert.That(resolution.RefreshUnanswered).IsTrue();
+        await Assert.That(script.Seen).IsEmpty();
+    }
+
+    TokenStore StoreWithoutReplays(HttpMessageHandler handler) {
+        var factory = new PlainHttpClientFactory(handler);
+        var workos  = new WorkOSClient(factory, TimeProvider.System, replayBudget: TimeSpan.Zero);
+
+        return new TokenStore(Config.Root, ProfileOverrides.None, factory, workos, TimeProvider.System);
     }
 }

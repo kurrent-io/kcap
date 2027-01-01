@@ -8,4 +8,8 @@ public readonly record struct CredentialState(
     string?          Bearer,
     AuthStatus       Status,
     TokenResolution? Resolution = null,
-    string?          Problem    = null);
+    string?          Problem    = null) {
+    /// <summary>The refresh this answer depended on got no answer, so it says nothing about the sign-in. Set beside a
+    /// bearer when recovery fell back to the stored token.</summary>
+    public bool RefreshUnanswered { get; init; }
+}

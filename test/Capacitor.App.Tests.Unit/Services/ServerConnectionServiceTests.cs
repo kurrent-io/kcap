@@ -2,12 +2,14 @@ using System.Reactive.Linq;
 using System.Reactive.Threading.Tasks;
 using System.Text;
 using System.Text.Json;
+using Capacitor.Cli.Core.Auth;
 using Capacitor.Cli.Core.LocalEdition;
 using Capacitor.Remote.Models;
 using Eventuous.SignalR;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.Extensions.Logging;
 using static Capacitor.App.Tests.Unit.WorkspaceFixtures;
+using AuthStatus = Capacitor.Cli.Core.AuthStatus;
 
 namespace Capacitor.App.Tests.Unit.Services;
 
@@ -688,6 +690,28 @@ public class ServerConnectionServiceTests {
         await HubTestHost.DropConnectionsAsync();
 
         await parked;
+    }
+
+    /// Waking from sleep, the lane dials before the network is up: the expired token cannot be refreshed yet, which
+    /// says nothing about the sign-in.
+    [Test]
+    public async Task A_token_refresh_that_got_no_answer_retries_instead_of_signing_out() {
+        var unanswered = new CredentialState(null, AuthStatus.Expired) { RefreshUnanswered = true };
+        var renewed = false;
+        var states = new List<ServerLaneState>();
+        await using var host = await HubTestHost.StartAsync(requireAuth: true);
+        await using var lane = new ServerConnectionService(
+            TimeProvider.System, host.Url, () => Task.FromResult(ServerConnectionService.BearerOf(
+                Volatile.Read(ref renewed) ? new CredentialState("renewed", AuthStatus.Ok) : unanswered)),
+            [TimeSpan.FromMilliseconds(20)]);
+        using var seen = lane.Status.Subscribe(s => { lock (states) states.Add(s.State); });
+        lane.Start();
+        await Next(lane.Status, s => s.State == ServerLaneState.Retrying);
+
+        Volatile.Write(ref renewed, true);
+        await Next(lane.Status, s => s.State == ServerLaneState.Connected);
+
+        lock (states) if (states.Contains(ServerLaneState.SignedOut)) throw new InvalidOperationException($"saw: [{string.Join(", ", states)}]");
     }
 
     [Test]

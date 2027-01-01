@@ -426,12 +426,13 @@ public sealed class RemoteAgentsService : IRemoteAgentsService, IDisposable {
         try {
             // The waiting verb: the rail keeps polling across a token's lifetime, so this leg has to
             // recover from a 401 rather than read one as the sign-out it reports to its caller.
-            var (client, status, _, _) = await http.ForWaitAsync(ct).ConfigureAwait(false);
+            var (client, status, _, _) = await http.ForWaitOrThrowAsync(ct).ConfigureAwait(false);
             using (client) {
                 if (status is not (AuthStatus.Ok or AuthStatus.NoAuthRequired))
                     return new RemoteFetch(null, Unauthorized: true);
                 var url = $"{serverUrl.TrimEnd('/')}/{ApiRoutes.AgentInstances}";
                 using var response = await client.GetAsync(url, ct).ConfigureAwait(false);
+                response.ThrowIfSignInNotRenewed();
                 if (response.StatusCode == HttpStatusCode.Unauthorized)
                     return new RemoteFetch(null, Unauthorized: true);
                 if (!response.IsSuccessStatusCode) return new RemoteFetch(null);

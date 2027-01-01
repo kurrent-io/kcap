@@ -6,6 +6,9 @@ namespace Capacitor.Cli.Core.Http;
 /// </summary>
 public readonly record struct AuthAttempt(
         HttpClient Client, AuthStatus Status, string? Problem = null, string? IssuedServerUrl = null) {
+    /// <summary>The <see cref="Auth.CredentialState.RefreshUnanswered"/> behind an Expired status.</summary>
+    public bool RefreshUnanswered { get; init; }
+
     /// <summary>Whether sending is worth attempting: a server needing no auth is as usable as one
     /// whose credential resolved.</summary>
     public bool Usable => Status is AuthStatus.Ok or AuthStatus.NoAuthRequired;

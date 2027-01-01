@@ -24,6 +24,8 @@ public sealed record SessionConnectionPresentation(string Title, string Detail, 
         new("Reconnecting to session…", detail, true);
     public static SessionConnectionPresentation Failed(ICommand retry) =>
         new("Couldn’t reconnect to this session", "Retry the connection to continue.", false, "Retry", retry);
+    public static SessionConnectionPresentation SignedOut(ICommand signIn) =>
+        new("You’re signed out", "Sign in to reconnect this session.", false, "Sign in", signIn) { RepairsCause = true };
     /// <param name="failure">Why the last start did not take, so a second press is not a blind guess.</param>
     public static SessionConnectionPresentation DaemonStopped(ICommand start, string? failure = null) =>
         failure is null

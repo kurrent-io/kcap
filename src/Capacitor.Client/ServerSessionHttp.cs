@@ -103,10 +103,11 @@ public static class ServerSessionHttp {
         var serverUrl = profiles?.Resolution.ServerUrl;
         if (http is null || profiles is null || string.IsNullOrEmpty(serverUrl)) return (null, false, false, null);
         try {
-            var (client, status, _, _) = await http.ForWaitAsync(ct).ConfigureAwait(false);
+            var (client, status, _, _) = await http.ForWaitOrThrowAsync(ct).ConfigureAwait(false);
             using (client) {
                 if (status is not (AuthStatus.Ok or AuthStatus.NoAuthRequired)) return (null, false, true, null);
                 using var response = await client.GetAsync($"{serverUrl.TrimEnd('/')}/{route}", ct).ConfigureAwait(false);
+                response.ThrowIfSignInNotRenewed();
                 if (response.StatusCode == HttpStatusCode.NotFound) return (null, true, false, null);
                 if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden) return (null, false, true, null);
                 if (!response.IsSuccessStatusCode) return (null, false, false, $"HTTP {(int)response.StatusCode}");

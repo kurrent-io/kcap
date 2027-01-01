@@ -10,14 +10,15 @@ internal sealed class TokenStoreCredentials(TokenStore tokens, string profile, s
 
         return resolution is { Status: AuthStatus.Ok, Tokens: not null }
             ? new(resolution.Tokens.AccessToken, AuthStatus.Ok, resolution)
-            : new(null, resolution.Status, resolution);
+            : new(null, resolution.Status, resolution) { RefreshUnanswered = resolution.RefreshUnanswered };
     }
 
     public async Task<CredentialState> RotateAsync(string? refused, CancellationToken ct) {
         if (refused is null) return await ResolveAsync(ct);
 
-        var recovered = await tokens.RecoverForServerAsync(profile, baseUrl, refused, ct);
+        var unanswered = false;
+        var recovered  = await tokens.RecoverForServerAsync(profile, baseUrl, refused, () => unanswered = true, ct);
 
-        return recovered is null ? new(null, AuthStatus.Expired) : new(recovered.AccessToken, AuthStatus.Ok);
+        return new(recovered?.AccessToken, recovered is null ? AuthStatus.Expired : AuthStatus.Ok) { RefreshUnanswered = unanswered };
     }
 }

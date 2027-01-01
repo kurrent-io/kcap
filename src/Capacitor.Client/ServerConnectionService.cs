@@ -91,11 +91,14 @@ public sealed class ServerConnectionService : IServerLane, ILaunchClient, IAsync
             profiles?.Resolution.ServerUrl,
             credentials is null
                 ? () => Task.FromResult<string?>(null)
-                : async () => (await credentials.ResolveAsync(default)).Bearer,
+                : async () => BearerOf(await credentials.ResolveAsync(default)),
             localRoot: localRoot,
             refusal: profiles is null ? null : LocalDestination.Refusal(profiles.Resolution.ServerUrl, profiles.Resolution.Endpoint),
             log: log,
             updateCheckOff: profiles?.Effective?.UpdateCheck == false) { }
+
+    internal static string? BearerOf(CredentialState credential) =>
+        credential is { Bearer: null, RefreshUnanswered: true } ? throw new SignInNotRenewedException() : credential.Bearer;
 
     readonly LocalRoot? _localRoot;
     readonly string?    _refusal;

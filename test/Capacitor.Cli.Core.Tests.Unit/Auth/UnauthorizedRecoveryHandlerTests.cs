@@ -225,6 +225,108 @@ public class UnauthorizedRecoveryHandlerTests {
         await Assert.That(transport.SentTokens).IsEquivalentTo(["tok_after_recovery"]);
     }
 
+    /// <summary>A body that cannot be sent twice gets no second lookup, so the first one has to say that the refresh
+    /// got no answer. The next send asks again rather than going out anonymously.</summary>
+    [Test]
+    public async Task A_send_left_without_a_bearer_by_an_unanswered_refresh_says_so_and_the_next_one_asks_again() {
+        var source    = new UnansweredOnceSource("tok_after_recovery");
+        var transport = new RecordingHandler(HttpStatusCode.Unauthorized, HttpStatusCode.OK);
+        using var client = new HttpClient(new UnauthorizedRecoveryHandler(source) { InnerHandler = transport });
+
+        var refused = await client.PostAsync("https://kcap.example.com/api/thing", new StreamContent(new MemoryStream("body"u8.ToArray())));
+        var next    = await client.GetAsync("https://kcap.example.com/api/thing");
+
+        await Assert.That(refused.IsRefreshUnanswered()).IsTrue();
+        await Assert.That(next.IsRefreshUnanswered()).IsFalse();
+        await Assert.That(transport.SentTokens).IsEquivalentTo(["<none>", "tok_after_recovery"]);
+    }
+
+    /// <summary>An anonymous answer that is no 401 must not pin the missing bearer for the handler's life.</summary>
+    [Test]
+    public async Task An_unanswered_refresh_is_not_remembered_when_the_anonymous_send_succeeds() {
+        var source    = new UnansweredOnceSource("tok_after_recovery");
+        var transport = new RecordingHandler(HttpStatusCode.OK);
+        using var client = new HttpClient(new UnauthorizedRecoveryHandler(source) { InnerHandler = transport });
+
+        var first = await client.GetAsync("https://kcap.example.com/api/thing");
+        await client.GetAsync("https://kcap.example.com/api/thing");
+
+        await Assert.That(first.IsRefreshUnanswered()).IsFalse();
+        await Assert.That(transport.SentTokens).IsEquivalentTo(["<none>", "tok_after_recovery"]);
+    }
+
+    /// <summary>A send refused late has already given up its own lookup, so it must leave the one later sends are
+    /// waiting on: during an outage each extra lookup is another full refresh.</summary>
+    [Test]
+    public async Task A_late_refusal_leaves_a_newer_lookup_shared() {
+        var source    = new GatedSource();
+        var transport = new HoldsFirstHandler();
+        using var client = new HttpClient(new UnauthorizedRecoveryHandler(source) { InnerHandler = transport });
+
+        var late = client.PostAsync("https://kcap.example.com/api/thing", new StreamContent(new MemoryStream("body"u8.ToArray())));
+        source.Answer(0, new(null, AuthStatus.Expired) { RefreshUnanswered = true });
+        await transport.FirstArrived.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        var second = client.GetAsync("https://kcap.example.com/api/thing");
+        await source.Asked(1).WaitAsync(TimeSpan.FromSeconds(10));
+        transport.ReleaseFirst.SetResult();
+        await late;
+        var third = client.GetAsync("https://kcap.example.com/api/thing");
+        source.Answer(1, new("tok", AuthStatus.Ok));
+        source.Answer(2, new("extra", AuthStatus.Ok));
+        await Task.WhenAll(second, third);
+
+        await Assert.That(source.Asked(2).IsCompleted).IsFalse();
+    }
+
+    sealed class GatedSource : ICredentialSource {
+        readonly TaskCompletionSource[]                  _asked   = [New(), New(), New()];
+        readonly TaskCompletionSource<CredentialState>[] _answers = [NewAnswer(), NewAnswer(), NewAnswer()];
+        int _count = -1;
+
+        static TaskCompletionSource New() => new(TaskCreationOptions.RunContinuationsAsynchronously);
+        static TaskCompletionSource<CredentialState> NewAnswer() => new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task Asked(int index) => _asked[index].Task;
+        public void Answer(int index, CredentialState state) => _answers[index].SetResult(state);
+
+        public Task<CredentialState> ResolveAsync(CancellationToken ct) {
+            var index = Interlocked.Increment(ref _count);
+            _asked[index].SetResult();
+
+            return _answers[index].Task;
+        }
+
+        public Task<CredentialState> RotateAsync(string? refused, CancellationToken ct) => ResolveAsync(ct);
+    }
+
+    sealed class HoldsFirstHandler : HttpMessageHandler {
+        int _count;
+
+        public TaskCompletionSource FirstArrived { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource ReleaseFirst { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) {
+            if (Interlocked.Increment(ref _count) > 1) return new(HttpStatusCode.OK);
+
+            FirstArrived.SetResult();
+            await ReleaseFirst.Task.WaitAsync(ct);
+
+            return new(HttpStatusCode.Unauthorized);
+        }
+    }
+
+    sealed class UnansweredOnceSource(string bearer) : ICredentialSource {
+        int _resolveCount;
+
+        public Task<CredentialState> ResolveAsync(CancellationToken ct) =>
+            Task.FromResult(Interlocked.Increment(ref _resolveCount) == 1
+                ? new CredentialState(null, AuthStatus.Expired) { RefreshUnanswered = true }
+                : new CredentialState(bearer, AuthStatus.Ok));
+
+        public Task<CredentialState> RotateAsync(string? refused, CancellationToken ct) => ResolveAsync(ct);
+    }
+
     sealed class ThrowsOnceSource(string bearer) : ICredentialSource {
         int _resolveCount;
 

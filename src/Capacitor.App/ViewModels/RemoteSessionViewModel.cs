@@ -229,10 +229,13 @@ public sealed class RemoteSessionViewModel : ReactiveObject, ISessionWorkspace {
     /// The session the artefacts last saw a grant for; a lease given back and taken again keeps it.
     string? _artefactsGrantSession;
     bool _connectionFailed;
+    bool _signedOut;
+    readonly ReactiveCommand<Unit, Unit>? _signInCommand;
     readonly LocalServerRecoveryViewModel? _localServer;
     public ReactiveCommand<Unit, Unit> RetryConnectionCommand { get; }
     public bool HasConnectionNotice => ConnectionNotice is not null;
     public SessionConnectionPresentation? ConnectionNotice => OriginChangedToLocal ? null : Access switch {
+        RemoteSessionAccess.NoSession when !SessionEnded && _signedOut => SignedOutNotice(),
         RemoteSessionAccess.NoSession when !SessionEnded => SessionConnectionPresentation.Starting(
             "Waiting for the agent to register.", ShowsTerminalTab ? ShowTerminalCommand : null),
         RemoteSessionAccess.Connecting when !_hasEstablishedAccess => SessionConnectionPresentation.Connecting(),
@@ -240,10 +243,16 @@ public sealed class RemoteSessionViewModel : ReactiveObject, ISessionWorkspace {
             SessionConnectionPresentation.LocalServerStarting(),
         RemoteSessionAccess.Offline when _connectionFailed && _localServer is { IsLocalServer: true, ServerDown: true, StartOffered: true } =>
             SessionConnectionPresentation.LocalServerStopped(_localServer.StartCommand),
+        RemoteSessionAccess.Offline when _signedOut => SignedOutNotice(),
         RemoteSessionAccess.Offline when _connectionFailed => SessionConnectionPresentation.Failed(RetryConnectionCommand),
         RemoteSessionAccess.Connecting or RemoteSessionAccess.Offline => SessionConnectionPresentation.Reconnecting(),
         _ => null,
     };
+
+    /// Only a server that takes a sign-in gives the app one to ask for; a local one does not.
+    SessionConnectionPresentation SignedOutNotice() => _signInCommand is null
+        ? SessionConnectionPresentation.Failed(RetryConnectionCommand)
+        : SessionConnectionPresentation.SignedOut(_signInCommand);
 
     public RemoteSessionAccess Access {
         get;
@@ -375,6 +384,10 @@ public sealed class RemoteSessionViewModel : ReactiveObject, ISessionWorkspace {
             else if (SessionId is { } sessionId) AcquireLease(sessionId);
         });
         _disposables.Add(RetryConnectionCommand);
+        if (requestSignIn is not null) {
+            _signInCommand = ReactiveCommand.Create(requestSignIn);
+            _disposables.Add(_signInCommand);
+        }
         _localServer = localServer;
         if (localServer is not null)
             localServer.WhenAnyValue(x => x.ServerDown, x => x.IsStarting, x => x.StartOffered)
@@ -478,6 +491,7 @@ public sealed class RemoteSessionViewModel : ReactiveObject, ISessionWorkspace {
         this.WhenAnyValue(vm => vm.AccessNote).Subscribe(_ => RaiseConnectionNotice()).DisposeWith(_disposables);
         lane.Status.ObserveOn(RxSchedulers.MainThreadScheduler).Subscribe(status => {
             _connectionFailed = status is { State: ServerLaneState.Retrying, Failure: not null };
+            _signedOut = status.State == ServerLaneState.SignedOut;
             RaiseConnectionNotice();
         }).DisposeWith(_disposables);
         _showsProgressiveDisclosure = Observable.Switch(this.WhenAnyValue(vm => vm.IsChatActive, vm => vm.Chat, vm => vm.Subagent,

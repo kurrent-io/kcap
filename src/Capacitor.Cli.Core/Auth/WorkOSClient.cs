@@ -124,7 +124,7 @@ public sealed class WorkOSClient(
         }
     }
 
-    static bool IsTransientStatus(int status) => status is >= 500 or 408 or 429;
+    internal static bool IsTransientStatus(int status) => status is >= 500 or 408 or 429;
 
     /// <summary>
     /// Opens a device grant. It takes no organization: the human picks one at the AuthKit screen, so
