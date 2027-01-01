@@ -1269,29 +1269,6 @@ public class SessionRailViewModelTests {
 
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public async Task View_all_shows_while_the_listing_holds_older_ended_sessions_the_filter_admits() {
-        await AvaloniaSession.WithImmediateRxScheduler(async () => {
-            var (directory, sessions, _, _, rail) = BuildWithControls();
-            using (directory) using (sessions) using (rail) {
-                await Assert.That(rail.ShowsViewAll).IsFalse();
-
-                sessions.PagingSubject.OnNext(new ServerSessionsPaging(20, 84, 1, true, false));
-                await Assert.That(rail.ShowsViewAll).IsTrue();
-
-                rail.State = RailState.Live;
-                await Assert.That(rail.ShowsViewAll).IsFalse();
-
-                rail.State = RailState.Ended;
-                await Assert.That(rail.ShowsViewAll).IsTrue();
-
-                sessions.PagingSubject.OnNext(new ServerSessionsPaging(4, 4, 1, false, false));
-                await Assert.That(rail.ShowsViewAll).IsFalse();
-            }
-        });
-    }
-
-    [Test]
-    [NotInParallel("AvaloniaSession")]
     public async Task Live_not_shown_renders_the_remainder_line() {
         await AvaloniaSession.WithImmediateRxScheduler(async () => {
             var (directory, sessions, _, _, rail) = BuildWithControls();

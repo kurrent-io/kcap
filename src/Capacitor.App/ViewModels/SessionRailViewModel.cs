@@ -598,9 +598,6 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
     readonly ObservableAsPropertyHelper<bool> _anyWorkItemExpanded;
     public bool AnyWorkItemExpanded => _anyWorkItemExpanded.Value;
 
-    readonly ObservableAsPropertyHelper<bool> _showsViewAll;
-    /// The listing holds ended sessions older than the ones the rail shows.
-    public bool ShowsViewAll => _showsViewAll.Value;
     readonly ObservableAsPropertyHelper<string?> _liveNotShownText;
     public string? LiveNotShownText => _liveNotShownText.Value;
     public ReactiveCommand<Unit, Unit> OpenPreviousSessionCommand { get; }
@@ -796,14 +793,6 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
         var wakeUpMap = (wakeUps ?? Observable.Return<IReadOnlyDictionary<string, SessionWakeUps>>(
                 FrozenDictionary<string, SessionWakeUps>.Empty)).ObserveOn(RxSchedulers.MainThreadScheduler).Replay(1).RefCount();
 
-        var paging = (sessions?.Paging ?? Observable.Return(new ServerSessionsPaging(0, 0, 1, false, false)))
-            .ObserveOn(RxSchedulers.MainThreadScheduler).Replay(1).RefCount();
-        var endedPaging = paging.CombineLatest(_stateFilter.Select(_ => State).DistinctUntilChanged(),
-                (p, state) => (Page: p, Visible: state != RailState.Live))
-            .Replay(1).RefCount();
-        var endedListPartial = endedPaging.Select(p => p.Visible && p.Page.Loaded < p.Page.Total)
-            .DistinctUntilChanged().Replay(1).RefCount();
-        _showsViewAll = endedListPartial.ToProperty(this, x => x.ShowsViewAll, initialValue: false).DisposeWith(_disposables);
         _liveNotShownText = (sessions?.LiveNotShown ?? Observable.Return(0))
             .ObserveOn(RxSchedulers.MainThreadScheduler)
             .Select(n => n > 0 ? $"{n} more live session{(n == 1 ? "" : "s")} · narrow the scope" : null)
