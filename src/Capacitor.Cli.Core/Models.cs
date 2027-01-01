@@ -1622,18 +1622,9 @@ public readonly record struct AcpEventEnvelope(
         // transcript-authoritative time (ISO-8601); server falls back to now if absent
         string? TimestampIso      = null,
 
-        // Ephemeral live lane (codex app-server envelope transcript). Additive/default-false, so
-        // ContractVersion stays 1: an older server ignores both and its canonical-only path is
-        // unchanged. Ephemeral=true marks a transient live chunk (accumulated content-so-far for its
-        // item) that is relayed but NEVER persisted and carries NO seq — it consumes no canonical
-        // sequence number and is excluded from the dup/gap logic (the server relays it in batch order).
-        // The pure-replacement viewer rule (state[ItemId] = latest ephemeral payload; the item's
-        // canonical completed envelope replaces and finalizes it) makes a dropped/duplicated ephemeral
-        // harmless. ItemId is the app-server item id — the stable key a viewer uses to know which
-        // transient state a completed item supersedes; it rides BOTH the ephemeral envelopes and their
-        // item's canonical completed envelope, and the server stamps it into the canonical event's
-        // METADATA (the event records are not ours to change).
-        bool    Ephemeral         = false,
+        // The app-server item an event came from; the server stamps it into the canonical event's METADATA. The live
+        // reply of the same message carries it too, which is how a chat knows the finished message replaces it.
+        // The server's record also has an Ephemeral flag for unfinished content, which this side never sends.
         string? ItemId            = null,
 
         // token_usage — a per-event additive token DELTA (codex app-server). Additive/nullable, so

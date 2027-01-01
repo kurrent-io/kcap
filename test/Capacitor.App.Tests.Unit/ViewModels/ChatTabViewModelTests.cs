@@ -47,13 +47,15 @@ public partial class ChatTabViewModelTests {
                        ChatInput? input = null, string? unavailableNote = null, IAttachmentUploader? uploader = null,
                        Action<ToolCard>? openCard = null, ComposerDrafts? drafts = null, LocalTranscripts? transcripts = null,
                        IObservable<AccountsSnapshotDto?>? accountReadings = null, IObservable<DateTimeOffset>? usageClock = null,
-                       Action<string>? openLink = null, IObservable<string?>? sessionId = null, PendingWakeUps? wakeUps = null) {
+                       Action<string>? openLink = null, IObservable<string?>? sessionId = null,
+                       IObservable<LiveReply?>? liveReply = null, PendingWakeUps? wakeUps = null) {
             seed?.Invoke(Permissions);
             Runs = new SessionRuns(Time);
             Terminal = new TerminalTabViewModel("a1", Daemon, Factory.Factory, () => new FakeTerminalSurface(), Time);
             Chat = new ChatTabViewModel(
                 "a1", Daemon, input ?? new TerminalChatInput(Terminal, "a1", Daemon, new ScriptedLocalControlOps(), Observable.Never<AgentPresence>()), uploader ?? new NoAttachmentUploader(), projection, Opener, Time, Permissions, Runs, unavailableNote, planActivity: Plan, openCard: openCard, drafts: drafts, transcripts: transcripts,
-                accountReadings: accountReadings, usageClock: usageClock, openLink: openLink, sessionId: sessionId, wakeUps: wakeUps);
+                accountReadings: accountReadings, usageClock: usageClock, openLink: openLink, sessionId: sessionId,
+                liveReply: liveReply, wakeUps: wakeUps);
         }
 
         public async Task PushAsync(AgentStatusDto dto) {

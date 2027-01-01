@@ -56,12 +56,11 @@ public class TranscriptJournalTests {
     }
 
     [Test]
-    public async Task Record_appends_in_order_skips_ephemerals_and_drains_on_complete() {
+    public async Task Record_appends_in_order_and_drains_on_complete() {
         using var tmp = new TempDir();
         var journal = TranscriptJournal.ForAgent(tmp.Path, "agent-1", NullLogger.Instance, TimeProvider.System, DrainGrace);
         journal.Open(null, null);
         journal.Record(Text("a"));
-        journal.Record(new AcpEventEnvelope(Kind: AcpEventKind.AssistantText, Text: "live", Ephemeral: true));
         journal.Record(Text("b"));
 
         await Assert.That(await journal.CompleteAsync()).IsTrue();

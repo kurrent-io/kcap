@@ -40,7 +40,6 @@ public class AcpEventEnvelopeWireCompatTests {
             ContextUsedTokens:   142_000,
             ContextWindowTokens: 200_000,
             TimestampIso:      "2026-07-08T00:00:00Z",
-            Ephemeral:         true,
             ItemId:            "item-42",
             RepoOwner:         "kurrent-io",
             RepoName:          "widgets",
@@ -89,7 +88,6 @@ public class AcpEventEnvelopeWireCompatTests {
             ["context_used_tokens"]   = 142_000,
             ["context_window_tokens"] = 200_000,
             ["timestamp_iso"]         = "2026-07-08T00:00:00Z",
-            ["ephemeral"]             = true,
             ["item_id"]               = "item-42",
             ["credits"]               = 0.25,
             ["context_used_percent"]  = 1.5
@@ -103,21 +101,8 @@ public class AcpEventEnvelopeWireCompatTests {
         await Assert.That(back.ToolIsError).IsTrue();
         await Assert.That(back.ContextUsedTokens).IsEqualTo(142_000L);
         await Assert.That(back.ContextWindowTokens).IsEqualTo(200_000L);
-        await Assert.That(back.Ephemeral).IsTrue();
         await Assert.That(back.ItemId).IsEqualTo("item-42");
         await Assert.That(back.ToolKind).IsEqualTo(AcpToolKind.Execute);
-    }
-
-    [Test]
-    public async Task AcpEventEnvelope_defaults_the_ephemeral_lane_fields_to_canonical() {
-        var env = new AcpEventEnvelope(Seq: 4, Kind: AcpEventKind.AssistantText, Text: "hi");
-
-        await Assert.That(env.Ephemeral).IsFalse();
-        await Assert.That(env.ItemId).IsNull();
-
-        var json = JsonSerializer.Serialize(env, CapacitorJsonContext.Default.AcpEventEnvelope);
-        JsonObject expected = new() { ["ephemeral"] = false };
-        await Assert.That(WireJson.Pick(json, expected)).IsEqualTo(expected.ToJsonString());
     }
 
     [Test]

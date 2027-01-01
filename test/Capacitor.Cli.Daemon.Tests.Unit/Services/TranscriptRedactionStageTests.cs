@@ -11,8 +11,7 @@ namespace Capacitor.Cli.Daemon.Tests.Unit.Services;
 public class TranscriptRedactionStageTests {
     const string Token = "ghp_0123456789abcdefghij";
 
-    static AcpEventEnvelope Text(string text, bool ephemeral = false) =>
-        new(Kind: AcpEventKind.AssistantText, Text: text, Ephemeral: ephemeral, ItemId: ephemeral ? "i1" : null);
+    static AcpEventEnvelope Text(string text) => new(Kind: AcpEventKind.AssistantText, Text: text);
 
     static ChannelReader<AcpEventEnvelope> Source(params AcpEventEnvelope[] envelopes) {
         var channel = Channel.CreateUnbounded<AcpEventEnvelope>();
@@ -135,7 +134,7 @@ public class TranscriptRedactionStageTests {
     }
 
     [Test]
-    public async Task Canonical_envelopes_the_runtime_dropped_are_a_gap_in_the_journal() {
+    public async Task Envelopes_the_runtime_dropped_are_a_gap_in_the_journal() {
         using var tmp = new TempDir();
         var journal = OpenJournal(tmp);
         var stage = new TranscriptRedactionStage(
@@ -145,29 +144,6 @@ public class TranscriptRedactionStageTests {
 
         await Assert.That(await Journaled(journal)).IsEquivalentTo(
             new string?[] { "3 envelopes were not recorded to this journal", "survivor" }, CollectionOrdering.Matching);
-    }
-
-    [Test]
-    public async Task An_ephemeral_that_runs_out_of_time_is_dropped_rather_than_held() {
-        var stage = new TranscriptRedactionStage(
-            Source(Text("partial", ephemeral: true), Text("done")), lossless: false, journal: null, NullLogger.Instance, new FakeTimeProvider(),
-            redact: (e, _) => e.Ephemeral ? null : e);
-
-        await Assert.That(await ReadAll(stage.Envelopes)).IsEquivalentTo(new string?[] { "done" }, CollectionOrdering.Matching);
-    }
-
-    [Test]
-    public async Task An_ephemeral_the_forwarder_would_discard_is_never_redacted() {
-        var redacted = new List<string?>();
-        var stage = new TranscriptRedactionStage(
-            Source(Text("old", ephemeral: true), Text("newer", ephemeral: true)), lossless: false, journal: null, NullLogger.Instance, TimeProvider.System,
-            redact: (e, _) => {
-                lock (redacted) redacted.Add(e.Text);
-                return e;
-            });
-
-        await Assert.That(await ReadAll(stage.Envelopes)).IsEquivalentTo(new string?[] { "newer" }, CollectionOrdering.Matching);
-        await Assert.That(redacted).IsEquivalentTo(new string?[] { "newer" }, CollectionOrdering.Matching);
     }
 
     [Test]

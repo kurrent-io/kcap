@@ -11,17 +11,13 @@ namespace Capacitor.Cli.Daemon.Harness.Codex;
 ///
 /// <para>Overflow policy:</para>
 /// <list type="bullet">
-/// <item><description><b>Canonical envelopes are NEVER dropped.</b> When the buffer is full a canonical
+/// <item><description><b>Envelopes are NEVER dropped.</b> When the buffer is full an
 /// emit BLOCKS the caller — the read loop stops consuming stdout and the app-server blocks on its
 /// writes, which is lossless (a slow reader loses nothing; the app-server buffers/blocks). A gap in the
-/// canonical stream would corrupt the transcript permanently; a stall does not.</description></item>
-/// <item><description><b>Ephemeral envelopes are DROPPABLE.</b> When the buffer is full an ephemeral
-/// emit is dropped rather than blocking (counted in <see cref="DroppedEphemeralCount"/>). The ephemeral
-/// payloads are cumulative content-so-far and the item's canonical completed snapshot converges the
-/// viewer, so a dropped ephemeral is harmless.</description></item>
-/// <item><description><b>Stall watchdog.</b> If a canonical emit stays blocked past
+/// stream would corrupt the transcript permanently; a stall does not.</description></item>
+/// <item><description><b>Stall watchdog.</b> If an emit stays blocked past
 /// <c>forwardStallSeconds</c>, the buffer fires <c>onStall</c> ONCE (a deterministic terminal fault) and
-/// stops accepting — never an indefinite wedge, and never a silently incomplete canonical transcript
+/// stops accepting — never an indefinite wedge, and never a silently incomplete transcript
 /// (the fault makes the truncation loud).</description></item>
 /// </list>
 /// Not thread-safe for concurrent emit (single writer = the read loop); the reader side is a standard
@@ -34,7 +30,6 @@ internal sealed class CodexForwardBuffer : IDisposable {
     readonly CancellationToken _shutdown;
     readonly Action<TimeSpan>  _onStall;
     readonly ILogger?          _logger;
-    int _droppedEphemeral;
     int _stalled;
 
     public CodexForwardBuffer(
@@ -53,29 +48,19 @@ internal sealed class CodexForwardBuffer : IDisposable {
     /// placeholder <c>Seq=0</c>).</summary>
     public ChannelReader<AcpEventEnvelope> Reader => _channel.Reader;
 
-    /// <summary>Ephemeral envelopes dropped because the buffer was full — a liveness-only loss, never a
-    /// transcript gap.</summary>
-    public int DroppedEphemeralCount => Volatile.Read(ref _droppedEphemeral);
-
     /// <summary>True once the stall watchdog has fired; further emits are no-ops (the agent is being
-    /// faulted and its canonical tail is deliberately truncated, loudly, by <c>onStall</c>).</summary>
+    /// faulted and its tail is deliberately truncated, loudly, by <c>onStall</c>).</summary>
     public bool Stalled => Volatile.Read(ref _stalled) == 1;
 
-    /// <summary>Emit one envelope from the read loop. Canonical blocks when full (backpressure);
-    /// ephemeral drops when full. A no-op once stalled.</summary>
+    /// <summary>Emit one envelope from the read loop. Blocks when full (backpressure). A no-op once stalled.</summary>
     public void Emit(AcpEventEnvelope env) {
         if (Stalled) return;
 
-        if (env.Ephemeral) {
-            if (!_channel.Writer.TryWrite(env)) Interlocked.Increment(ref _droppedEphemeral);
-            return;
-        }
-
-        // Canonical: never dropped. TryWrite is the fast path when there is room.
-        if (!_channel.Writer.TryWrite(env)) WriteCanonicalBlocking(env);
+        // The fast path when there is room.
+        if (!_channel.Writer.TryWrite(env)) WriteBlocking(env);
     }
 
-    void WriteCanonicalBlocking(AcpEventEnvelope env) {
+    void WriteBlocking(AcpEventEnvelope env) {
         using var cap   = new CancellationTokenSource(_stallTimeout, _time);
         using var stall = CancellationTokenSource.CreateLinkedTokenSource(_shutdown, cap.Token);
         try {
@@ -92,7 +77,7 @@ internal sealed class CodexForwardBuffer : IDisposable {
             // is ending anyway) rather than propagating out of the read-loop notification handler.
             if (_shutdown.IsCancellationRequested) return;
             // Otherwise the buffer stayed full past the stall timeout → deterministic terminal fault. The
-            // undrained canonical tail is lost by design and reported loudly by onStall (never silently).
+            // undrained tail is lost by design and reported loudly by onStall (never silently).
             if (Interlocked.Exchange(ref _stalled, 1) == 0) _onStall(_stallTimeout);
         }
     }

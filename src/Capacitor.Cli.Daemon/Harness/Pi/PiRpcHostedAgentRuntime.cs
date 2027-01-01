@@ -245,7 +245,7 @@ internal sealed class PiRpcHostedAgentRuntime : IHostedAgentRuntime, IAcpTranscr
 
     public ChannelReader<AcpEventEnvelope> Envelopes => _transcript.Reader;
 
-    public int DroppedCanonicalEnvelopes => _transcript.DroppedCanonical;
+    public int DroppedEnvelopes => _transcript.Dropped;
 
     public void ServerBindSettled(bool bound) => _bindSettled.TrySetResult(bound);
 

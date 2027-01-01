@@ -27,7 +27,7 @@ public class CodexAppServerHostedAgentRuntimeTests {
         public ValueTask DisposeAsync() { HasExited = true; return ValueTask.CompletedTask; }
     }
 
-    static CodexAppServerLaunch Launch(string? model = null, string? prompt = null, string sandbox = "read-only",
+    internal static CodexAppServerLaunch Launch(string? model = null, string? prompt = null, string sandbox = "read-only",
             string? effort = null, string approval = "never", string? resumeSessionId = null) =>
         new(Cwd: "/tmp/wt", Model: model, Effort: effort, InitialPrompt: prompt, Sandbox: sandbox,
             Approval: approval, WritableRoots: ["/tmp/wt"], ClientVersion: "0.146.0",
@@ -35,7 +35,7 @@ public class CodexAppServerHostedAgentRuntimeTests {
 
     /// <summary>Builds a spawn delegate that hands each spawn a fresh fake (indexed), recording the
     /// seed passed on each call so the restart path is assertable.</summary>
-    static (CodexAppServerHostedAgentRuntime Runtime, List<string?> Seeds, Func<int, FakeCodexAppServer> Fake)
+    internal static (CodexAppServerHostedAgentRuntime Runtime, List<string?> Seeds, Func<int, FakeCodexAppServer> Fake)
             Build(Func<int, FakeCodexAppServer> fakeFor, CodexAppServerLaunch launch,
                   bool emitEnvelopes = false, bool deferFirstTurn = false,
                   Func<AcpInteractionRequest, CancellationToken, Task<AcpInteractionDecision>>? requestInteraction = null,
@@ -162,8 +162,7 @@ public class CodexAppServerHostedAgentRuntimeTests {
         var (runtime, _, _) = Build(_ => fake, Launch(), emitEnvelopes: true);
         await runtime.StartAsync(CancellationToken.None).WaitAsync(HangGuard);
 
-        // With the transcript on, the mapper needs the delta streams, so initialize must opt out of none
-        // (otherwise the app-server would never send the ephemeral notifications the gate is meant to enable).
+        // The message deltas are the live reply, and every delta shows the turn is not wedged.
         await Assert.That(fake.InitializeOptOuts).IsEmpty();
 
         await runtime.SendUserInputAsync("go").WaitAsync(HangGuard);

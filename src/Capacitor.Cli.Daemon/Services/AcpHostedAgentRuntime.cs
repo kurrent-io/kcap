@@ -837,7 +837,7 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
 
     /// <inheritdoc cref="IAcpTranscriptSource.Envelopes"/>
     public ChannelReader<AcpEventEnvelope> Envelopes => _transcript.Reader;
-    public int DroppedCanonicalEnvelopes => _transcript.DroppedCanonical;
+    public int DroppedEnvelopes => _transcript.Dropped;
 
     /// <summary>
     /// Performs the ACP handshake: starts the connection's read loop, then

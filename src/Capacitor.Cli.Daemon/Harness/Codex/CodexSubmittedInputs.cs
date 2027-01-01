@@ -29,7 +29,7 @@ internal sealed class CodexSubmittedInputs(TimeProvider time) {
     }
 
     public AcpEventEnvelope Stamp(AcpEventEnvelope envelope) {
-        if (envelope is not { Kind: AcpEventKind.UserMessage, Ephemeral: false, DispatchId: null, Text: { } text }) return envelope;
+        if (envelope is not { Kind: AcpEventKind.UserMessage, DispatchId: null, Text: { } text }) return envelope;
         lock (_lock) {
             DropExpired(time.GetUtcNow());
             for (var node = _sent.First; node is not null; node = node.Next) {

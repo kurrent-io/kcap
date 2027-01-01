@@ -69,6 +69,7 @@ public enum FrameType : byte {
     CommandsQuery = 44, // Text = CommandsQueryDto JSON; goes only to a daemon advertising AgentLookupIpc.Capability; answered on CommandsQueryReply
     FilesQuery = 45, // Text = FilesQueryDto JSON; goes only to a daemon advertising AgentLookupIpc.Capability; answered on FilesQueryReply
     SignInConsent = 46, // Text = agent id, sent when the user chose to sign a lapsed Claude back in; goes only to a daemon advertising SignInIpc.Capability; answered on SignInConsentAck
+    LiveReplyWatch = 47, // long-lived: Text = agent id; goes only to a daemon advertising LiveReply.Capability; answered with LiveReply frames
     // daemon → client
     Attached  = 64,
     Stdout    = 65,
@@ -108,4 +109,5 @@ public enum FrameType : byte {
     CommandsQueryReply = 97, // Text = CommandsQueryReplyDto JSON
     FilesQueryReply = 98, // Text = FileSearchResult JSON
     SignInConsentAck = 99, // Text = SignInIpc.Sent | SignInIpc.NotWaiting | SignInIpc.Unknown
+    LiveReply = 100, // the agent's reply so far: [item id:LP][text], pushed on LiveReplyWatch
 }
