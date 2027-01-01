@@ -65,6 +65,7 @@ internal sealed class TerminalChatInput : ChatInput {
     }
     /// The daemon presses, and presses again, its own Enter for what it pastes
     public override bool CanResubmit => !_disposed && _terminal.CanInterrupt && !PastesThroughDaemon;
+    public override bool DaemonSubmits => !_disposed && PastesThroughDaemon;
     public override Task<bool> ResubmitAsync(CancellationToken ct) =>
         CanResubmit ? _terminal.ResubmitAsync(ct) : Task.FromResult(false);
 

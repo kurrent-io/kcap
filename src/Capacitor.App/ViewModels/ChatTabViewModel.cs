@@ -37,6 +37,9 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     /// more, and again before the row says the agent has not picked it up. Outlasts the echo of a
     /// prompt the agent took; running over costs only an Enter in an empty composer.
     internal static readonly TimeSpan PickupWait = TimeSpan.FromSeconds(5);
+    /// The same wait where the daemon presses the Enter: it gives each of its two Enters 5 s to start a turn, and the
+    /// rest is for the echo to come back.
+    internal static readonly TimeSpan DaemonPickupWait = TimeSpan.FromSeconds(15);
     /// First retry gap after a failed withdraw; each further one doubles it.
     internal static readonly TimeSpan WithdrawRetryDelay = TimeSpan.FromSeconds(2);
     // Answering a card closes its dialog a status snapshot before the screen says so; a dialog
@@ -2373,21 +2376,27 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
 
     /// An idle agent that has not echoed a send may have taken its Enter as a newline, as a large
     /// paste still arriving does: Enter is pressed once more, then the row is marked not picked up
-    /// rather than left waiting. The clock runs only while the agent is not working, so a send
-    /// queued behind a turn waits for that turn first. A row a turn has started after is left
-    /// waiting: its Enter landed, and another would submit whatever is typed in the terminal.
+    /// rather than left waiting. Where the daemon presses the Enter, it presses the second one too,
+    /// so the row is only marked, once that retry has had its time. The clock runs only while the
+    /// agent is not working, so a send queued behind a turn waits for that turn first. A row a turn
+    /// has started after is left waiting: its Enter landed, and another would submit whatever is
+    /// typed in the terminal.
     void CheckPickup() {
+        var resubmits = _input.CanResubmit;
         var idle = !_ended && _status == "Running" && !AgentAttention.IsWorking(_status, _awaitingInput)
-            && !HasTerminalMenu && !IsReadOnlyParticipant && _input.CanResubmit && _sending is null;
+            && !HasTerminalMenu && !IsReadOnlyParticipant && (resubmits || _input.DaemonSubmits) && _sending is null;
+        var wait = resubmits ? PickupWait : DaemonPickupWait;
         var now = _time.GetTimestamp();
         var resubmit = false;
         var notPickedUp = false;
         foreach (var queued in _queuedMessages) {
-            if (queued.IsForeign || queued.Acknowledged || queued.IsUnconfirmed || queued.IsServerHeld || queued.IsNotPickedUp || queued.TurnSeen) continue;
+            if (queued.IsForeign || queued.Acknowledged || queued.IsUnconfirmed || queued.IsNotPickedUp || queued.TurnSeen) continue;
+            // The pane's Enter is only for what it pasted itself, and the server's word on a delivery outranks this pane's.
+            if (resubmits ? queued.IsServerHeld : queued.DeliveryState is not null) continue;
             if (!idle) { queued.IdleSince = null; continue; }
             if (queued.IdleSince is not { } since) { queued.IdleSince = now; continue; }
-            if (_time.GetElapsedTime(since, now) < PickupWait) continue;
-            if (queued.Resubmitted) {
+            if (_time.GetElapsedTime(since, now) < wait) continue;
+            if (queued.Resubmitted || !resubmits) {
                 queued.MarkNotPickedUp();
                 notPickedUp = true;
                 continue;

@@ -42,6 +42,9 @@ public abstract class ChatInput : ReactiveObject, IDisposable {
     public virtual bool CanSendKeys => false;
     /// Whether <see cref="ResubmitAsync"/> can press Enter in the agent's composer.
     public virtual bool CanResubmit => false;
+    /// Whether the agent's daemon pastes what this channel sends into its terminal and presses Enter, again when no
+    /// turn follows, so the pane has no Enter of its own to add.
+    public virtual bool DaemonSubmits => false;
     /// Presses Enter once more for the latest send, whose own Enter the agent may have taken as a
     /// newline. False when nothing was pressed.
     public virtual Task<bool> ResubmitAsync(CancellationToken ct) => Task.FromResult(false);

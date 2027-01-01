@@ -102,6 +102,8 @@ public partial class ChatTabViewModelTests {
         public bool ResubmitResult = true;
         public int Resubmits;
         public override bool CanResubmit => CanResubmitValue;
+        public bool DaemonSubmitsValue;
+        public override bool DaemonSubmits => DaemonSubmitsValue;
         public override Task<bool> ResubmitAsync(CancellationToken ct) {
             Resubmits++;
             return Task.FromResult(ResubmitResult);
