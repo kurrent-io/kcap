@@ -9,7 +9,6 @@ public sealed record RailPullRequestMenuItem(PullRequestSubjectDto Subject, stri
     public bool IsUnfinished => Lifecycle is "Open" or "Draft";
     public string Repository => $"{Subject.Owner}/{Subject.RepoName}";
     public PullRequestStatus Status => new(Lifecycle, Lifecycle.ToLowerInvariant());
-    public KcapTip PickerTip => KcapTip.PullRequest(Subject.Number, Title, Status, Repository);
     public string Detail => $"{Subject.Owner}/{Subject.RepoName} #{Subject.Number} · {Lifecycle}";
 }
 

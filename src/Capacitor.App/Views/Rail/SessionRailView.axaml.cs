@@ -3,6 +3,7 @@ using Avalonia;
 using Avalonia.Animation;
 using Avalonia.Controls;
 using Avalonia.Controls.Presenters;
+using Avalonia.Controls.Templates;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
@@ -17,14 +18,18 @@ namespace Capacitor.App.Views.Rail;
 /// The session rail. DataContext is the window's own MainWindowViewModel, inherited — this view
 /// never builds or assigns one.
 public partial class SessionRailView : UserControl, IRowDropSurface {
+    /// Sentinel tip placed on session rows so the rich tooltip tree is built only on the row the pointer pauses over.
+    public static readonly object LazySessionTip = new();
+
     public SessionRailView() {
         InitializeComponent();
+        KeyboardDismissible(RailProjectButton);
+        RailProjectButton.Flyout!.Closed += (_, _) => RailModel?.ProjectSearch = "";
         KeyboardDismissible(RailInboxButton);
         KeyboardDismissible(RailHelpButton);
         KeyboardDismissible(RailNewWorkItemButton);
-        foreach (var anchor in new[] { RailFilterButton, RailGroupButton, RailSortButton, RailScopeButton, RailStateButton, RailHarnessButton })
-            KeyboardDismissible(anchor);
-        RailKeyboard.Attach(RailGroups);
+        KeyboardDismissible(RailFilterButton);
+        RailKeyboard.Attach(RailGroups, RailWorkItemGroups, RailSessionGroups);
         RailGroups.AddHandler(PointerPressedEvent, OnRowsPointerPressed, RoutingStrategies.Tunnel);
         _ = new RowMenu(RailGroups, "railRow", row => (row, RailModel) switch {
             (RailSessionViewModel session, { } rail) => rail.MenuFor(session),
@@ -128,6 +133,13 @@ public partial class SessionRailView : UserControl, IRowDropSurface {
     void OnSessionRowAttached(object? sender, VisualTreeAttachmentEventArgs e) {
         if (sender is Button { DataContext: RailSessionViewModel row } button && RailModel?.TakeArrival(row.Key) == true)
             _ = Motion.Arrive.RunAsync(button, CancellationToken.None, (OpacityProperty, 0d, 1d));
+    }
+
+    // The event is raised on the row alone and does not bubble, so each row carries this handler.
+    void OnSessionToolTipOpening(object? sender, CancelRoutedEventArgs e) {
+        if (sender is not Button { DataContext: RailSessionViewModel row } button || !ReferenceEquals(ToolTip.GetTip(button), LazySessionTip)) return;
+        if (Resources["SessionRowTipTemplate"] is IDataTemplate template && template.Build(row) is { } tip)
+            ToolTip.SetTip(button, tip);
     }
 
     static Button? RowButtonOf(object? source) =>
@@ -265,24 +277,36 @@ public partial class SessionRailView : UserControl, IRowDropSurface {
         if (e.PropertyName == nameof(InboxBellViewModel.IsOpen) && sender is InboxBellViewModel { IsOpen: false }) RailInboxButton.Flyout?.Hide();
     }
 
-    void OnGroupPickerItemClick(object? sender, RoutedEventArgs e) => RunFilterItem(RailGroupButton, sender, e);
-
-    void OnSortPickerItemClick(object? sender, RoutedEventArgs e) => RunFilterItem(RailSortButton, sender, e);
-
-    void OnScopePickerItemClick(object? sender, RoutedEventArgs e) => RunFilterItem(RailScopeButton, sender, e);
-
-    void OnStatePickerItemClick(object? sender, RoutedEventArgs e) => RunFilterItem(RailStateButton, sender, e);
-
-    void RunFilterItem(Button anchor, object? sender, RoutedEventArgs e) {
-        RunFlyoutItem(anchor, sender, e);
-        if (e.Handled) RailFilterButton.Flyout?.Hide();
-    }
-
-    // Clearing hides this button whether or not rows come back; the filter trigger is there either way.
-    void OnClearFiltersClick(object? sender, RoutedEventArgs e) =>
+    // Clearing a filter hides the button that did it; the filter trigger is there either way.
+    void OnFilterRemoved(object? sender, RoutedEventArgs e) =>
         Dispatcher.UIThread.Post(() => {
             if (sender is InputElement { IsEffectivelyVisible: false }) RailFilterButton.Focus(InputModality.Method());
         });
+
+    // Reset hides itself once the defaults are back; keyboard focus stays in the open panel.
+    void OnResetFiltersClick(object? sender, RoutedEventArgs e) =>
+        Dispatcher.UIThread.Post(() => {
+            if (!RailResetFiltersButton.IsEffectivelyVisible) FlyoutKeyboard.FocusFirstItem(RailFilterScroll, InputModality.Method());
+        });
+
+    const double FilterFlyoutGap = 8;
+
+    // Past the rail's edge, so the sessions stay visible while filtering.
+    void OnFilterFlyoutOpening(object? sender, EventArgs e) {
+        if (sender is not Flyout flyout) return;
+        var buttonRight = RailFilterButton.TranslatePoint(new Point(RailFilterButton.Bounds.Width, 0), this);
+        flyout.HorizontalOffset = (buttonRight is { } at ? Math.Max(0, Bounds.Width - at.X) : 0) + FilterFlyoutGap;
+    }
+
+    void OnFilterFlyoutOpened(object? sender, EventArgs e) {
+        if (TopLevel.GetTopLevel(this) is { } top) RailFilterScroll.MaxHeight = Math.Max(180, top.Bounds.Height - 96);
+    }
+
+    // An automation Select() checks a radio without running its Command; a pointer click runs both, and the setting is idempotent.
+    void OnFilterChoiceChecked(object? sender, RoutedEventArgs e) {
+        if (sender is RadioButton { IsChecked: true, Command: { } command } choice && command.CanExecute(choice.CommandParameter))
+            command.Execute(choice.CommandParameter);
+    }
 
     void OnProjectPickerItemClick(object? sender, RoutedEventArgs e) => RunFlyoutItem(RailProjectButton, sender, e);
 

@@ -23,23 +23,19 @@ public sealed class RailPullRequestStrip : Panel {
     const double Spacing = 2;
     const double LeadGap = 2;
 
-    /// The room the classic row's status line leaves, and the simplified row's.
-    public static readonly StyledProperty<double> ClassicRoomProperty =
-        AvaloniaProperty.Register<RailPullRequestStrip, double>(nameof(ClassicRoom));
-    public static readonly StyledProperty<double> SimplifiedRoomProperty =
-        AvaloniaProperty.Register<RailPullRequestStrip, double>(nameof(SimplifiedRoom));
-    /// Which layout shows. A collapsed layout keeps the bounds it last had, so its room cannot tell.
-    public static readonly StyledProperty<bool> SimplifiedProperty =
-        AvaloniaProperty.Register<RailPullRequestStrip, bool>(nameof(Simplified));
-    /// The simplified row has no status line, so its PRs share the title's.
+    /// The room the row's second line leaves.
+    public static readonly StyledProperty<double> RoomProperty =
+        AvaloniaProperty.Register<RailPullRequestStrip, double>(nameof(Room));
+    /// The row has no second line, so its PRs share the title's. A collapsed line keeps the bounds it
+    /// last had, so the room cannot tell.
     public static readonly StyledProperty<bool> InlineProperty =
         AvaloniaProperty.Register<RailPullRequestStrip, bool>(nameof(Inline));
     public static readonly DirectProperty<RailPullRequestStrip, double> MinimumWidthProperty =
         AvaloniaProperty.RegisterDirect<RailPullRequestStrip, double>(nameof(MinimumWidth), o => o.MinimumWidth);
 
-    readonly Chip[] _chips = new Chip[MaxChips];
-    readonly Button _more;
-    readonly TextBlock _moreText = Number();
+    Chip[]? _chips;
+    Button? _more;
+    TextBlock? _moreText;
     IReadOnlyList<RailPullRequestMenuItem> _items = [];
     /// The chips' own widths and the count's, or null until measured for the current PRs.
     double[]? _widths;
@@ -49,32 +45,23 @@ public sealed class RailPullRequestStrip : Panel {
     (bool Pending, PullRequestSubjectDto? Subject) _focus;
 
     static RailPullRequestStrip() =>
-        AffectsMeasure<RailPullRequestStrip>(ClassicRoomProperty, SimplifiedRoomProperty, SimplifiedProperty, InlineProperty);
+        AffectsMeasure<RailPullRequestStrip>(RoomProperty, InlineProperty);
 
-    public RailPullRequestStrip() {
-        for (var i = 0; i < MaxChips; i++) {
-            Children.Add(_chips[i] = new Chip());
-            _chips[i].Name = i == 0 ? "SessionPullRequestLink" : null;
-        }
+    void EnsureControls() {
+        if (_chips is not null) return;
+        // Named before they join the strip: once it is on screen a child is styled as it is added, and its name is then fixed.
+        _chips = [.. Enumerable.Range(0, MaxChips).Select(i => new Chip { Name = i == 0 ? "SessionPullRequestLink" : null })];
+        _moreText = Number();
         _more = new Button { Name = "SessionMorePullRequests", Content = _moreText, IsVisible = false };
         _more.Classes.Add("railPr");
         _more.Click += OnMoreClick;
+        Children.AddRange(_chips);
         Children.Add(_more);
     }
 
-    public double ClassicRoom {
-        get => GetValue(ClassicRoomProperty);
-        set => SetValue(ClassicRoomProperty, value);
-    }
-
-    public double SimplifiedRoom {
-        get => GetValue(SimplifiedRoomProperty);
-        set => SetValue(SimplifiedRoomProperty, value);
-    }
-
-    public bool Simplified {
-        get => GetValue(SimplifiedProperty);
-        set => SetValue(SimplifiedProperty, value);
+    public double Room {
+        get => GetValue(RoomProperty);
+        set => SetValue(RoomProperty, value);
     }
 
     public bool Inline {
@@ -144,11 +131,6 @@ public sealed class RailPullRequestStrip : Panel {
         if (this.IsAttachedToVisualTree()) Follow(DataContext as RailSessionViewModel);
     }
 
-    protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change) {
-        base.OnPropertyChanged(change);
-        if (change.Property == SimplifiedProperty) Refresh();
-    }
-
     void Follow(RailSessionViewModel? session) {
         if (ReferenceEquals(_session, session)) return;
         if (_session is not null) _session.PropertyChanged -= OnSessionChanged;
@@ -168,16 +150,21 @@ public sealed class RailPullRequestStrip : Panel {
         if (_session is not { } session) return;
         KeepFocus();
         _items = session.PullRequest?.MenuItems ?? [];
+        if (_items.Count == 0 && _chips is null) {
+            MinimumWidth = 0;
+            return;
+        }
+        EnsureControls();
         for (var i = 0; i < MaxChips; i++) {
             if (i < _items.Count)
-                _chips[i].Show(_items[i], session, !Simplified && _items.Count == 1 ? $"PR {_items[i].NumberLabel}" : _items[i].NumberLabel);
-            else _chips[i].Clear();
+                _chips![i].Show(_items[i], session, _items[i].NumberLabel);
+            else _chips![i].Clear();
         }
         if (_items.Count > 1) {
-            AutomationProperties.SetName(_more, session.AllPullRequestsName);
-            StructuredTooltip.SetModel(_more, session.AllPullRequestsTip);
+            AutomationProperties.SetName(_more!, session.AllPullRequestsName);
+            StructuredTooltip.SetModel(_more!, session.AllPullRequestsTip);
         } else {
-            _more.IsVisible = false;
+            _more!.IsVisible = false;
             StructuredTooltip.SetModel(_more, null);
         }
         if (_items.Count == 0) MinimumWidth = 0;
@@ -188,16 +175,16 @@ public sealed class RailPullRequestStrip : Panel {
     // The focused button can come to show another PR, or none: focus follows the PR it was on, and
     // goes to the row once that PR has no button.
     void KeepFocus() {
-        if (_focus.Pending) return;
+        if (_focus.Pending || _chips is null) return;
         if (_chips.FirstOrDefault(c => c.IsFocused) is { } chip) _focus = (true, chip.Item?.Subject);
-        else if (_more.IsFocused) _focus = (true, null);
+        else if (_more!.IsFocused) _focus = (true, null);
         else return;
         Dispatcher.UIThread.Post(() => {
             var subject = _focus.Subject;
             _focus = default;
-            if (!this.IsAttachedToVisualTree()) return;
+            if (!this.IsAttachedToVisualTree() || _chips is null) return;
             var target = !IsEffectivelyVisible ? null
-                : subject is null ? (_more.IsVisible ? _more : null)
+                : subject is null ? (_more!.IsVisible ? _more : null)
                 : _chips.FirstOrDefault(c => c.IsVisible && c.Item?.Subject == subject);
             target ??= Row;
             if (target is { IsFocused: false }) target.Focus(InputModality.Method(NavigationMethod.Directional));
@@ -205,14 +192,14 @@ public sealed class RailPullRequestStrip : Panel {
     }
 
     protected override Size MeasureOverride(Size availableSize) {
-        if (_items.Count == 0) return default;
+        if (_items.Count == 0 || _chips is null) return default;
         // A visible button that measures differently means the text size or theme changed under them all.
         if (_widths is null || _chips.Where((c, i) => c.IsVisible && Natural(c).Width != _widths[i]).Any()) MeasureAll();
-        var count = Simplified && Inline ? 1
-            : RailPullRequestFit.Count(_widths!, _moreWidth, Spacing, (Simplified ? SimplifiedRoom : ClassicRoom) - LeadGap, _items.Count);
-        if (_chips.Skip(count).Any(c => c.IsFocused) || _more.IsFocused && count == _items.Count) KeepFocus();
+        var count = Inline ? 1
+            : RailPullRequestFit.Count(_widths!, _moreWidth, Spacing, Room - LeadGap, _items.Count);
+        if (_chips.Skip(count).Any(c => c.IsFocused) || _more!.IsFocused && count == _items.Count) KeepFocus();
         for (var i = 0; i < MaxChips; i++) _chips[i].IsVisible = i < count;
-        _more.IsVisible = count < _items.Count;
+        _more!.IsVisible = count < _items.Count;
         if (_more.IsVisible) ShowMore(_items.Count - count);
         MinimumWidth = LeadGap + _widths![0] + (_items.Count > 1 ? Spacing + _moreWidth : 0);
 
@@ -227,23 +214,23 @@ public sealed class RailPullRequestStrip : Panel {
 
     // Changing a child's visibility while its panel is measuring does not invalidate the panel again.
     void MeasureAll() {
-        var chips = _chips.Take(Math.Min(MaxChips, _items.Count)).ToArray();
+        var chips = _chips!.Take(Math.Min(MaxChips, _items.Count)).ToArray();
         foreach (var chip in chips) {
             chip.IsVisible = true;
             InvalidateWithin(chip);
         }
         _widths = [.. chips.Select(c => Natural(c).Width)];
         if (_items.Count == 1) return;
-        _more.IsVisible = true;
+        _more!.IsVisible = true;
         ShowMore(_items.Count - 1);
         _moreWidth = Natural(_more).Width;
     }
 
     void ShowMore(int hidden) {
         var text = "+" + hidden.ToString(CultureInfo.InvariantCulture);
-        if (_moreText.Text == text) return;
+        if (_moreText!.Text == text) return;
         _moreText.Text = text;
-        InvalidateWithin(_more);
+        InvalidateWithin(_more!);
     }
 
     // New text invalidates only its own text block; the button around it would answer with its last size.
@@ -282,8 +269,8 @@ public sealed class RailPullRequestStrip : Panel {
         session.PropertyChanged += changed;
         flyout.Closed += (_, _) => session.PropertyChanged -= changed;
         flyout.Opened += (_, _) => rows.Children.OfType<Button>().FirstOrDefault()?.Focus();
-        FlyoutBase.SetAttachedFlyout(_more, flyout);
-        flyout.ShowAt(_more);
+        FlyoutBase.SetAttachedFlyout(_more!, flyout);
+        flyout.ShowAt(_more!);
         e.Handled = true;
     }
 
@@ -302,7 +289,8 @@ public sealed class RailPullRequestStrip : Panel {
                 Spacing = 3,
                 Children = {
                     new TextBlock {
-                        Text = item.Label, FontSize = TypeScale.Body, TextTrimming = TextTrimming.CharacterEllipsis,
+                        Text = item.Label, FontSize = TypeScale.Body, TextWrapping = TextWrapping.Wrap, MaxLines = 2,
+                        TextTrimming = TextTrimming.CharacterEllipsis,
                         Foreground = (IBrush)this.FindResource("KcapTextBrush")!,
                     },
                     new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*"), Children = { state, detail } },
@@ -313,7 +301,6 @@ public sealed class RailPullRequestStrip : Panel {
         };
         option.Classes.Add("kcapGhost");
         AutomationProperties.SetName(option, $"Open {item.Detail}: {item.Label}");
-        StructuredTooltip.SetModel(option, item.PickerTip);
         option.Click += (_, _) => {
             flyout.Hide();
             session.OpenPullRequestChoiceCommand.Execute(item).Subscribe();

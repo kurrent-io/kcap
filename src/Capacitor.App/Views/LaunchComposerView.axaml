@@ -23,11 +23,11 @@
         <Style Selector="views|LaunchComposerView:not(.compact) Panel#NextWorkSourceSlot.workItem.chipShown">
             <Setter Property="IsVisible" Value="False" />
         </Style>
-        <Style Selector="Button.launcherScopeChip">
+        <Style Selector="Button.kcapChip.launcherScopeChip">
             <Setter Property="MinHeight" Value="28" />
             <Setter Property="Padding" Value="10,4" />
         </Style>
-        <Style Selector="Panel#WorkItemChipSlot.picked Button#WorkItemChip">
+        <Style Selector="Panel#WorkItemChipSlot.picked Button.kcapChip#WorkItemChip">
             <Setter Property="Padding" Value="10,4,30,4" />
         </Style>
         <Style Selector="Button#ClearNextWorkSourceButton,
@@ -124,7 +124,7 @@
     </UserControl.Styles>
 
     <StackPanel x:Name="ComposerStack">
-        <WrapPanel x:Name="ChipsRow" ItemSpacing="8" LineSpacing="6">
+        <WrapPanel x:Name="ChipsRow" ItemSpacing="6" LineSpacing="6">
             <!-- Machine before repo, since picking a machine resets the repo to one of its own. -->
             <WrapPanel ItemSpacing="6" LineSpacing="6">
                 <Button x:Name="MachineChip" Classes="kcapChip launcherScopeChip" Click="OnMachineChipClick"

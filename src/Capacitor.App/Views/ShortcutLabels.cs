@@ -8,9 +8,9 @@ public static class ShortcutLabels {
 
     public static string NewSession { get; } = For("N", UsesCommandKey);
 
-    public static string NewSessionTip { get; } = $"New session ({NewSession})";
-
     public static string Search { get; } = For("K", UsesCommandKey);
+
+    public static string SearchTip { get; } = $"Search ({Search})";
 
     public static string ToggleSidebar { get; } = For("B", UsesCommandKey);
 

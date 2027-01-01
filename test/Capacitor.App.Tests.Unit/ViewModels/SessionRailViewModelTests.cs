@@ -77,6 +77,207 @@ public class SessionRailViewModelTests {
         });
     }
 
+    static readonly RailProject Joined = new("a", "Alpha", ["ha"], "alpha");
+    static readonly RailProject Unjoined = new("z", "Zeta", ["hz"], "zeta", Joined: false);
+
+    [Test]
+    public async Task Every_listed_project_maps_with_whether_the_viewer_is_in_it() {
+        var mapped = ServerProjectsHttp.Map([
+            new() { ProjectId = "1", Name = "Own", ViewerMembership = "owner", Slug = "own" },
+            new() { ProjectId = "2", Name = "In", ViewerMembership = "member" },
+            new() { ProjectId = "3", Name = "Out", ViewerMembership = "none", Slug = "out" }]);
+        await Assert.That(mapped.Select(p => (p.Name, p.Joined, p.Slug))).IsEquivalentTo(
+            new (string, bool, string?)[] { ("Own", true, "own"), ("In", true, null), ("Out", false, "out") }, CollectionOrdering.Matching);
+    }
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task The_project_menu_lists_joined_projects_first_and_searches_a_long_list() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            using var directory = new FakeAgentDirectory();
+            var projects = new BehaviorSubject<IReadOnlyList<RailProject>?>(null);
+            using var rail = new SessionRailViewModel(directory, _ => { }, _ => { }, TimeProvider.System, projects: projects);
+            await Assert.That(rail.ProjectMenuNote).IsNull();
+
+            projects.OnNext([]);
+            await Assert.That(rail.ProjectMenuNote).IsEqualTo("No projects on this server");
+
+            projects.OnNext([Unjoined, Joined]);
+            await Assert.That(rail.JoinedProjectOptions.Single().Project).IsEqualTo(Joined);
+            await Assert.That(rail.OtherProjectOptions.Single().Project).IsEqualTo(Unjoined);
+            await Assert.That(rail.OffersProjectSearch).IsFalse();
+            await Assert.That(rail.ProjectMenuNote).IsNull();
+
+            projects.OnNext([Unjoined, Joined, .. Enumerable.Range(0, 10).Select(i => new RailProject($"{i}", $"Beta {i}", [], Joined: false))]);
+            await Assert.That(rail.OffersProjectSearch).IsTrue();
+            rail.ProjectSearch = "zet";
+            await Assert.That(rail.JoinedProjectOptions).IsEmpty();
+            await Assert.That(rail.OtherProjectOptions.Single().Project).IsEqualTo(Unjoined);
+            rail.ProjectSearch = "nothing";
+            await Assert.That(rail.ProjectMenuNote).IsEqualTo("No projects match");
+        });
+    }
+
+    /// Mine can leave the project empty, so it starts on everyone's; a choice made there is its own.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_project_the_viewer_has_not_joined_lists_everyones_sessions_and_keeps_the_scope_choice() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            using var directory = new FakeAgentDirectory();
+            using var sessions = new FakeServerSessionsService();
+            RailPreferences? saved = null;
+            using var rail = new SessionRailViewModel(directory, _ => { }, _ => { }, TimeProvider.System, sessions: sessions,
+                persistPreferences: set => saved = set, projects: Observable.Return<IReadOnlyList<RailProject>?>([Joined, Unjoined]));
+
+            rail.Project = Unjoined;
+            await Assert.That(sessions.Scope).IsEqualTo(RailScope.Team);
+            await Assert.That(rail.HasActiveFilters).IsFalse();
+            await Assert.That(rail.CanResetFilters).IsFalse();
+            await Assert.That(saved!.Scope).IsEqualTo(RailScope.Mine);
+            await Assert.That(saved.Project).IsEqualTo(Unjoined);
+
+            rail.SetScopeCommand.Execute(RailScope.Mine).Subscribe();
+            await Assert.That(sessions.Scope).IsEqualTo(RailScope.Mine);
+            await Assert.That(rail.HasActiveFilters).IsTrue();
+            await Assert.That(saved.UnjoinedScope).IsEqualTo(RailScope.Mine);
+
+            rail.ClearScopeFilterCommand.Execute().Subscribe();
+            rail.Project = Joined;
+            await Assert.That(sessions.Scope).IsEqualTo(RailScope.Mine);
+            await Assert.That(rail.HasActiveFilters).IsFalse();
+        });
+    }
+
+    /// The picked project's name must not stand over the previous one's sessions without saying they are being replaced.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task Picking_a_project_or_scope_reads_as_switching_until_its_sessions_land() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            using var directory = new FakeAgentDirectory();
+            using var sessions = new FakeServerSessionsService();
+            var projects = new BehaviorSubject<IReadOnlyList<RailProject>?>([Joined, Unjoined]);
+            using var rail = new SessionRailViewModel(directory, _ => { }, _ => { }, TimeProvider.System, sessions: sessions, projects: projects);
+            await Assert.That(rail.IsSwitching).IsFalse();
+
+            rail.Project = Joined;
+            await Assert.That(rail.IsSwitching).IsTrue();
+            sessions.Settle();
+            await Assert.That(rail.IsSwitching).IsFalse();
+
+            rail.Scope = RailScope.Team;
+            await Assert.That(rail.IsSwitching).IsTrue();
+            sessions.Settle();
+            await Assert.That(rail.IsSwitching).IsFalse();
+
+            projects.OnNext([Joined with { Name = "Renamed" }, Unjoined]);
+            await Assert.That(rail.ProjectLabel).IsEqualTo("Renamed");
+            await Assert.That(rail.IsSwitching).IsFalse();
+        });
+    }
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task An_unjoined_project_survives_a_restart_and_links_to_the_web_when_empty() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            using var directory = new FakeAgentDirectory();
+            string? opened = null;
+            using var rail = new SessionRailViewModel(directory, _ => { }, _ => { }, TimeProvider.System,
+                preferences: RailPreferences.Default with { Project = Unjoined },
+                projects: Observable.Return<IReadOnlyList<RailProject>?>([Joined, Unjoined]), openProjectOnWeb: slug => opened = slug);
+            await Assert.That(rail.Project).IsEqualTo(Unjoined);
+            await Assert.That(rail.EmptyText).StartsWith("Nothing in Zeta is visible to you");
+            await Assert.That(rail.OffersProjectOnWeb).IsTrue();
+            rail.OpenProjectOnWebCommand!.Execute().Subscribe();
+            await Assert.That(opened).IsEqualTo("zeta");
+
+            rail.Project = Joined;
+            await Assert.That(rail.OffersProjectOnWeb).IsFalse();
+            await Assert.That(rail.EmptyText).IsEqualTo("No sessions");
+        });
+    }
+
+    /// A teammate's work item is listed in a project the viewer has not joined under Team scope, and hidden under Mine.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    [Arguments(true, 0)]
+    [Arguments(false, 1)]
+    public async Task Others_work_items_are_listed_only_in_an_unjoined_project(bool joined, int listed) {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            using var directory = new FakeAgentDirectory();
+            using var rail = new SessionRailViewModel(directory, _ => { }, _ => { }, TimeProvider.System,
+                preferences: RailPreferences.Default with { Project = joined ? Joined : Unjoined },
+                readWorkItems: (_, _) => Task.FromResult<RailWorkItems?>(new(true,
+                    [new("w", "Theirs", 0, 0, new Dictionary<string, string>(), [], CreatedBy: "them")])));
+            await Assert.That(rail.WorkItemGroups.Count).IsEqualTo(listed);
+        });
+    }
+
+    /// Switching an unjoined project to Mine hides teammates' sessions under work items and restores them on Team.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task Mine_scope_in_an_unjoined_project_hides_teammates_work_item_sessions() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            using var directory = new FakeAgentDirectory();
+            using var sessions = new FakeServerSessionsService();
+            sessions.ViewerIdsSubject.OnNext(new HashSet<string> { "me" });
+            var theirs = AgentRow.FromLocal(Dto("s1", "/z") with { SessionId = "s1" }, new RepoIdentity("repo:acme/z", "z")) with { RepoHash = "hz" };
+            directory.Rows.AddOrUpdate(theirs);
+            var wi = new RailWorkItem("w", "Theirs", 0, 0,
+                new Dictionary<string, string> { ["s1"] = RailWorkItem.NoPart },
+                [new WorkItemSessionDto { SessionId = "s1", Owner = new RepoSessionOwnerDto { UserId = "them" }, LastActivityAt = DateTimeOffset.UtcNow }],
+                CreatedBy: "them");
+            using var rail = new SessionRailViewModel(directory, _ => { }, _ => { }, TimeProvider.System, sessions: sessions,
+                preferences: RailPreferences.Default with { Project = Unjoined },
+                projects: Observable.Return<IReadOnlyList<RailProject>?>([Joined, Unjoined]),
+                readWorkItems: (_, _) => Task.FromResult<RailWorkItems?>(new(true, [wi])));
+
+            await Assert.That(rail.Scope).IsEqualTo(RailScope.Team);
+            await Assert.That(rail.WorkItemGroups.Count).IsEqualTo(1);
+            await Assert.That(rail.WorkItemGroups[0].Sessions.Count).IsEqualTo(1);
+
+            rail.Scope = RailScope.Mine;
+            sessions.Settle();
+            await Assert.That(rail.WorkItemGroups).IsEmpty();
+
+            rail.Scope = RailScope.Team;
+            sessions.Settle();
+            await Assert.That(rail.WorkItemGroups.Count).IsEqualTo(1);
+            await Assert.That(rail.WorkItemGroups[0].Sessions.Count).IsEqualTo(1);
+        });
+    }
+
+    /// A headerless group has no disclosure header, so a stale collapsed entry cannot hide its sessions.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task Headerless_group_stays_expanded_even_when_preferences_mark_it_collapsed() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            using var directory = new FakeAgentDirectory();
+            directory.Rows.AddOrUpdate(AgentRow.FromLocal(Dto("a1", "/repo"), new RepoIdentity("repo:acme/repo", "repo")));
+            using var rail = new SessionRailViewModel(directory, _ => { }, _ => { }, TimeProvider.System,
+                preferences: RailPreferences.Default with { Grouping = RailGrouping.None, Collapsed = ["all"] });
+
+            await Assert.That(rail.SessionGroups.Single().IsExpanded).IsTrue();
+            await Assert.That(rail.CanFoldSessions).IsFalse();
+        });
+    }
+
+    /// A local Failed agent has exited and must not count as live on a collapsed group header.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task Collapsed_group_excludes_failed_local_agents_from_live_count() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            using var directory = new FakeAgentDirectory();
+            directory.Rows.AddOrUpdate([
+                AgentRow.FromLocal(Dto("f1", "/repo") with { Status = "Failed" }, new RepoIdentity("repo:acme/repo", "repo")),
+                AgentRow.FromLocal(Dto("r1", "/repo") with { Status = "Running" }, new RepoIdentity("repo:acme/repo", "repo")),
+            ]);
+            using var rail = new SessionRailViewModel(directory, _ => { }, _ => { }, TimeProvider.System,
+                preferences: RailPreferences.Default with { Collapsed = ["repo:acme/repo"] });
+
+            await Assert.That(rail.SessionGroups.Single().LiveText).IsEqualTo("1 live");
+        });
+    }
+
     /// A working session in a project the rail is not showing marks that project and the picker; a selected
     /// project's own work, or an idle session elsewhere, marks neither.
     [Test]
@@ -242,9 +443,9 @@ public class SessionRailViewModelTests {
             using var rail = new SessionRailViewModel(directory, _ => { }, _ => { }, time);
             directory.Rows.AddOrUpdate(AgentRow.FromLocal(Dto("a", "/repo", created: time.GetUtcNow().UtcDateTime), new RepoIdentity("path:/repo", "repo")));
             var session = rail.Groups.Single().Sessions.Single();
-            await Assert.That(session.Meta).IsEqualTo("just now");
+            await Assert.That(session.Age).IsEqualTo("now");
             time.Advance(TimeSpan.FromMinutes(2));
-            await Assert.That(session.Meta).IsEqualTo("2m ago");
+            await Assert.That(session.Age).IsEqualTo("2m");
         });
     }
 
@@ -1104,7 +1305,7 @@ public class SessionRailViewModelTests {
             using (directory) using (sessions) using (rail) {
                 await rail.SetSortCommand.Execute(RailSort.NeedsYou);
 
-                await Assert.That(rail.SortLabel).IsEqualTo("Needs you");
+                await Assert.That(rail.IsSortedByNeedsYou).IsTrue();
                 await Assert.That(persisted[^1].Sort).IsEqualTo(RailSort.NeedsYou);
                 await Assert.That(rail.FiltersDiffer).IsTrue();
             }
@@ -1128,29 +1329,6 @@ public class SessionRailViewModelTests {
 
                 rail.State = RailState.Ended;
                 await Assert.That(Ids(rail.Groups.Single()).OrderBy(id => id, StringComparer.Ordinal)).IsEquivalentTo(["e1", "e2"], CollectionOrdering.Matching);
-            }
-        });
-    }
-
-    [Test]
-    [NotInParallel("AvaloniaSession")]
-    public async Task View_all_shows_while_the_listing_holds_older_ended_sessions_the_filter_admits() {
-        await AvaloniaSession.WithImmediateRxScheduler(async () => {
-            var (directory, sessions, _, _, rail) = BuildWithControls();
-            using (directory) using (sessions) using (rail) {
-                await Assert.That(rail.ShowsViewAll).IsFalse();
-
-                sessions.PagingSubject.OnNext(new ServerSessionsPaging(20, 84, 1, true, false));
-                await Assert.That(rail.ShowsViewAll).IsTrue();
-
-                rail.State = RailState.Live;
-                await Assert.That(rail.ShowsViewAll).IsFalse();
-
-                rail.State = RailState.Ended;
-                await Assert.That(rail.ShowsViewAll).IsTrue();
-
-                sessions.PagingSubject.OnNext(new ServerSessionsPaging(4, 4, 1, false, false));
-                await Assert.That(rail.ShowsViewAll).IsFalse();
             }
         });
     }
@@ -1635,6 +1813,22 @@ public class SessionRailViewModelTests {
                 await rail.ToggleAllWorkItemsExpandedCommand.Execute();
                 await Assert.That(rail.WorkItemGroups.Any(group => group.IsExpanded)).IsFalse();
                 await Assert.That(rail.SessionGroups.Select(group => group.IsExpanded)).IsEquivalentTo(sessionsOpen);
+            }
+        });
+    }
+
+    /// Empty work items have no disclosure chevron to toggle, so the section's fold-all stays disabled until one holds a session.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task CanFoldWorkItems_is_false_until_a_work_item_has_sessions() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            var (directory, sessions, rail) = BuildWithWorkItems(alsoListed: [Empty("WI-empty") with { CreatedBy = "me" }]);
+            using (directory) using (sessions) using (rail) {
+                await Assert.That(rail.WorkItemGroups.Count).IsEqualTo(1);
+                await Assert.That(rail.CanFoldWorkItems).IsFalse();
+
+                List(directory, sessions, Tracked("a", "WI-1", Noon));
+                await Assert.That(rail.CanFoldWorkItems).IsTrue();
             }
         });
     }

@@ -2956,6 +2956,8 @@ public partial class App : Application {
             renameWorkItem: workItemPages is null ? null : (workItemId, title) => workItemPages.RenameAsync(workItemId, title, CancellationToken.None),
             createWorkItem: workItemPages is null ? null : (sessionId, title) => workItemPages.CreateForSessionAsync(sessionId, title, CancellationToken.None),
             openWorkItem: workItemPages is null ? null : id => vm?.OpenWorkItemCommand.Execute(id).Subscribe(),
+            openProjectOnWeb: openUrl is null || appServerUrl is not { Length: > 0 } webUrl ? null
+                : slug => openUrl($"{webUrl.TrimEnd('/')}/project/{Uri.EscapeDataString(slug)}"),
             createProjectWorkItem: workItemPages is null ? null : async (projectId, title, workingDirectory) => {
                 var created = await workItemPages.CreateAsync(projectId, title, CancellationToken.None);
                 if (created is not null && workingDirectory is not null) await home.SelectLocalRepositoryAsync(workingDirectory);
@@ -2987,7 +2989,8 @@ public partial class App : Application {
                     ? new PageViewerViewModel(pageContent, pageId, url, new ShellUrlOpener(), time, webViewAvailable: true) : null,
                 launcher: home),
             PageKey.SessionsKey => new SessionsPageViewModel(
-                sessions, rail.WhenAnyValue(r => r.Scope, r => r.Project, (scope, project) => (scope, project)), time,
+                // A project can bring its own scope, and the two are raised apart: reading both each time lists them once.
+                sessions, rail.WhenAnyValue(r => r.Project, r => r.Scope).Select(_ => (rail.Scope, rail.Project)).DistinctUntilChanged(), time,
                 openSession: sessionId => _ = vm?.OpenPageSessionAsync(sessionId)),
             PageKey.WorkItemsKey when readWorkItems is not null => new WorkItemsPageViewModel(
                 rail.ProjectWorkItems, rail.WhenAnyValue(r => r.Scope), sessions.ViewerIds, openWorkItem: id => vm?.OpenWorkItemCommand.Execute(id).Subscribe()),

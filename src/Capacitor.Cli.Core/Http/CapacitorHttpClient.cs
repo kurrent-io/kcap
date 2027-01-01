@@ -46,7 +46,7 @@ internal sealed class CapacitorHttpClient(
                 factory.CreateClient(lane),
                 AuthStatus.UnusableServerUrl, server.UnusableHint);
 
-        var state = await credentials.ResolveAsync(ct);
+        var state = await credentials.ResolveAsync(ct).ConfigureAwait(false);
 
         return new AuthAttempt(
             factory.CreateClient(lane), state.Status, state.Problem, state.Resolution?.IssuedServerUrl) {

@@ -76,6 +76,7 @@ public sealed class ServerSessionsService : IServerSessionsService, IDisposable 
     int _pages = 1;
     string? _project;
     string? _listedProject;
+    readonly Subject<SessionListing> _settled = new();
     bool _busy;
     bool _rerun;
     int _refusalsInARow;
@@ -149,6 +150,7 @@ public sealed class ServerSessionsService : IServerSessionsService, IDisposable 
                     _generation++;
                     _current.OnNext(false);
                     _answered.OnNext(false);
+                    _settled.OnNext(new(_project, _scope.Value));
                     _identity.OnNext(new(_account, _generation, false));
                 }
                 return;
@@ -228,36 +230,43 @@ public sealed class ServerSessionsService : IServerSessionsService, IDisposable 
 
     public RailScope Scope {
         get => _scope.Value;
-        set {
-            lock (_lock) {
-                if (_disposed || _scope.Value == value) return;
-                _pages = 1;
-                _ended.Clear();
-                // Under Mine the unfiltered live set is ownership evidence; the previous scope's copy
-                // would hide the viewer's own registry rows as listed-but-not-mine until the read lands.
-                if (value == RailScope.Team) _mineLive.Clear();
-                else _live.Clear();
-                // Retention exempts the open row from the page cut, not from whose sessions the scope shows.
-                _keptRow = null;
-                _paging.OnNext(new(0, 0, 1, false, false));
-                _scope.OnNext(value);
-                EmitSnapshot();
-            }
-            ReconcileIfConnected();
-        }
+        set => List(Project, value);
     }
 
     public string? Project {
         get { lock (_lock) return _project; }
-        set {
-            lock (_lock) {
-                if (_disposed || _project == value) return;
-                _project = value;
-                _pages = 1;
-                // The previous project's rows stand until this one's read replaces them, so the list swaps in one step.
+        set => Relist(value, null);
+    }
+
+    public IObservable<SessionListing> Settled => _settled.AsObservable();
+
+    public void List(string? project, RailScope scope) => Relist(project, scope);
+
+    /// A null scope keeps the one picked.
+    void Relist(string? project, RailScope? picked) {
+        lock (_lock) {
+            if (_disposed) return;
+            var scope = picked ?? _scope.Value;
+            var scopeMoves = _scope.Value != scope;
+            if (_project == project && !scopeMoves) return;
+            // The previous project's rows stand until this one's read replaces them, so the list swaps in one step.
+            _project = project;
+            _pages = 1;
+            if (scopeMoves) {
+                _ended.Clear();
+                // Under Mine the unfiltered live set is ownership evidence; the previous scope's copy
+                // would hide the viewer's own registry rows as listed-but-not-mine until the read lands.
+                if (scope == RailScope.Team) _mineLive.Clear();
+                else _live.Clear();
+                // Retention exempts the open row from the page cut, not from whose sessions the scope shows.
+                _keptRow = null;
+                _paging.OnNext(new(0, 0, 1, false, false));
+                _scope.OnNext(scope);
+                EmitSnapshot();
             }
-            ReconcileIfConnected();
+            if (!_connected) _settled.OnNext(new(project, scope));
         }
+        ReconcileIfConnected();
     }
 
     public void Keep(string? sessionId) {
@@ -289,7 +298,7 @@ public sealed class ServerSessionsService : IServerSessionsService, IDisposable 
         var pinned = _pinId is not null && !_pinListed && !_pinGone ? _pinRow : null;
         List<RepoSessionDto> included = [.. _included.Values.Where(row => ListedPin(row.SessionId) is null)
             .Select(row => row.Status == "active" ? row with { Status = "ended", EndedAt = row.EndedAt ?? row.LastActivityAt } : row)];
-        _snapshots.OnNext(new([.. _live.Items], [.. _mineLive.Items], ended, pinned, _pinId, _listedProject, included));
+        _snapshots.OnNext(new([.. _live.Items], [.. _mineLive.Items], ended, pinned, _pinId, included));
         if (unlisted) IssuePinRefresh();
     }
 
@@ -538,7 +547,7 @@ public sealed class ServerSessionsService : IServerSessionsService, IDisposable 
             }
             _busy = true;
         }
-        _ = RunAsync();
+        _ = Task.Run(RunAsync);
         return waiter.Task;
     }
 
@@ -549,7 +558,7 @@ public sealed class ServerSessionsService : IServerSessionsService, IDisposable 
     void RetryOwnersIfUnresolved() {
         bool retry;
         lock (_lock) retry = _connected && !_disposed && !_ownersResolved && !_ownersBusy;
-        if (retry) _ = RefreshOwnersAsync();
+        if (retry) _ = Task.Run(RefreshOwnersAsync);
     }
 
     void RequestIfConnected(bool full) {
@@ -624,6 +633,8 @@ public sealed class ServerSessionsService : IServerSessionsService, IDisposable 
                         if (snapshot is not null) Publish(snapshot, pages, readSeq, titleSeq);
                         _current.OnNext(snapshot is { EndedPartial: false });
                         _answered.OnNext(true);
+                        // A refused read goes again once its hold lapses, and a live-only read with a full read queued has not answered for the latest listing yet.
+                        if (refused is null && !_fullRequested) _settled.OnNext(new(project, scope));
                     }
                     if (unauthorized) notifyUnauthorized = true;
                 }
@@ -941,6 +952,7 @@ public sealed class ServerSessionsService : IServerSessionsService, IDisposable 
         _viewerUserId.Dispose();
         _current.Dispose();
         _answered.Dispose();
+        _settled.Dispose();
         _scope.Dispose();
         _snapshots.Dispose();
         _identity.Dispose();

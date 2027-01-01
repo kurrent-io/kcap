@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Reactive.Linq;
 using System.Reactive.Subjects;
 using System.Reactive.Threading.Tasks;
@@ -1101,6 +1100,7 @@ public class MainWindowSmokeTests {
     /// Only 52pt floating-island shells take macOS's unified toolbar; 40pt modal dialogs stay on the
     /// compact bar even in Modern so their traffic lights centre on the 40pt title band.
     [Test]
+    [NotInParallel("AvaloniaSession")]
     public async Task Mac_title_bar_uses_compact_toolbar_for_modal_dialogs() {
         await AvaloniaSession.RunOnUiAsync(async () => {
             var main = new MainWindow();
@@ -1234,7 +1234,7 @@ public class MainWindowSmokeTests {
         }
     });
 
-    /// The sidebar's Sessions row opens the page in the page host, over the launcher; the paged list's
+    /// The sidebar's Sessions title opens the page in the page host, over the launcher; the paged list's
     /// View all sessions link appears once the list is cut and opens the same page.
     [Test]
     [NotInParallel("AvaloniaSession")]
@@ -1252,14 +1252,12 @@ public class MainWindowSmokeTests {
             Dispatcher.UIThread.RunJobs();
             var railView = window.FindDescendantOfType<SessionRailView>()!;
             var host = window.FindControl<ContentControl>("PageHost")!;
-            var link = railView.FindControl<Button>("RailViewAllButton")!;
             // A headless window never extends into its title bar, so the drawn title cannot show here.
             var fillsBand = false;
             using var _ = MainWindow.FillsBand(vm).Subscribe(fills => fillsBand = fills);
             await Assert.That(fillsBand).IsFalse();
             await Assert.That(host.IsVisible).IsFalse();
-            await Assert.That(link.IsVisible).IsFalse();
-            await Assert.That(railView.FindControl<Button>("RailWorkItemsPageButton")!.IsVisible).IsFalse();
+            await Assert.That(railView.FindControl<Button>("RailWorkItemsPageButton")!.IsEffectivelyVisible).IsFalse();
 
             railView.FindControl<Button>("RailSessionsPageButton")!.Command!.Execute(PageKey.Sessions);
             Dispatcher.UIThread.RunJobs();
@@ -1269,14 +1267,9 @@ public class MainWindowSmokeTests {
             await Assert.That(host.FindDescendantOfType<SessionsPageView>()!.FindDescendantOfType<ListPage>()!.Heading).IsEqualTo("Sessions");
 
             vm.DismissSearchCommand.Execute().Subscribe();
-            sessions.PagingSubject.OnNext(new ServerSessionsPaging(20, 84, 1, true, false));
             Dispatcher.UIThread.RunJobs();
             await Assert.That(host.IsVisible).IsFalse();
             await Assert.That(fillsBand).IsFalse();
-            await Assert.That(link.IsVisible).IsTrue();
-            link.Command!.Execute(link.CommandParameter);
-            Dispatcher.UIThread.RunJobs();
-            await Assert.That(vm.Page).IsTypeOf<SessionsPageViewModel>();
         } finally {
             vm.Page?.Dispose();
             window.Close();
@@ -1286,7 +1279,7 @@ public class MainWindowSmokeTests {
 
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public Task Picking_team_in_the_scope_menu_changes_the_rails_scope_and_persists_it() => AvaloniaSession.RunOnUiAsync(async () => {
+    public Task Picking_team_in_the_filter_panel_changes_the_rails_scope_and_persists_it() => AvaloniaSession.RunOnUiAsync(async () => {
         var service = new FakeDaemonClientService();
         service.StatusSubject.OnNext(new(AttachState.Connected, null, null));
         using var directory = new FakeAgentDirectory();
@@ -1300,22 +1293,18 @@ public class MainWindowSmokeTests {
         try {
             var view = window.FindDescendantOfType<SessionRailView>()!;
             var filter = view.FindControl<Button>("RailFilterButton")!;
-            var scope = view.FindControl<Button>("RailScopeButton")!;
             filter.Flyout!.ShowAt(filter);
             Dispatcher.UIThread.RunJobs();
-            scope.Flyout!.ShowAt(scope);
-            Dispatcher.UIThread.RunJobs();
             var team = view.FindControl<Button>("RailScopeTeamButton")!;
-            static bool Checked(Button row) => row.GetVisualDescendants().OfType<AppIcon>().Single().IsVisible;
             var mine = view.FindControl<Button>("RailScopeMineButton")!;
-            await Assert.That(Checked(mine)).IsTrue();
+            await Assert.That(AutomationProperties.GetHelpText(mine)).IsEqualTo("Selected");
 
-            team.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            team.Command!.Execute(team.CommandParameter);
             Dispatcher.UIThread.RunJobs();
 
             await Assert.That(rail.Scope).IsEqualTo(RailScope.Team);
-            await Assert.That(scope.Flyout.IsOpen).IsFalse();
-            await Assert.That(filter.Flyout.IsOpen).IsFalse();
+            await Assert.That(AutomationProperties.GetHelpText(team)).IsEqualTo("Selected");
+            await Assert.That(filter.Flyout.IsOpen).IsTrue();
             await Assert.That(persisted.Select(p => p.Scope)).IsEquivalentTo(new[] { RailScope.Team });
         } finally {
             window.Close();
@@ -2227,7 +2216,7 @@ public class MainWindowSmokeTests {
         host.Settle();
     }
 
-    /// The harness button's list unchecks a harness out of the rail.
+    /// The filter panel's list unchecks a harness out of the rail.
     [Test]
     [NotInParallel("AvaloniaSession")]
     public Task Harness_filter_list_narrows_the_rail() => AvaloniaSession.RunOnUiAsync(async () => {
@@ -2239,21 +2228,15 @@ public class MainWindowSmokeTests {
         host.Present();
         Click(host, host.Named<Button>("RailFilterButton"));
         host.Present();
-        // The harness row lives in the list settings flyout, so it is found among what the window shows.
-        T Shown<T>(string name) where T : Control => host.Window.GetVisualDescendants().OfType<T>().Single(c => c.Name == name);
-        var harness = Shown<Button>("RailHarnessButton");
-        await Assert.That(Shown<TextBlock>("RailHarnessLabel").Text).IsEqualTo("All");
-
-        Click(host, harness);
-        host.Present();
         var codex = host.Window.GetVisualDescendants().OfType<CheckBox>()
             .Single(c => AutomationProperties.GetName(c) == "Codex");
+        codex.BringIntoView();
+        host.Present();
         Click(host, codex);
 
         await Assert.That(host.Rail.Harnesses.Single(h => h.Vendor == "codex").IsChecked).IsFalse();
         await Assert.That(host.Rail.Groups.SelectMany(g => g.Sessions).Select(s => s.Id)).IsEquivalentTo(["c1"]);
-        await Assert.That(Shown<CheckBox>("RailHarnessAllCheck").IsChecked).IsNull();
-        await Assert.That(Shown<TextBlock>("RailHarnessLabel").Text).IsEqualTo((host.Rail.Harnesses.Count - 1).ToString(CultureInfo.InvariantCulture));
+        await Assert.That(host.Window.GetVisualDescendants().OfType<CheckBox>().Single(c => c.Name == "RailHarnessAllCheck").IsChecked).IsNull();
     });
 
     /// A rail the filters leave empty says so and offers to clear them; one with no sessions offers nothing.
@@ -2318,8 +2301,8 @@ public class MainWindowSmokeTests {
 
         host.Rail.Sort = RailSort.Title;
         host.Settle();
-        await Assert.That(ToolTip.GetTip(filter) as string).Contains("Custom list settings applied");
-        await Assert.That(AutomationProperties.GetHelpText(filter)).Contains("Custom list settings applied");
+        await Assert.That(ToolTip.GetTip(filter) as string).Contains("Custom");
+        await Assert.That(AutomationProperties.GetHelpText(filter)).Contains("Custom");
 
         Click(host, filter);
         host.Window.MouseMove(new Point(0, 0));
@@ -2328,7 +2311,7 @@ public class MainWindowSmokeTests {
 
         host.Rail.Sort = RailSort.LastUpdated;
         host.Settle();
-        await Assert.That(ToolTip.GetTip(filter) as string).Contains("Default list settings");
+        await Assert.That(ToolTip.GetTip(filter) as string).Contains("Default settings");
         await Assert.That(AutomationProperties.GetHelpText(filter)).Contains("Default list settings");
     });
 
@@ -2379,19 +2362,17 @@ public class MainWindowSmokeTests {
 
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public Task Rail_field_click_while_open_selects_the_query_text_and_keeps_its_placeholder() => AvaloniaSession.RunOnUiAsync(async () => {
+    public Task Rail_field_click_while_open_selects_the_query_text() => AvaloniaSession.RunOnUiAsync(async () => {
         using var host = new SearchWindowHost();
         var field = host.Named<Button>("RailSearchButton");
         Click(host, field);
         host.Window.KeyTextInput("auth");
         host.Settle();
-        var label = host.Named<RailNavRow>("RailSearchButton").Label;
         var query = host.Named<TextBox>("SearchQueryBox");
         query.SelectionStart = query.SelectionEnd = query.Text!.Length;
 
         Click(host, field);
 
-        await Assert.That(label).IsEqualTo("Search").Because("the query shows in one input, the search page's");
         await Assert.That(host.Vm.Search!.Query).IsEqualTo("auth");
         await Assert.That(host.Focused).IsSameReferenceAs(query);
         await Assert.That(query.SelectedText).IsEqualTo("auth");

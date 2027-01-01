@@ -352,7 +352,35 @@ public class RailSessionViewModelTests {
         await AvaloniaSession.WithImmediateRxScheduler(async () => {
             using var row = new RailSessionViewModel(Row(kind: "review", title: null), new BehaviorSubject<string?>(null), NoPending, NotStale, _ => { }, _ => { }, TimeProvider.System);
             await Assert.That(row.Vendor).IsEqualTo("claude");
-            await Assert.That(row.Meta).StartsWith("review · ");
+            await Assert.That(row.Meta).IsEqualTo("review");
+        });
+    }
+
+    /// A turn starting or ending only swaps the leading mark; a second line needs something the mark does not say.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_second_line_shows_only_when_the_row_has_something_to_add() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            using var row = new RailSessionViewModel(Row(awaitingInput: true), new BehaviorSubject<string?>(null), NoPending, NotStale, _ => { }, _ => { }, TimeProvider.System);
+            await Assert.That(row.Status.Kind).IsEqualTo(AgentStatusKind.Idle);
+            await Assert.That(row.HasDetail).IsFalse();
+            await Assert.That(row.VendorLeads).IsTrue();
+            await Assert.That(row.IsLive).IsTrue();
+
+            row.Update(Row(awaitingInput: false));
+            await Assert.That(row.Status.Kind).IsEqualTo(AgentStatusKind.Working);
+            await Assert.That(row.HasDetail).IsFalse();
+            await Assert.That(row.VendorLeads).IsFalse();
+            await Assert.That(row.IsLive).IsTrue();
+
+            row.Update(Row(kind: "review", awaitingInput: false));
+            await Assert.That(row.Detail).IsEqualTo("review");
+
+            row.Update(AgentRow.FromServer(new RepoSessionDto {
+                SessionId = "s1", Status = "ended", Vendor = "claude", Title = "Done",
+                StartedAt = DateTime.UtcNow.AddHours(-1), LastActivityAt = DateTime.UtcNow, EndedAt = DateTime.UtcNow,
+            }, hostedPresentation: false));
+            await Assert.That(row.IsLive).IsFalse();
         });
     }
 
@@ -366,7 +394,7 @@ public class RailSessionViewModelTests {
             using var row = new RailSessionViewModel(AgentRow.FromLocal(dto, Repo), new BehaviorSubject<string?>(null), NoPending, NotStale, _ => { }, _ => { }, TimeProvider.System);
             await Assert.That(row.Vendor).IsEqualTo("codex");
             await Assert.That(row.Model).IsEqualTo("Opus 5");
-            await Assert.That(row.Meta).StartsWith("review-flow · borrowed · ");
+            await Assert.That(row.Meta).IsEqualTo("review-flow · borrowed");
             await Assert.That(row.Tooltip).Contains("/repo/.capacitor/worktrees/agent-1");
         });
     }
@@ -583,7 +611,7 @@ public class RailSessionViewModelTests {
             work.OnNext(new Dictionary<string, RunningWork> { ["local:a1"] = new(0, 2) });
             await Assert.That(row.Status.Kind).IsEqualTo(AgentStatusKind.Idle);
             await Assert.That(row.Tooltip).Contains("2 subagents running");
-            await Assert.That(row.Meta).EndsWith(" · 2 subagents");
+            await Assert.That(row.Meta).IsEqualTo("2 subagents");
 
             work.OnNext(FrozenDictionary<string, RunningWork>.Empty);
             await Assert.That(row.Meta).DoesNotContain("subagent");
@@ -623,10 +651,10 @@ public class RailSessionViewModelTests {
 
             await Assert.That(two.Status.Kind).IsEqualTo(AgentStatusKind.Working);
             await Assert.That(two.Status.ShowsWorkingDots).IsTrue();
-            await Assert.That(two.Meta).EndsWith(" · 2 subagents");
+            await Assert.That(two.Meta).IsEqualTo("2 subagents");
             await Assert.That(two.Tooltip).Contains("2 subagents running");
             await Assert.That(one.Status.ShowsWorkingDots).IsFalse();
-            await Assert.That(one.Meta).EndsWith(" · 1 subagent");
+            await Assert.That(one.Meta).IsEqualTo("1 subagent");
             await Assert.That(one.Tooltip).Contains("1 subagent running");
             await Assert.That(none.Status.ShowsWorkingDots).IsFalse();
             await Assert.That(none.Meta).DoesNotContain("subagent");
@@ -721,7 +749,7 @@ public class RailSessionViewModelTests {
             await Assert.That(row.IsServer).IsTrue();
             await Assert.That(row.IsEnded).IsTrue();
             await Assert.That(row.IsTerminalSession).IsFalse();
-            await Assert.That(row.Meta).IsEqualTo("2h ago");
+            await Assert.That(row.Age).IsEqualTo("2h");
             await Assert.That(row.Status.Ended).IsTrue();
             await Assert.That(row.Status.Kind).IsEqualTo(AgentStatusKind.Done);
         });
@@ -737,7 +765,7 @@ public class RailSessionViewModelTests {
             using var row = new RailSessionViewModel(local, new BehaviorSubject<string?>(null), NoPending, NotStale,
                 _ => { }, _ => { }, At(Ended.AddDays(3).AddMinutes(30)));
 
-            await Assert.That(row.Meta).IsEqualTo("3d ago");
+            await Assert.That(row.Age).IsEqualTo("3d");
         });
     }
 
@@ -751,7 +779,7 @@ public class RailSessionViewModelTests {
 
             await Assert.That(row.IsTerminalSession).IsTrue();
             await Assert.That(row.IsEnded).IsFalse();
-            await Assert.That(row.Meta).IsEqualTo("25m ago");
+            await Assert.That(row.Age).IsEqualTo("25m");
             await Assert.That(RailSessionViewModel.TerminalTooltip).IsEqualTo("Started in a terminal, not hosted by a daemon");
 
             using var hosted = new RailSessionViewModel(ServerRow(status: "active", hosted: true), new BehaviorSubject<string?>(null), NoPending, NotStale,
@@ -773,12 +801,12 @@ public class RailSessionViewModelTests {
             using var live = new RailSessionViewModel(ServerRow(status: "active") with { LastActivityAt = Ended },
                 new BehaviorSubject<string?>(null), NoPending, NotStale, _ => { }, _ => { }, time, sort: sort);
 
-            await Assert.That(ended.Meta).IsEqualTo("2h ago");
-            await Assert.That(live.Meta).IsEqualTo("2h ago");
+            await Assert.That(ended.Age).IsEqualTo("2h");
+            await Assert.That(live.Age).IsEqualTo("2h");
 
             sort.OnNext(RailSort.Created);
-            await Assert.That(ended.Meta).IsEqualTo("5h ago");
-            await Assert.That(live.Meta).IsEqualTo("5h ago");
+            await Assert.That(ended.Age).IsEqualTo("5h");
+            await Assert.That(live.Age).IsEqualTo("5h");
         });
     }
 
@@ -794,18 +822,18 @@ public class RailSessionViewModelTests {
             var registered = RemoteRow("r1") with { CreatedAt = Started };
             using var row = new RailSessionViewModel(registered, new BehaviorSubject<string?>(null), NoPending, NotStale,
                 _ => { }, _ => { }, time, ageTicks: ticks, sort: sort);
-            await Assert.That(row.Meta).IsEqualTo("");
+            await Assert.That(row.Age).IsEqualTo("");
 
             row.Update(registered with { CreatedAtIsSessionStart = true });
-            await Assert.That(row.Meta).IsEqualTo("5h ago");
+            await Assert.That(row.Age).IsEqualTo("5h");
 
             row.Update(registered with { CreatedAtIsSessionStart = true, LastActivityAt = Ended });
-            await Assert.That(row.Meta).IsEqualTo("2h ago");
+            await Assert.That(row.Age).IsEqualTo("2h");
             time.Advance(TimeSpan.FromHours(1));
             ticks.OnNext(System.Reactive.Unit.Default);
-            await Assert.That(row.Meta).IsEqualTo("3h ago");
+            await Assert.That(row.Age).IsEqualTo("3h");
             sort.OnNext(RailSort.Created);
-            await Assert.That(row.Meta).IsEqualTo("6h ago");
+            await Assert.That(row.Age).IsEqualTo("6h");
         });
     }
 
@@ -818,7 +846,7 @@ public class RailSessionViewModelTests {
             using var row = new RailSessionViewModel(ServerRow() with { LastActivityAt = Ended.AddHours(-1) },
                 new BehaviorSubject<string?>(null), NoPending, NotStale, _ => { }, _ => { }, At(Ended.AddHours(2)));
 
-            await Assert.That(row.Meta).IsEqualTo("3h ago");
+            await Assert.That(row.Age).IsEqualTo("3h");
         });
     }
 
@@ -863,7 +891,7 @@ public class RailSessionViewModelTests {
             await Assert.That(row.Meta).DoesNotContain("kurrent-io/kcap-cli");
             grouping.OnNext(RailGrouping.Date);
             await Assert.That(row.ShowsRepo).IsTrue();
-            await Assert.That(row.Meta).EndsWith(" · kurrent-io/kcap-cli");
+            await Assert.That(row.Meta).IsEqualTo("kurrent-io/kcap-cli");
 
             using var noRepo = new RailSessionViewModel(ServerRow(repoName: null), new BehaviorSubject<string?>(null), NoPending, NotStale,
                 _ => { }, _ => { }, At(Ended), grouping: grouping);

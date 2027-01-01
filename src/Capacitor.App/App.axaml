@@ -212,13 +212,6 @@
         <Style Selector="Grid.railTopChrome">
             <Setter Property="Height" Value="44" />
         </Style>
-        <Style Selector="Button#RailNewSessionButton">
-            <Setter Property="Background" Value="{StaticResource KcapSurfaceRaisedBrush}" />
-            <Setter Property="BorderBrush" Value="{StaticResource KcapBorderBrush}" />
-            <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="CornerRadius" Value="7" />
-            <Setter Property="Padding" Value="11,7" />
-        </Style>
         <Style Selector="views|WorkContextView">
             <Setter Property="Background" Value="Transparent" />
         </Style>
