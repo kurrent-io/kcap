@@ -46,10 +46,13 @@ public sealed class RecordingCapacitorHttpClient(
     public HttpClient Bearer() => Take(nameof(Bearer));
 
     HttpClient Take(string lane) {
-        Lanes.Add(lane);
-
         var client = handler is null ? new HttpClient() : new HttpClient(handler, disposeHandler: false);
-        Clients.Add(client);
+
+        // A hook asks for clients from lanes that run in parallel.
+        lock (Lanes) {
+            Lanes.Add(lane);
+            Clients.Add(client);
+        }
 
         return client;
     }

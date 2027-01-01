@@ -95,7 +95,7 @@ public class ClaudeHookCommandTests {
         await fx.HandleAsync($$"""{"hook_event_name":"SessionStart","session_id":"{{sid}}","cwd":"{{cwd}}"}""");
 
         await Assert.That(fx.RouteOrder).IsEmpty();
-        await Assert.That(fx.ServerRequestCount).IsEqualTo(0);
+        await Assert.That(fx.ServerRequests).IsEmpty();
         // Any spelling of the id: the hook spools under the dashless one.
         await Assert.That(fx.Spool.SessionIdsWithBacklog()).IsEmpty();
     }
@@ -160,7 +160,7 @@ public class ClaudeHookCommandTests {
             "version: 1\nrules:\n  - match: { kind: shell, command: \"git push --force*\" }\n    outcome: deny\n");
         var stdout = new StringWriter();
 
-        var exit = await new ClaudeHookCommand(Config.Root, fx.Profiles, new HookClock(TimeProvider.System), Home, TestHarnesses.Under(Home), HostedAgent.Terminal, new FixedCapacitorHttpClient(), TestWatchers.For(Config.Root, fx.Profiles, new FixedCapacitorHttpClient()), FakeProcessStarter.Refusing(), router: new GitProviderRouter(), workdir: new WorkingDirectory(AppContext.BaseDirectory), accounts: TestAccounts.None)
+        var exit = await new ClaudeHookCommand(Config.Root, fx.Profiles, new HookClock(TimeProvider.System), Home, TestHarnesses.Under(Home), HostedAgent.Terminal, fx.Http, TestWatchers.For(Config.Root, fx.Profiles, fx.Http), FakeProcessStarter.Refusing(), router: new GitProviderRouter(), workdir: new WorkingDirectory(AppContext.BaseDirectory), accounts: TestAccounts.None)
             .HandleWithDeps(fx.Spool, new StringReader(
                 $$"""{"hook_event_name":"PreToolUse","session_id":"{{Sid}}","tool_name":"Bash","tool_input":{"command":"git push --force"},"cwd":"/tmp"}"""),
                 () => throw new InvalidOperationException("the seam must decide before a client exists"),
@@ -170,7 +170,7 @@ public class ClaudeHookCommandTests {
         await Assert.That(stdout.ToString()).Contains("\"permissionDecision\":\"deny\"");
         // Spool-first: the decision is a local line, and nothing reached the network.
         await Assert.That(new HookSpool(Config.Root, TimeProvider.System, fx.Profiles.Resolution.ServerUrl).HasBacklog(Sid)).IsTrue();
-        await Assert.That(fx.ServerRequestCount).IsEqualTo(0);
+        await Assert.That(fx.ServerRequests).IsEmpty();
         await Assert.That(fx.RouteOrder).IsEmpty();
     }
 
@@ -2817,7 +2817,11 @@ public class ClaudeHookCommandTests {
         /// can spend before a round trip to the real server completes.</summary>
         public bool LanesOnStub { get; init; }
 
-        ICapacitorHttpClient Http => LanesOnStub ? new RecordingCapacitorHttpClient(_stub) : new FixedCapacitorHttpClient();
+        readonly OwnedHttpHandler _network = new();
+
+        /// <summary>The factory the hook sends through. A test that builds its own command passes this one, or
+        /// <see cref="ServerRequests"/> has nothing to see.</summary>
+        public ICapacitorHttpClient Http => new RecordingCapacitorHttpClient(LanesOnStub ? _stub : _network);
 
         // The memory-index endpoint is served over real HTTP, not by the stub handler above: the
         // memory lane builds its own authenticated client rather than borrowing the hook's, so a
@@ -2850,20 +2854,19 @@ public class ClaudeHookCommandTests {
         /// <summary>The environment Claude Code ran the hook in. Empty by default, so the test host's own
         /// <c>CLAUDE_CODE_ENTRYPOINT</c> never reaches the hook.</summary>
         public Func<string, string?> Env { get; set; } = _ => null;
-        public int FlowDefinitionsRequestCount => _memoryServer.LogEntries.Count(e => e.RequestMessage.Path == "/api/flows/definitions");
+        public int FlowDefinitionsRequestCount => RequestCount("/api/flows/definitions");
 
-        /// <summary>Every request the stub server saw, for a test asserting that none arrived.</summary>
-        public int ServerRequestCount => _memoryServer.LogEntries.Count;
+        /// <summary>Every request the hook sent through <see cref="Http"/>, to any address, for a test asserting that
+        /// there was none.</summary>
+        public IReadOnlyList<string> ServerRequests => [.. _network.Sent.Select(r => $"{r.Method} {r.Uri}")];
 
-        public int RequestCount(string path) => _memoryServer.LogEntries.Count(e => e.RequestMessage.Path == path);
+        public int RequestCount(string path) => _network.Sent.Count(r => r.Uri.AbsolutePath == path);
 
         public bool MemoryIndexRequested    => MemoryIndexRequestCount > 0;
-        public int  MemoryIndexRequestCount => _memoryServer.LogEntries
-            .Count(e => e.RequestMessage.Path == "/api/memories/index");
+        public int  MemoryIndexRequestCount => RequestCount("/api/memories/index");
 
         /// <summary>The query string of the last index GET, for a test pinning what the CLI asked for.</summary>
-        public string? MemoryIndexQuery => _memoryServer.LogEntries
-            .LastOrDefault(e => e.RequestMessage.Path == "/api/memories/index")?.RequestMessage.RawQuery;
+        public string? MemoryIndexQuery => _network.Sent.LastOrDefault(r => r.Uri.AbsolutePath == "/api/memories/index").Uri?.Query;
 
         /// <summary>The resolution the hook reads its per-profile settings through. A test that
         /// needs a setting honoured passes the profile here rather than steering process-global
@@ -2911,8 +2914,8 @@ public class ClaudeHookCommandTests {
             _clock = clock;
 
             var watchers = Spawner is { } spawner
-                ? TestWatchers.For(Config, Profiles, new FixedCapacitorHttpClient(), spawner)
-                : TestWatchers.For(Config, Profiles, new FixedCapacitorHttpClient());
+                ? TestWatchers.For(Config, Profiles, Http, spawner)
+                : TestWatchers.For(Config, Profiles, Http);
 
             return new ClaudeHookCommand(Config, Profiles, clock, _home, TestHarnesses.Under(_home), Hosted, Http, watchers, FakeProcessStarter.Refusing(), router: new GitProviderRouter(), workdir: new WorkingDirectory(AppContext.BaseDirectory), accounts: TestAccounts.None, endingProcess: () => EndingProcess) { Env = Env }.HandleCore(
                 Client, AuthStatus.Ok, Spool, new StringReader(stdin), stdout, PassNoticesCapable);
@@ -2922,7 +2925,7 @@ public class ClaudeHookCommandTests {
         /// <param name="clientUnavailable">Client creation fails, which sends the hook down the arm that never reaches HandleCore.</param>
         public Task<int> EnterAsync(string stdin, bool clientUnavailable = false) {
             StubMemoryServer();
-            return new ClaudeHookCommand(Config, Profiles, new HookClock(TimeProvider.System), _home, TestHarnesses.Under(_home), Hosted, Http, TestWatchers.For(Config, Profiles, new FixedCapacitorHttpClient()), FakeProcessStarter.Refusing(), router: new GitProviderRouter(), workdir: new WorkingDirectory(AppContext.BaseDirectory), accounts: TestAccounts.None, endingProcess: () => EndingProcess) { Env = Env }
+            return new ClaudeHookCommand(Config, Profiles, new HookClock(TimeProvider.System), _home, TestHarnesses.Under(_home), Hosted, Http, TestWatchers.For(Config, Profiles, Http), FakeProcessStarter.Refusing(), router: new GitProviderRouter(), workdir: new WorkingDirectory(AppContext.BaseDirectory), accounts: TestAccounts.None, endingProcess: () => EndingProcess) { Env = Env }
                 .HandleWithDeps(Spool, new StringReader(stdin), () => clientUnavailable
                     ? Task.FromException<AuthAttempt>(new HttpRequestException("unreachable"))
                     : Task.FromResult(new AuthAttempt(Client, AuthStatus.Ok)));
@@ -2931,14 +2934,14 @@ public class ClaudeHookCommandTests {
         /// <summary>One plan-read hook invocation, posting through the stub client.</summary>
         public Task<int> PlanReadAsync(string stdin, TextWriter stdout) {
             StubMemoryServer();
-            return new ClaudeHookCommand(Config, Profiles, new HookClock(TimeProvider.System), _home, TestHarnesses.Under(_home), HostedAgent.Terminal, new FixedCapacitorHttpClient(), TestWatchers.For(Config, Profiles, new FixedCapacitorHttpClient()), FakeProcessStarter.Refusing(), router: new GitProviderRouter(), workdir: new WorkingDirectory(AppContext.BaseDirectory), accounts: TestAccounts.None)
+            return new ClaudeHookCommand(Config, Profiles, new HookClock(TimeProvider.System), _home, TestHarnesses.Under(_home), HostedAgent.Terminal, Http, TestWatchers.For(Config, Profiles, Http), FakeProcessStarter.Refusing(), router: new GitProviderRouter(), workdir: new WorkingDirectory(AppContext.BaseDirectory), accounts: TestAccounts.None)
                 .HandlePlanReadCore(new StringReader(stdin), _ => Task.FromResult<HttpClient?>(Client), stdout);
         }
 
         /// <summary>One pass-notices prompt hook invocation, posting through the stub client.</summary>
         /// <param name="clientCreation">How long client creation takes on <paramref name="clock"/>, which must then tick.</param>
         public Task<int> PassNoticesAsync(string stdin, TextWriter stdout, HookClock? clock = null, TimeSpan clientCreation = default) =>
-            new ClaudeHookCommand(Config, Profiles, _clock = clock ?? new HookClock(TimeProvider.System), _home, TestHarnesses.Under(_home), HostedAgent.Terminal, new FixedCapacitorHttpClient(), TestWatchers.For(Config, Profiles, new FixedCapacitorHttpClient()), FakeProcessStarter.Refusing(), router: new GitProviderRouter(), workdir: new WorkingDirectory(AppContext.BaseDirectory), accounts: TestAccounts.None)
+            new ClaudeHookCommand(Config, Profiles, _clock = clock ?? new HookClock(TimeProvider.System), _home, TestHarnesses.Under(_home), HostedAgent.Terminal, Http, TestWatchers.For(Config, Profiles, Http), FakeProcessStarter.Refusing(), router: new GitProviderRouter(), workdir: new WorkingDirectory(AppContext.BaseDirectory), accounts: TestAccounts.None)
                 .HandlePassNoticesCore(new StringReader(stdin), _ => {
                     if (clientCreation > TimeSpan.Zero) ((TickingTimeProvider) _clock!.Time).Advance(clientCreation);
                     return Task.FromResult<HttpClient?>(Client);
@@ -2947,12 +2950,12 @@ public class ClaudeHookCommandTests {
         /// <summary>One plan-edit hook invocation, posting through the stub client on a budget that never runs down: on
         /// the real clock a loaded host spends it before the POST, which the hook then drops.</summary>
         public Task<int> PlanEditAsync(string stdin) =>
-            new ClaudeHookCommand(Config, Profiles, new HookClock(new StoppedStopwatchTimeProvider()), _home, TestHarnesses.Under(_home), HostedAgent.Terminal, new FixedCapacitorHttpClient(), TestWatchers.For(Config, Profiles, new FixedCapacitorHttpClient()), FakeProcessStarter.Refusing(), router: new GitProviderRouter(), workdir: new WorkingDirectory(AppContext.BaseDirectory), accounts: TestAccounts.None)
+            new ClaudeHookCommand(Config, Profiles, new HookClock(new StoppedStopwatchTimeProvider()), _home, TestHarnesses.Under(_home), HostedAgent.Terminal, Http, TestWatchers.For(Config, Profiles, Http), FakeProcessStarter.Refusing(), router: new GitProviderRouter(), workdir: new WorkingDirectory(AppContext.BaseDirectory), accounts: TestAccounts.None)
                 .HandlePlanEditCore(new StringReader(stdin), _ => Task.FromResult<HttpClient?>(Client));
 
         /// <summary>One task-list hook invocation.</summary>
         public Task<int> TaskListAsync(string stdin, TextWriter stdout) =>
-            new ClaudeHookCommand(Config, Profiles, new HookClock(TimeProvider.System), _home, TestHarnesses.Under(_home), HostedAgent.Terminal, new FixedCapacitorHttpClient(), TestWatchers.For(Config, Profiles, new FixedCapacitorHttpClient()), FakeProcessStarter.Refusing(), router: new GitProviderRouter(), workdir: new WorkingDirectory(AppContext.BaseDirectory), accounts: TestAccounts.None)
+            new ClaudeHookCommand(Config, Profiles, new HookClock(TimeProvider.System), _home, TestHarnesses.Under(_home), HostedAgent.Terminal, Http, TestWatchers.For(Config, Profiles, Http), FakeProcessStarter.Refusing(), router: new GitProviderRouter(), workdir: new WorkingDirectory(AppContext.BaseDirectory), accounts: TestAccounts.None)
                 .HandleTaskList(new StringReader(stdin), stdout);
 
         /// <summary>Registered per call, not in the constructor, so a test can set the body, status
@@ -3006,6 +3009,7 @@ public class ClaudeHookCommandTests {
 
         public void Dispose() {
             Client.Dispose();
+            _network.Dispose();   // ahead of the server, whose port is another test's to take once it stops
             _memoryServer.Stop();
             _home.Dispose();
         }
