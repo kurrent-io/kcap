@@ -189,7 +189,7 @@ public sealed class DocsShots {
 
     [Test, DocsShot("desktop-rail-grouped")]
     public async Task The_rail_groups_live_and_ended_sessions_by_repository() {
-        await CaptureAsync(() => DocsShotScenes.MainWindowAsync(openSession: false, moreSessions: true), "SessionMeta");
+        await CaptureAsync(() => DocsShotScenes.MainWindowAsync(openSession: false, moreSessions: true), "SessionDetail");
     }
 
     [Test, DocsShot("desktop-settings-notifications")]

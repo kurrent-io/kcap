@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Reactive.Concurrency;
 using System.Reactive.Linq;
 using Capacitor.Remote.Models;
@@ -27,6 +28,62 @@ public class ServerSessionsServiceTests {
         var scoped = listing.Calls.Where(q => q.ProjectId == "p1").ToList();
         await Assert.That(scoped.All(q => q is { State: "ended", Offset: 0 })).IsTrue();
         await Assert.That(listing.Calls.SkipWhile(q => q.ProjectId is null).Where(q => q.State == "ended").All(q => q.ProjectId == "p1")).IsTrue();
+    }
+
+    /// A project can bring its own scope: both change in one read, never one for the new scope in the old project.
+    [Test]
+    public async Task Listing_a_project_under_another_scope_reads_once_and_settles_when_it_lands() {
+        var (lane, listing, _, service) = Build();
+        using var _ = service;
+        ScriptDefault(listing);
+        Connect(lane);
+        await Eventually(() => service.Ended.Count == 20, "first page");
+        var settled = new ConcurrentQueue<SessionListing>();
+        using var listings = service.Settled.Subscribe(settled.Enqueue);
+
+        service.List("p1", RailScope.Team);
+        await Eventually(() => !settled.IsEmpty, "settled");
+
+        await Assert.That(settled.Distinct()).IsEquivalentTo([new SessionListing("p1", RailScope.Team)]);
+        await Assert.That(listing.Calls.Any(q => q is { State: "ended", Owner: null, ProjectId: null })).IsFalse();
+    }
+
+    /// Returning to a scope while the other one's read is still out must not read as answered: its rows were cleared.
+    [Test]
+    public async Task Going_back_to_a_scope_settles_only_once_it_is_read_again() {
+        var (lane, listing, _, service) = Build();
+        using var _ = service;
+        ScriptDefault(listing);
+        Connect(lane);
+        await Eventually(() => service.Ended.Count == 20, "first page");
+        var settled = new ConcurrentQueue<(SessionListing Listing, int Ended)>();
+        using var listings = service.Settled.Subscribe(listed => settled.Enqueue((listed, service.Ended.Count)));
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        listing.Gate = _ => release.Task;
+
+        service.Scope = RailScope.Team;
+        service.Scope = RailScope.Mine;
+        await Assert.That(settled).IsEmpty();
+        release.SetResult();
+        await Eventually(() => !settled.IsEmpty, "settled");
+
+        await Assert.That(settled.First()).IsEqualTo((new SessionListing(null, RailScope.Mine), 20));
+    }
+
+    /// With the lane down no read goes out, and one that fails brings nothing: waiting on either would hide the local sessions.
+    [Test]
+    public async Task A_listing_that_cannot_be_read_settles_too() {
+        var (lane, listing, _, service) = Build();
+        using var _ = service;
+        var settled = new ConcurrentQueue<SessionListing>();
+        using var listings = service.Settled.Subscribe(settled.Enqueue);
+
+        service.Project = "p1";
+        await Assert.That(settled).IsEquivalentTo([new SessionListing("p1", RailScope.Mine)]);
+
+        Connect(lane);
+        await Eventually(() => settled.Count == 2, "the failed read settled");
+        await Assert.That(listing.Calls).IsNotEmpty();
     }
 
     /// Answers from pages scripted at (state, owner, offset), the way the server answers: one request

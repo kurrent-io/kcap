@@ -7,19 +7,20 @@ using Capacitor.App.ViewModels;
 
 namespace Capacitor.App.Views;
 
-/// Keyboard movement inside the session rail's list, which is a single Tab stop: Up and Down step
-/// through group headers and rows, Home and End jump to either end, Left folds a group (or moves from a
+/// Keyboard movement inside the session rail's lists, each a single Tab stop: Up and Down step
+/// through the group headers and rows of both, Home and End jump to either end, Left folds a group (or moves from a
 /// row to its header, or from a row's PRs back towards it), Right unfolds a group or steps through a row's PRs.
-/// Enter and Space are the buttons' own. Tabbing in lands on the open session's row when it shows.
+/// Enter and Space are the buttons' own. Tabbing into a list lands on the open session's row when it shows there.
 public static class RailKeyboard {
     const string Header = "railRepoHeader";
     const string WorkItemHeader = "railWorkItemHeader";
     const string Row = "railRow";
     const string PullRequest = "railPr";
 
-    public static void Attach(Control list) {
+    public static void Attach(Control list, params Control[] tabStops) {
         list.AddHandler(InputElement.KeyDownEvent, (_, e) => OnKeyDown(list, e), RoutingStrategies.Bubble);
-        list.AddHandler(InputElement.GotFocusEvent, (_, e) => OnGotFocus(list, e), RoutingStrategies.Bubble);
+        foreach (var stop in tabStops)
+            stop.AddHandler(InputElement.GotFocusEvent, (_, e) => OnGotFocus(stop, e), RoutingStrategies.Bubble);
     }
 
     static bool IsHeader(Button button) => button.Classes.Contains(Header) || button.Classes.Contains(WorkItemHeader);

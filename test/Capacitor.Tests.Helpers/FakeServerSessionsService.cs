@@ -43,7 +43,7 @@ public sealed class FakeServerSessionsService : IServerSessionsService, IDisposa
         MineLiveCache.Connect(suppressEmptyChangeSets: false).ToCollection().StartWith((IReadOnlyCollection<RepoSessionDto>)[]),
         EndedCache.Connect(suppressEmptyChangeSets: false).ToCollection().StartWith((IReadOnlyCollection<RepoSessionDto>)[]),
         PinnedSubject, PinnedIdSubject,
-        (live, mine, ended, pinned, pinnedId) => new ServerSessionsSnapshot([.. live], [.. mine], [.. ended], pinned, pinnedId, ListedProject: Project));
+        (live, mine, ended, pinned, pinnedId) => new ServerSessionsSnapshot([.. live], [.. mine], [.. ended], pinned, pinnedId));
     public IObservable<SessionIdentity> Identity => IdentitySubject;
     public string? PinnedSessionId => PinnedIdSubject.Value;
 
@@ -105,6 +105,9 @@ public sealed class FakeServerSessionsService : IServerSessionsService, IDisposa
     public RailScope Scope { get => _scope.Value; set { if (_scope.Value != value) _scope.OnNext(value); } }
     public IObservable<RailScope> ScopeChanges => _scope;
     public string? Project { get; set; }
+    public void List(string? project, RailScope scope) => (Project, Scope) = (project, scope);
+    /// Every cache edit answers for what is listed at the time.
+    public IObservable<SessionListing> Settled => Snapshots.Select(_ => new SessionListing(Project, Scope));
 
     public Task<ServerSessionsFetch> ReadPageAsync(ServerSessionsQuery query, CancellationToken ct) {
         PageCalls.Add(query);

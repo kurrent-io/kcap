@@ -18,13 +18,22 @@ public static class RelativeTime {
     /// weeks under two months, months under a year, then years. From a day on it counts calendar
     /// days in the viewer's zone, as the rail's day groups do: whole 24-hour spans would call Monday
     /// evening "2d ago" on Thursday morning, under a header that names Monday.
-    public static string Ago(DateTimeOffset at, DateTimeOffset now, TimeZoneInfo zone) {
-        if (now - at < TimeSpan.FromDays(1)) return Format(at, now);
+    public static string Ago(DateTimeOffset at, DateTimeOffset now, TimeZoneInfo zone) =>
+        Compact(at, now, zone) is var age && age == Now ? "just now" : $"{age} ago";
+
+    const string Now = "now";
+
+    /// <see cref="Ago"/> without its "ago", for a column of ages.
+    public static string Compact(DateTimeOffset at, DateTimeOffset now, TimeZoneInfo zone) {
+        var age = now - at;
+        if (age < TimeSpan.FromMinutes(1)) return Now;
+        if (age < TimeSpan.FromHours(1))   return $"{(int)age.TotalMinutes}m";
+        if (age < TimeSpan.FromDays(1))    return $"{(int)age.TotalHours}h";
         var days = Math.Max(1, LocalDay(now, zone).DayNumber - LocalDay(at, zone).DayNumber);
-        if (days < 7)   return $"{days}d ago";
-        if (days < 60)  return $"{days / 7}w ago";
-        if (days < 365) return $"{days / 30}mo ago";
-        return $"{days / 365}y ago";
+        if (days < 7)   return $"{days}d";
+        if (days < 60)  return $"{days / 7}w";
+        if (days < 365) return $"{days / 30}mo";
+        return $"{days / 365}y";
     }
 
     static DateOnly LocalDay(DateTimeOffset at, TimeZoneInfo zone) => DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(at, zone).DateTime);

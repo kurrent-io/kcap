@@ -129,6 +129,19 @@ public class RailKeyboardSmokeTests {
         await Assert.That(Focused(window)).IsSameReferenceAs(row);
     }, new RailWorkItem("WI-1", "Checkout", 0, 0, new Dictionary<string, string>(), [], CreatedBy: "me")));
 
+    /// The sections' own buttons sit between the lists, so Tab has to reach them and then the rows.
+    [Test]
+    public Task Tab_reaches_a_sections_buttons_and_then_its_rows() => AvaloniaSession.RunOnUiAsync(() => WithRailAsync(async (window, list) => {
+        var fold = list.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "RailFoldAllButton");
+        fold.Focus(NavigationMethod.Tab);
+        Pump(window);
+        await Assert.That(Focused(window)).IsEqualTo(fold);
+        Press(window, PhysicalKey.Tab);
+        await Assert.That(Describe(Focused(window))).IsEqualTo("header:alpha");
+        Press(window, PhysicalKey.Tab, RawInputModifiers.Shift);
+        await Assert.That(Focused(window)).IsEqualTo(fold);
+    }));
+
     [Test]
     public Task Tab_leaves_the_list_from_any_row() => AvaloniaSession.RunOnUiAsync(() => WithRailAsync(async (window, list) => {
         var rows = list.GetVisualDescendants().OfType<Button>().Where(b => b.Classes.Contains("railRow")).ToList();

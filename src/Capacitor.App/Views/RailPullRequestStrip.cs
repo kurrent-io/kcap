@@ -23,15 +23,11 @@ public sealed class RailPullRequestStrip : Panel {
     const double Spacing = 2;
     const double LeadGap = 2;
 
-    /// The room the classic row's status line leaves, and the simplified row's.
-    public static readonly StyledProperty<double> ClassicRoomProperty =
-        AvaloniaProperty.Register<RailPullRequestStrip, double>(nameof(ClassicRoom));
-    public static readonly StyledProperty<double> SimplifiedRoomProperty =
-        AvaloniaProperty.Register<RailPullRequestStrip, double>(nameof(SimplifiedRoom));
-    /// Which layout shows. A collapsed layout keeps the bounds it last had, so its room cannot tell.
-    public static readonly StyledProperty<bool> SimplifiedProperty =
-        AvaloniaProperty.Register<RailPullRequestStrip, bool>(nameof(Simplified));
-    /// The simplified row has no status line, so its PRs share the title's.
+    /// The room the row's second line leaves.
+    public static readonly StyledProperty<double> RoomProperty =
+        AvaloniaProperty.Register<RailPullRequestStrip, double>(nameof(Room));
+    /// The row has no second line, so its PRs share the title's. A collapsed line keeps the bounds it
+    /// last had, so the room cannot tell.
     public static readonly StyledProperty<bool> InlineProperty =
         AvaloniaProperty.Register<RailPullRequestStrip, bool>(nameof(Inline));
     public static readonly DirectProperty<RailPullRequestStrip, double> MinimumWidthProperty =
@@ -49,7 +45,7 @@ public sealed class RailPullRequestStrip : Panel {
     (bool Pending, PullRequestSubjectDto? Subject) _focus;
 
     static RailPullRequestStrip() =>
-        AffectsMeasure<RailPullRequestStrip>(ClassicRoomProperty, SimplifiedRoomProperty, SimplifiedProperty, InlineProperty);
+        AffectsMeasure<RailPullRequestStrip>(RoomProperty, InlineProperty);
 
     public RailPullRequestStrip() {
         for (var i = 0; i < MaxChips; i++) {
@@ -62,19 +58,9 @@ public sealed class RailPullRequestStrip : Panel {
         Children.Add(_more);
     }
 
-    public double ClassicRoom {
-        get => GetValue(ClassicRoomProperty);
-        set => SetValue(ClassicRoomProperty, value);
-    }
-
-    public double SimplifiedRoom {
-        get => GetValue(SimplifiedRoomProperty);
-        set => SetValue(SimplifiedRoomProperty, value);
-    }
-
-    public bool Simplified {
-        get => GetValue(SimplifiedProperty);
-        set => SetValue(SimplifiedProperty, value);
+    public double Room {
+        get => GetValue(RoomProperty);
+        set => SetValue(RoomProperty, value);
     }
 
     public bool Inline {
@@ -144,11 +130,6 @@ public sealed class RailPullRequestStrip : Panel {
         if (this.IsAttachedToVisualTree()) Follow(DataContext as RailSessionViewModel);
     }
 
-    protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change) {
-        base.OnPropertyChanged(change);
-        if (change.Property == SimplifiedProperty) Refresh();
-    }
-
     void Follow(RailSessionViewModel? session) {
         if (ReferenceEquals(_session, session)) return;
         if (_session is not null) _session.PropertyChanged -= OnSessionChanged;
@@ -170,7 +151,7 @@ public sealed class RailPullRequestStrip : Panel {
         _items = session.PullRequest?.MenuItems ?? [];
         for (var i = 0; i < MaxChips; i++) {
             if (i < _items.Count)
-                _chips[i].Show(_items[i], session, !Simplified && _items.Count == 1 ? $"PR {_items[i].NumberLabel}" : _items[i].NumberLabel);
+                _chips[i].Show(_items[i], session, _items[i].NumberLabel);
             else _chips[i].Clear();
         }
         if (_items.Count > 1) {
@@ -208,8 +189,8 @@ public sealed class RailPullRequestStrip : Panel {
         if (_items.Count == 0) return default;
         // A visible button that measures differently means the text size or theme changed under them all.
         if (_widths is null || _chips.Where((c, i) => c.IsVisible && Natural(c).Width != _widths[i]).Any()) MeasureAll();
-        var count = Simplified && Inline ? 1
-            : RailPullRequestFit.Count(_widths!, _moreWidth, Spacing, (Simplified ? SimplifiedRoom : ClassicRoom) - LeadGap, _items.Count);
+        var count = Inline ? 1
+            : RailPullRequestFit.Count(_widths!, _moreWidth, Spacing, Room - LeadGap, _items.Count);
         if (_chips.Skip(count).Any(c => c.IsFocused) || _more.IsFocused && count == _items.Count) KeepFocus();
         for (var i = 0; i < MaxChips; i++) _chips[i].IsVisible = i < count;
         _more.IsVisible = count < _items.Count;

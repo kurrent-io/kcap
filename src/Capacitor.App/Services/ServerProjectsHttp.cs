@@ -7,7 +7,7 @@ using Capacitor.Remote.Models;
 
 namespace Capacitor.App.Services;
 
-/// The projects the signed-in person owns or belongs to, for the rail's switcher.
+/// Every project the server lists, for the rail's switcher, each saying whether the signed-in person is in it.
 public static class ServerProjectsHttp {
     /// Null when the read says nothing (signed out, offline, a failed status), so the rail keeps what it shows.
     /// A tenant whose plan has no projects, or a server with none, answers an empty list.
@@ -30,5 +30,5 @@ public static class ServerProjectsHttp {
     };
 
     internal static IReadOnlyList<RailProject> Map(IEnumerable<ProjectSummaryDto> rows) =>
-        [.. rows.Where(row => row.ViewerMembership is "owner" or "member").Select(row => new RailProject(row.ProjectId, row.Name, row.RepoHashes))];
+        [.. rows.Select(row => new RailProject(row.ProjectId, row.Name, row.RepoHashes, row.Slug, Joined: row.ViewerMembership is "owner" or "member"))];
 }

@@ -91,11 +91,6 @@ public sealed class MainWindowViewModel : ReactiveObject, IActivatableViewModel 
     /// status has not arrived yet.
     public bool ShowsConnected => _showsConnected?.Value ?? false;
 
-    ObservableAsPropertyHelper<string>? _simplifiedFooterAccessibleName;
-    /// Screen-reader name for the simplified footer's healthy server line so connection health is never colour-only.
-    public string SimplifiedFooterAccessibleName => _simplifiedFooterAccessibleName?.Value
-        ?? (ShowsConnected && FooterIdentity.Length > 0 ? $"{ConnectedText}, {FooterIdentity}" : FooterIdentity);
-
     ObservableAsPropertyHelper<bool>? _showsUpdateContext;
     public bool ShowsUpdateContext => _showsUpdateContext?.Value ?? false;
     public string UpdateContextName => LocalStack is not null ? "kcap local" : TenantName.Length > 0 ? TenantName : "kcap";
@@ -136,7 +131,7 @@ public sealed class MainWindowViewModel : ReactiveObject, IActivatableViewModel 
     ObservableAsPropertyHelper<AttachState>? _state;
     public AttachState State => _state?.Value ?? AttachState.Connecting;
     ObservableAsPropertyHelper<bool>? _loadingSessions;
-    /// The rail is empty and a lane has not finished its first listing yet.
+    /// The rail is switching project or scope, or is empty and a lane has not finished its first listing yet.
     public bool LoadingSessions => _loadingSessions?.Value ?? true;
     ObservableAsPropertyHelper<bool>? _showsNoSessions;
     public bool ShowsNoSessions => _showsNoSessions?.Value ?? false;
@@ -673,10 +668,6 @@ public sealed class MainWindowViewModel : ReactiveObject, IActivatableViewModel 
                 .DistinctUntilChanged()
                 .ToProperty(this, x => x.ShowsConnected, false)
                 .DisposeWith(disposables);
-            _simplifiedFooterAccessibleName = this.WhenAnyValue(x => x.ShowsConnected, x => x.FooterIdentity,
-                    (connected, identity) => connected && identity.Length > 0 ? $"{ConnectedText}, {identity}" : identity)
-                .ToProperty(this, x => x.SimplifiedFooterAccessibleName, FooterIdentity)
-                .DisposeWith(disposables);
 
             var backgroundSource = (backgroundPriority ?? Observable.Return(false)).ObserveOn(RxSchedulers.MainThreadScheduler);
             var reloadingSource  = (isReloading ?? Observable.Return(false)).ObserveOn(RxSchedulers.MainThreadScheduler);
@@ -731,12 +722,13 @@ public sealed class MainWindowViewModel : ReactiveObject, IActivatableViewModel 
                 .CombineLatest(serverPending, (daemon, server) => daemon || server)
                 .DistinctUntilChanged();
             var railEmpty = Rail?.WhenAnyValueUnsafe(r => r.IsEmpty) ?? Observable.Return(false);
-            var emptyRail = sessionsPending.CombineLatest(railEmpty, (pending, empty) => (Pending: pending, Empty: empty));
-            _loadingSessions = emptyRail.Select(r => r is { Pending: true, Empty: true })
+            var switching = Rail?.WhenAnyValueUnsafe(r => r.IsSwitching) ?? Observable.Return(false);
+            var emptyRail = sessionsPending.CombineLatest(railEmpty, switching, (pending, empty, switches) => (Pending: pending, Empty: empty, Switching: switches));
+            _loadingSessions = emptyRail.Select(r => r is { Switching: true } or { Pending: true, Empty: true })
                 .DistinctUntilChanged()
                 .ToProperty(this, x => x.LoadingSessions, Rail is not null)
                 .DisposeWith(disposables);
-            _showsNoSessions = emptyRail.Select(r => r is { Pending: false, Empty: true })
+            _showsNoSessions = emptyRail.Select(r => r is { Switching: false, Pending: false, Empty: true })
                 .DistinctUntilChanged()
                 .ToProperty(this, x => x.ShowsNoSessions, false)
                 .DisposeWith(disposables);

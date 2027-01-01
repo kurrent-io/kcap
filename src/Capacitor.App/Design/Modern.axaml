@@ -135,8 +135,9 @@
     <Style Selector=":is(TopLevel).modern Border.modernDragStrip">
         <Setter Property="IsHitTestVisible" Value="True" />
     </Style>
+    <!-- As deep as the side inset of the rail's first row, so it sits the same distance from both edges of the corner. -->
     <Style Selector=":is(TopLevel).modern Grid.railTopChrome">
-        <Setter Property="Height" Value="10" />
+        <Setter Property="Height" Value="8" />
     </Style>
 
     <!-- Level 0 — Floating islands: 16-DIP outer, 15-DIP inner clip. -->
@@ -291,9 +292,6 @@
     </Style>
 
     <!-- Grayscale selection + SemiBold active hierarchy across Rail, Settings, Pickers, and Appearance tiles. -->
-    <Style Selector="Button#RailNewSessionButton:pointerover TextBlock#RailNewSessionShortcut">
-        <Setter Property="Foreground" Value="{StaticResource KcapMutedBrush}" />
-    </Style>
     <Style Selector=":is(TopLevel).modern Border.railSession">
         <Setter Property="CornerRadius" Value="8" />
     </Style>

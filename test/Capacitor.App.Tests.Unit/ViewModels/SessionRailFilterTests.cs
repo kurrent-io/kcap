@@ -58,6 +58,30 @@ public class SessionRailFilterTests {
         });
     }
 
+    /// The pills name what changes which sessions are listed; Reset also covers how they are listed.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task Only_filters_count_as_active_and_reset_clears_every_setting() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            using var directory = new FakeAgentDirectory();
+            using var rail = Build(directory);
+            rail.Sort = RailSort.Title;
+            await Assert.That(rail.HasActiveFilters).IsFalse();
+            await Assert.That(rail.CanResetFilters).IsTrue();
+
+            rail.Scope = RailScope.Team;
+            await Assert.That(rail.HasActiveFilters).IsTrue();
+            rail.Scope = RailScope.Mine;
+            Option(rail, "codex").IsChecked = false;
+            await Assert.That(rail.HasActiveFilters).IsTrue();
+
+            rail.ResetFiltersCommand.Execute().Subscribe();
+            await Assert.That(rail.HasActiveFilters).IsFalse();
+            await Assert.That(rail.CanResetFilters).IsFalse();
+            await Assert.That(rail.Sort).IsEqualTo(RailSort.LastUpdated);
+        });
+    }
+
     [Test]
     [NotInParallel("AvaloniaSession")]
     public async Task Locked_scope_with_defaults_has_no_custom_settings() {
@@ -91,7 +115,7 @@ public class SessionRailFilterTests {
             directory.Rows.AddOrUpdate([Row("c1", "claude"), Row("x1", "codex"), Row("g1", "grok")]);
             using var rail = Build(directory);
             await Assert.That(rail.AllHarnessesChecked).IsTrue();
-            await Assert.That(rail.HarnessLabel).IsEqualTo("All");
+            await Assert.That(rail.HarnessLabel).IsEqualTo("All harnesses");
             await Assert.That(rail.HarnessMark).IsNull();
 
             Option(rail, "codex").IsChecked = false;
@@ -107,7 +131,7 @@ public class SessionRailFilterTests {
             await rail.ToggleAllHarnessesCommand.Execute();
             await Assert.That(Shown(rail)).IsEqualTo("");
             await Assert.That(rail.AllHarnessesChecked).IsFalse();
-            await Assert.That(rail.HarnessLabel).IsEqualTo("None");
+            await Assert.That(rail.HarnessLabel).IsEqualTo("No harnesses");
             await Assert.That(rail.Harnesses.Any(h => h.IsChecked)).IsFalse();
 
             await rail.ToggleAllHarnessesCommand.Execute();
@@ -133,7 +157,7 @@ public class SessionRailFilterTests {
             Option(rail, "claude").IsChecked = true;
             Option(rail, "codex").IsChecked = true;
             Option(rail, "grok").IsChecked = true;
-            await Assert.That(rail.HarnessLabel).IsEqualTo("4");
+            await Assert.That(rail.HarnessLabel).IsEqualTo("4 harnesses");
             await Assert.That(rail.HarnessMark).IsNull();
         });
     }

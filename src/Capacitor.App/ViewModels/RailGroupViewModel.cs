@@ -24,8 +24,20 @@ public sealed class RailGroupViewModel : ReactiveObject, IDisposable {
     /// The label before another group with the same name made the rail qualify it.
     internal string BaseLabel { get; private set; }
     public string Label { get => _label; private set => this.RaiseAndSetIfChanged(ref _label, value); }
+    /// The <c>owner/</c> part of a repository's name, drawn quieter than the repository itself.
+    public string OwnerPrefix => Kind == RailGrouping.Repository && !IsFolder && !IsNoRepository && _label.LastIndexOf('/') is > 0 and var slash
+        ? _label[..(slash + 1)] : "";
+    public string PrimaryLabel => _label[OwnerPrefix.Length..];
+    readonly ObservableAsPropertyHelper<string?> _liveText;
+    /// How many sessions a folded group hides that are still running; null with none, or while it shows them.
+    public string? LiveText => _liveText.Value;
     public bool ShowsHeader => !IsWorkItem && Kind != RailGrouping.None;
+    /// True whenever the group draws a parent header above its sessions (work items and grouped sessions).
+    public bool HasHeader => IsWorkItem || ShowsHeader;
     public bool IsWorkItem => WorkItemId is not null;
+    readonly ObservableAsPropertyHelper<bool> _hasSessions;
+    /// True while the group currently lists at least one session, so empty work items do not show a dead disclosure chevron.
+    public bool HasSessions => _hasSessions.Value;
     public string? WorkItemId { get; }
 
     SessionTitleEditorViewModel? _titleEditor;
@@ -126,6 +138,10 @@ public sealed class RailGroupViewModel : ReactiveObject, IDisposable {
         var query = group.Connect().QueryWhenChanged().Replay(1).RefCount();
         var kept = query.CombineLatest(openSessionKey ?? selectedSessionKey, _workItem, (rows, open, item) => KeptOfWorkItem(rows.Items, item!, open))
             .Replay(1).RefCount();
+        _liveText = query.Select(all => all.Items.Count(row => !IsEnded(row))).DistinctUntilChanged()
+            .CombineLatest(this.WhenAnyValue(x => x.IsExpanded), (live, expanded) => live > 0 && !expanded ? $"{live} live" : null)
+            .ToProperty(this, x => x.LiveText, initialValue: null)
+            .DisposeWith(_disposables);
         _moreText = (workItem is null ? Observable.Return(0)
                 : kept.CombineLatest(_workItem, (rows, item) => HiddenSessionCount(rows, item!)))
             .Select(hidden => hidden > 0 ? $"{hidden} more" : null).DistinctUntilChanged()
@@ -133,6 +149,10 @@ public sealed class RailGroupViewModel : ReactiveObject, IDisposable {
             .DisposeWith(_disposables);
         var shown = workItem is null ? group.Connect()
             : group.Connect().Filter(kept.Select(k => (Func<AgentRow, bool>)(row => k.ContainsKey(row.Key))));
+        _hasSessions = shown.QueryWhenChanged(items => items.Count > 0)
+            .DistinctUntilChanged()
+            .ToProperty(this, x => x.HasSessions, initialValue: false)
+            .DisposeWith(_disposables);
 
         Sessions = new ReadOnlyObservableCollection<RailSessionViewModel>(_sessionsSource);
         var needsYou = sort.Select(key => key == RailSort.NeedsYou).DistinctUntilChanged().Replay(1).RefCount();
@@ -181,6 +201,8 @@ public sealed class RailGroupViewModel : ReactiveObject, IDisposable {
         if (!qualified) BaseLabel = label;
         if (Label == label) return;
         Label = label;
+        this.RaisePropertyChanged(nameof(OwnerPrefix));
+        this.RaisePropertyChanged(nameof(PrimaryLabel));
         this.RaisePropertyChanged(nameof(RootDisplay));
         this.RaisePropertyChanged(nameof(Tooltip));
         this.RaisePropertyChanged(nameof(ToggleAccessibleName));

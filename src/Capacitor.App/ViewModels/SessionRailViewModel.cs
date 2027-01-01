@@ -161,27 +161,44 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
     };
 
     RailScope _scope;
+    // Kept apart from the other projects' choice: Mine can leave a project the viewer has not joined empty, so there the
+    // list starts on everyone's.
+    RailScope _unjoinedScope;
+    /// Whose sessions the list holds, in the picked project.
     public RailScope Scope {
-        get => _scope;
+        get => IsScopeLocked ? RailScope.Mine : IsUnjoined ? _unjoinedScope : _scope;
         set {
-            if (_disposables.IsDisposed) return;
-            if (IsScopeLocked) value = RailScope.Mine;
-            if (_scope == value) return;
-            this.RaiseAndSetIfChanged(ref _scope, value);
-            this.RaisePropertyChanged(nameof(IsMine));
-            this.RaisePropertyChanged(nameof(IsTeam));
-            _sessions?.Scope = value;
-            this.RaisePropertyChanged(nameof(FiltersDiffer));
+            if (_disposables.IsDisposed || IsScopeLocked || Scope == value) return;
+            if (IsUnjoined) _unjoinedScope = value;
+            else _scope = value;
+            RaiseScope();
+            SwitchList();
             Persist();
         }
     }
 
-    public bool IsMine => _scope == RailScope.Mine;
-    public bool IsTeam => _scope == RailScope.Team;
+    public bool IsMine => Scope == RailScope.Mine;
+    public bool IsTeam => Scope == RailScope.Team;
     /// The local edition holds only the owner's sessions, so Team has nothing to show.
     public bool IsScopeLocked { get; }
     public bool CanChangeScope => !IsScopeLocked;
     public string? ScopeTip => IsScopeLocked ? ScopeLockedTip : null;
+
+    bool IsUnjoined => _project is { Joined: false };
+    RailScope DefaultScope => !IsScopeLocked && IsUnjoined ? RailPreferences.Default.UnjoinedScope : RailPreferences.Default.Scope;
+
+    public bool IsScopeFiltered => Scope != DefaultScope;
+    public string ScopeFilterTip => IsMine ? "Showing only your sessions · click for Team" : "Showing team sessions · click for Mine";
+
+    void RaiseScope() {
+        this.RaisePropertyChanged(nameof(Scope));
+        this.RaisePropertyChanged(nameof(IsMine));
+        this.RaisePropertyChanged(nameof(IsTeam));
+        this.RaisePropertyChanged(nameof(IsScopeFiltered));
+        this.RaisePropertyChanged(nameof(ScopeFilterTip));
+        RaiseFilters();
+        RaiseEmpty();
+    }
 
     RailState _state;
     public RailState State {
@@ -195,9 +212,8 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
             this.RaisePropertyChanged(nameof(IsEnded));
             Refilter();
             _stateChanges.OnNext(value);
-            this.RaisePropertyChanged(nameof(FiltersDiffer));
-            this.RaisePropertyChanged(nameof(HasHidingFilters));
-            this.RaisePropertyChanged(nameof(EmptyText));
+            RaiseFilters();
+            RaiseEmpty();
             Persist();
         }
     }
@@ -215,8 +231,11 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
             value = Readable(value);
             if (_grouping == value) return;
             this.RaiseAndSetIfChanged(ref _grouping, value);
-            this.RaisePropertyChanged(nameof(GroupingLabel));
-            this.RaisePropertyChanged(nameof(FiltersDiffer));
+            this.RaisePropertyChanged(nameof(IsGroupedByRepository));
+            this.RaisePropertyChanged(nameof(IsGroupedByDate));
+            this.RaisePropertyChanged(nameof(IsGroupedByStatus));
+            this.RaisePropertyChanged(nameof(IsGroupedByNone));
+            RaiseFilters();
             _groupComparer.OnNext(GroupComparer(value, Sort, Descending));
             _groupingChanges.OnNext(value);
             _regroup.OnNext(Unit.Default);
@@ -228,10 +247,10 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
 
     /// The work items section shows once a project is picked on a server with work items version 2.
     public bool OffersWorkItem => _shownProject is not null && _workItemsOffered;
-    public bool ShowsWorkItems => OffersWorkItem && _workItems.Count > 0;
+    public bool ShowsWorkItems => OffersWorkItem && _workItemGroupsSource.Count > 0;
     public bool ShowsViewAllWorkItems => ShowsWorkItems && _workItemsNotShown;
     bool _workItemsNotShown;
-    public bool OffersCreateWorkItem => OffersWorkItem && _createProjectWorkItem is not null;
+    public bool OffersCreateWorkItem => OffersWorkItem && _createProjectWorkItem is not null && _shownProject is { Joined: true };
 
     string _newWorkItemTitle = "";
     public string NewWorkItemTitle { get => _newWorkItemTitle; set => this.RaiseAndSetIfChanged(ref _newWorkItemTitle, value); }
@@ -239,14 +258,10 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
     /// Where the new work item's main chat starts; null leaves the launcher's repository as it is.
     public string? NewWorkItemDirectory { get => _newWorkItemDirectory; set => this.RaiseAndSetIfChanged(ref _newWorkItemDirectory, value); }
 
-    public string GroupingLabel => GroupingName(_grouping);
-
-    public static string GroupingName(RailGrouping grouping) => grouping switch {
-        RailGrouping.None => "No grouping",
-        RailGrouping.Date => "Date",
-        RailGrouping.Status => "Status",
-        _ => "Repository",
-    };
+    public bool IsGroupedByRepository => _grouping == RailGrouping.Repository;
+    public bool IsGroupedByDate => _grouping == RailGrouping.Date;
+    public bool IsGroupedByStatus => _grouping == RailGrouping.Status;
+    public bool IsGroupedByNone => _grouping == RailGrouping.None;
 
     RailSort _sort;
     public RailSort Sort {
@@ -255,23 +270,22 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
             if (_disposables.IsDisposed) return;
             if (_sort == value) return;
             this.RaiseAndSetIfChanged(ref _sort, value);
-            this.RaisePropertyChanged(nameof(SortLabel));
+            this.RaisePropertyChanged(nameof(IsSortedByLastUpdated));
+            this.RaisePropertyChanged(nameof(IsSortedByCreated));
+            this.RaisePropertyChanged(nameof(IsSortedByTitle));
+            this.RaisePropertyChanged(nameof(IsSortedByNeedsYou));
             _rowComparer.OnNext(RowComparer(value, Descending));
             _groupComparer.OnNext(GroupComparer(Grouping, value, Descending));
             _sortChanges.OnNext(value);
-            this.RaisePropertyChanged(nameof(FiltersDiffer));
+            RaiseFilters();
             Persist();
         }
     }
 
-    public string SortLabel => SortName(_sort);
-
-    public static string SortName(RailSort sort) => sort switch {
-        RailSort.LastUpdated => "Last updated",
-        RailSort.Created => "Created",
-        RailSort.NeedsYou => "Needs you",
-        _ => "Title",
-    };
+    public bool IsSortedByLastUpdated => _sort == RailSort.LastUpdated;
+    public bool IsSortedByCreated => _sort == RailSort.Created;
+    public bool IsSortedByTitle => _sort == RailSort.Title;
+    public bool IsSortedByNeedsYou => _sort == RailSort.NeedsYou;
 
     bool _descending;
     public bool Descending {
@@ -283,7 +297,7 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
             this.RaisePropertyChanged(nameof(DirectionLabel));
             _rowComparer.OnNext(RowComparer(Sort, value));
             _groupComparer.OnNext(GroupComparer(Grouping, Sort, value));
-            this.RaisePropertyChanged(nameof(FiltersDiffer));
+            RaiseFilters();
             Persist();
         }
     }
@@ -299,40 +313,59 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
         set {
             if (_disposables.IsDisposed) return;
             if (Equals(_project, value)) return;
+            var (wasProject, wasScope) = (_project?.Id, Scope);
             this.RaiseAndSetIfChanged(ref _project, value);
             this.RaisePropertyChanged(nameof(ProjectLabel));
             this.RaisePropertyChanged(nameof(ProjectInitial));
             this.RaisePropertyChanged(nameof(IsAllProjects));
             ProjectOptions = Options(_projects, value, _working);
+            RaiseScope();
             _projectChanges.OnNext(value);
-            if (_sessions is null) ShowProject();
-            else {
-                _sessions.Project = value?.Id;
-                // A read that fails or never goes out still shows the project, from what is already listed.
-                _showProjectFallback.Disposable = Observable.FromAsync(ct => Task.Delay(ShowProjectFallbackAfter, _time, ct))
-                    .ObserveOn(RxSchedulers.MainThreadScheduler).Subscribe(_ => ShowProject());
-            }
+            // A project list read again can rename the picked project or change its repositories: the same list, so no new read.
+            if (wasProject != value?.Id || wasScope != Scope) SwitchList();
+            else if (!IsSwitching) ShowList();
             Persist();
         }
     }
 
-    /// The project the list shows: the previous one until the picked one's sessions land, so it changes once instead of emptying and refilling.
+    /// The project the list was built for: the previous one until the picked one's sessions land, so it changes once instead
+    /// of emptying and refilling.
     RailProject? _shownProject;
-    readonly SerialDisposable _showProjectFallback = new();
-    static readonly TimeSpan ShowProjectFallbackAfter = TimeSpan.FromSeconds(2);
+    readonly SerialDisposable _showListFallback = new();
+    static readonly TimeSpan ShowListFallbackAfter = TimeSpan.FromSeconds(5);
+
+    bool _isSwitching;
+    /// True from picking a project or scope until its sessions land; until then the list answers for neither.
+    public bool IsSwitching { get => _isSwitching; private set => this.RaiseAndSetIfChanged(ref _isSwitching, value); }
 
     /// Raised before the list changes project, which lands over several posted passes.
     public event Action? ProjectShowing;
 
-    void ShowProject() {
-        _showProjectFallback.Disposable = null;
-        if (_disposables.IsDisposed || Equals(_shownProject, _project)) return;
-        ProjectShowing?.Invoke();
-        _shownProject = _project;
-        Refilter();
-        if (_nextRead is { } next && next.Project == _shownProject?.Id) AdoptRead(next.Project, next.Read);
-        else ApplyWorkItems();
-        _nextRead = null;
+    void SwitchList() {
+        if (_sessions is null) {
+            ShowList();
+            return;
+        }
+        IsSwitching = true;
+        // A read the server keeps refusing still shows the list, from what is already there.
+        _showListFallback.Disposable = Observable.FromAsync(ct => Task.Delay(ShowListFallbackAfter, _time, ct))
+            .ObserveOn(RxSchedulers.MainThreadScheduler).Subscribe(_ => ShowList());
+        _sessions.List(_project?.Id, Scope);
+    }
+
+    void ShowList() {
+        _showListFallback.Disposable = null;
+        if (_disposables.IsDisposed) return;
+        if (!Equals(_shownProject, _project)) {
+            ProjectShowing?.Invoke();
+            _shownProject = _project;
+            Refilter();
+            if (_nextRead is { } next && next.Project == _shownProject?.Id) AdoptRead(next.Project, next.Read);
+            else ApplyWorkItems();
+            _nextRead = null;
+            RaiseEmpty();
+        }
+        IsSwitching = false;
     }
 
     void AdoptRead(string project, RailWorkItems read) {
@@ -364,13 +397,47 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
             this.RaiseAndSetIfChanged(ref _projectOptions, value);
             this.RaisePropertyChanged(nameof(HasProjects));
             this.RaisePropertyChanged(nameof(HasRunningElsewhere));
+            RaiseProjectMenu();
         }
     }
 
     public bool HasProjects => _projectOptions.Count > 0;
 
+    const int ProjectsBeforeSearch = 8;
+    public bool OffersProjectSearch => _projectOptions.Count > ProjectsBeforeSearch;
+
+    string _projectSearch = "";
+    public string ProjectSearch {
+        get => _projectSearch;
+        set {
+            this.RaiseAndSetIfChanged(ref _projectSearch, value ?? "");
+            RaiseProjectMenu();
+        }
+    }
+
+    public IReadOnlyList<RailProjectOption> JoinedProjectOptions => [.. _projectOptions.Where(o => o.Project.Joined && IsSearched(o))];
+    public IReadOnlyList<RailProjectOption> OtherProjectOptions => [.. _projectOptions.Where(o => !o.Project.Joined && IsSearched(o))];
+    /// The heading over the others needs the viewer's own above it to mean anything.
+    public bool SplitsProjects => JoinedProjectOptions.Count > 0 && OtherProjectOptions.Count > 0;
+
+    /// Why the menu lists no project; null while it lists one, or before a read has said.
+    public string? ProjectMenuNote => _projects is null ? null
+        : _projects.Count == 0 ? "No projects on this server"
+        : _projectOptions.Any(IsSearched) ? null : "No projects match";
+
+    bool IsSearched(RailProjectOption option) =>
+        !OffersProjectSearch || option.Project.Name.Contains(_projectSearch.Trim(), StringComparison.OrdinalIgnoreCase);
+
+    void RaiseProjectMenu() {
+        this.RaisePropertyChanged(nameof(OffersProjectSearch));
+        this.RaisePropertyChanged(nameof(JoinedProjectOptions));
+        this.RaisePropertyChanged(nameof(OtherProjectOptions));
+        this.RaisePropertyChanged(nameof(SplitsProjects));
+        this.RaisePropertyChanged(nameof(ProjectMenuNote));
+    }
+
     /// A session is working in a project the rail is not showing.
-    public bool HasRunningElsewhere => _project is not null && _projectOptions.Any(o => o.HasRunning && !o.IsCurrent);
+    public bool HasRunningElsewhere => _project is not null && _projectOptions.Any(o => o.HasRunning && !o.IsCurrent && o.Project.Joined);
 
     // Rows whose status chip says Working, in any project.
     IReadOnlyList<AgentRow> _working = [];
@@ -384,16 +451,16 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
 
     public bool IsHarnessNarrowed => _hiddenHarnesses.Count > 0;
 
-    /// The trigger's word: All, the one harness shown, or how many are.
+    /// What the filter shows: every harness, the one, or how many.
     public string HarnessLabel {
         get {
             var shown = Harnesses.Count - _hiddenHarnesses.Count;
-            return shown == Harnesses.Count ? "All" : shown == 0 ? "None" : shown == 1 ? Harnesses.First(IsShown).Label
-                : shown.ToString(CultureInfo.InvariantCulture);
+            return shown == Harnesses.Count ? "All harnesses" : shown == 0 ? "No harnesses" : shown == 1 ? Harnesses.First(IsShown).Label
+                : $"{shown} harnesses";
         }
     }
 
-    /// The one harness shown, whose mark leads the trigger beside its name; null otherwise.
+    /// The one harness shown, whose mark goes beside its name; null otherwise.
     public string? HarnessMark =>
         Harnesses.Count - _hiddenHarnesses.Count == 1 ? Harnesses.First(IsShown).Vendor : null;
 
@@ -430,9 +497,8 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
         this.RaisePropertyChanged(nameof(HasHarnessMark));
         this.RaisePropertyChanged(nameof(HarnessTip));
         Refilter();
-        this.RaisePropertyChanged(nameof(FiltersDiffer));
-        this.RaisePropertyChanged(nameof(HasHidingFilters));
-        this.RaisePropertyChanged(nameof(EmptyText));
+        RaiseFilters();
+        RaiseEmpty();
         Persist();
     }
 
@@ -449,19 +515,43 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
     }
 
     /// True when any control differs from the defaults, or sessions are removed, however the panel is collapsed.
-    public bool FiltersDiffer {
+    public bool FiltersDiffer => CanResetFilters || HasRemoved;
+
+    /// True when Reset has something to put back; it leaves removed sessions removed.
+    public bool CanResetFilters {
         get {
             var defaults = RailPreferences.Default;
-            return _scope != defaults.Scope || _state != defaults.State || _grouping != defaults.Grouping
-                || _sort != defaults.Sort || _descending != defaults.Descending || HasRemoved || _hiddenHarnesses.Count > 0;
+            return IsScopeFiltered || _state != defaults.State || _grouping != defaults.Grouping
+                || _sort != defaults.Sort || _descending != defaults.Descending || _hiddenHarnesses.Count > 0;
         }
     }
 
-    /// True when a status or harness filter can hide sessions the scope holds. Team scope only adds some.
-    public bool HasHidingFilters => _state != RailState.All || IsHarnessNarrowed;
+    /// True when a filter changes which sessions are listed, rather than how.
+    public bool HasActiveFilters => IsScopeFiltered || HasHidingFilters;
+
+    void RaiseFilters() {
+        this.RaisePropertyChanged(nameof(FiltersDiffer));
+        this.RaisePropertyChanged(nameof(CanResetFilters));
+        this.RaisePropertyChanged(nameof(HasActiveFilters));
+        this.RaisePropertyChanged(nameof(HasHidingFilters));
+    }
+
+    /// True when a filter can hide sessions the list holds by default. Team scope only adds some.
+    public bool HasHidingFilters => _state != RailState.All || IsHarnessNarrowed || IsScopeFiltered && IsMine;
 
     /// What an empty rail says: whether there is nothing, or the filters hide it.
-    public string EmptyText => HasHidingFilters ? "No sessions match the filters" : "No sessions";
+    public string EmptyText => HasHidingFilters ? "No sessions match the filters"
+        : _shownProject is { Joined: false } project ? $"Nothing in {project.Name} is visible to you. You can ask to join it on the web."
+        : "No sessions";
+
+    /// The empty list of a project the viewer could still join links to where they can ask.
+    public bool OffersProjectOnWeb => !HasHidingFilters && OpenProjectOnWebCommand is not null && _shownProject is { Joined: false, Slug.Length: > 0 };
+    public ReactiveCommand<Unit, Unit>? OpenProjectOnWebCommand { get; }
+
+    void RaiseEmpty() {
+        this.RaisePropertyChanged(nameof(EmptyText));
+        this.RaisePropertyChanged(nameof(OffersProjectOnWeb));
+    }
 
     public ReactiveCommand<RailScope, Unit> SetScopeCommand { get; }
     public ReactiveCommand<RailState, Unit> SetStateCommand { get; }
@@ -486,12 +576,15 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
         }
     }
     public ReactiveCommand<Unit, Unit> ToggleAllHarnessesCommand { get; }
+    public ReactiveCommand<Unit, Unit> ShowAllHarnessesCommand { get; }
+    public ReactiveCommand<Unit, Unit> ClearScopeFilterCommand { get; }
+    public ReactiveCommand<Unit, Unit> ClearStateFilterCommand { get; }
     public ReactiveCommand<Unit, Unit> ClearHidingFiltersCommand { get; }
     public ReactiveCommand<Unit, Unit> ResetFiltersCommand { get; }
 
     public RailPreferences Preferences =>
-        new(Scope, State, Grouping, Sort, Descending, [.. _collapsed.Order(StringComparer.Ordinal)], Project,
-            [.. _removed.Order(StringComparer.Ordinal)], [.. _created],
+        new(_scope, State, Grouping, Sort, Descending, [.. _collapsed.Order(StringComparer.Ordinal)], Project,
+            [.. _removed.Order(StringComparer.Ordinal)], [.. _created], _unjoinedScope,
             _hiddenHarnesses.Count == 0 ? null
                 : [.. Harnesses.Where(h => !IsShown(h)).SelectMany(h => h.Vendors).Order(StringComparer.Ordinal)]);
 
@@ -499,6 +592,9 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
     public bool IsEmpty => _isEmpty.Value;
     readonly ObservableAsPropertyHelper<bool> _anyExpanded;
     public bool AnyExpanded => _anyExpanded.Value;
+    readonly ObservableAsPropertyHelper<bool> _canFoldSessions;
+    /// False for an empty list and for the one headerless group No grouping leaves.
+    public bool CanFoldSessions => _canFoldSessions.Value;
     readonly ObservableAsPropertyHelper<bool> _anyWorkItemExpanded;
     public bool AnyWorkItemExpanded => _anyWorkItemExpanded.Value;
 
@@ -557,12 +653,17 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
             Func<string, string, Task<bool>>? renameWorkItem = null,
             Func<string, string, Task<string?>>? createWorkItem = null,
             Action<string>? openWorkItem = null,
+            Action<string>? openProjectOnWeb = null,
             Func<string, string, string?, Task<string?>>? createProjectWorkItem = null,
             IObservable<SessionModelCatalog>? models = null,
             IRailSessionActions? sessionActions = null) {
         _directory = directory;
         _createWorkItem = createWorkItem;
         _createProjectWorkItem = createProjectWorkItem;
+        if (openProjectOnWeb is not null)
+            OpenProjectOnWebCommand = ReactiveCommand.Create(() => {
+                if (_shownProject?.Slug is { Length: > 0 } slug) openProjectOnWeb(slug);
+            }).DisposeWith(_disposables);
         _renameSession = renameSession;
         _renameWorkItem = renameWorkItem;
         _openWorkItem = openWorkItem;
@@ -593,13 +694,14 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
                 row => SessionIds.Canonical(row.SessionId) is not null, Remove),
         ];
         _disposables.Add(_marked);
-        _disposables.Add(_showProjectFallback);
+        _disposables.Add(_showListFallback);
         _sessions = sessions;
         _persist = persistPreferences;
         _time = time;
         var initial = preferences ?? RailPreferences.Default;
         IsScopeLocked = scopeLocked;
-        _scope = scopeLocked ? RailScope.Mine : initial.Scope;
+        _scope = initial.Scope;
+        _unjoinedScope = initial.UnjoinedScope;
         _state = initial.State;
         _grouping = Readable(initial.Grouping);
         _sort = initial.Sort;
@@ -617,8 +719,7 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
         _hiddenHarnesses = KnownHarnesses(initial.HiddenHarnesses);
         foreach (var option in Harnesses) option.Sync(IsShown(option));
         _today = LocalDay(_time.GetUtcNow());
-        sessions?.Scope = _scope;
-        sessions?.Project = _project?.Id;
+        sessions?.List(_project?.Id, Scope);
         SetScopeCommand = ReactiveCommand.Create<RailScope>(scope => Scope = scope).DisposeWith(_disposables);
         SetStateCommand = ReactiveCommand.Create<RailState>(state => State = state).DisposeWith(_disposables);
         SetGroupingCommand = ReactiveCommand.Create<RailGrouping>(grouping => Grouping = grouping).DisposeWith(_disposables);
@@ -631,6 +732,9 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
         CreateWorkItemCommand = ReactiveCommand.Create(() => { _ = CreateWorkItemAsync(); },
             this.WhenAnyValue(x => x.NewWorkItemTitle, title => !string.IsNullOrWhiteSpace(title))).DisposeWith(_disposables);
         ToggleAllHarnessesCommand = ReactiveCommand.Create(ToggleAllHarnesses).DisposeWith(_disposables);
+        ShowAllHarnessesCommand = ReactiveCommand.Create(() => SetAllHarnessesShown(true)).DisposeWith(_disposables);
+        ClearScopeFilterCommand = ReactiveCommand.Create(() => { Scope = DefaultScope; }).DisposeWith(_disposables);
+        ClearStateFilterCommand = ReactiveCommand.Create(() => { State = RailState.All; }).DisposeWith(_disposables);
         ClearHidingFiltersCommand = ReactiveCommand.Create(ClearHidingFilters).DisposeWith(_disposables);
         ResetFiltersCommand = ReactiveCommand.Create(ResetFilters).DisposeWith(_disposables);
         OpenPreviousSessionCommand = ReactiveCommand.Create(() => { OpenAdjacent(-1); }).DisposeWith(_disposables);
@@ -756,8 +860,8 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
             AdoptRead(project.Id, read);
         }).DisposeWith(_disposables);
 
-        sessions?.Snapshots.ObserveOn(RxSchedulers.MainThreadScheduler).Subscribe(snapshot => {
-            if (!_disposables.IsDisposed && !Equals(_shownProject, _project) && snapshot.ListedProject == _project?.Id) ShowProject();
+        sessions?.Settled.ObserveOn(RxSchedulers.MainThreadScheduler).Subscribe(listing => {
+            if (!_disposables.IsDisposed && IsSwitching && listing == new SessionListing(_project?.Id, Scope)) ShowList();
         }).DisposeWith(_disposables);
 
         WorkItemGroups = new ReadOnlyObservableCollection<RailGroupViewModel>(_workItemGroupsSource);
@@ -806,13 +910,21 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
             .SortAndBind(_workItemGroupsSource, _workItemComparer)
             .Subscribe()
             .DisposeWith(_disposables);
+        Changed(_workItemGroupsSource).Subscribe(_ => {
+            this.RaisePropertyChanged(nameof(ShowsWorkItems));
+            this.RaisePropertyChanged(nameof(ShowsViewAllWorkItems));
+        }).DisposeWith(_disposables);
         sessions?.ViewerIds.ObserveOn(RxSchedulers.MainThreadScheduler).Subscribe(ids => {
             if (_disposables.IsDisposed) return;
             _viewerIds = ids;
             ApplyWorkItems();
         }).DisposeWith(_disposables);
+        // What each harness would show here, hidden or not.
         directory.Rows.Connect()
-            .Filter(_stateChanges.Select(state => (Func<AgentRow, bool>)(row => StateMatches(state, row))))
+            .Filter(_stateFilter.Select(_ => {
+                var (state, listed) = (_state, RowFilter(_shownProject));
+                return (Func<AgentRow, bool>)(row => StateMatches(state, row) && listed(row));
+            }))
             .QueryWhenChanged(rows => rows.Items.CountBy(row => row.Vendor, StringComparer.OrdinalIgnoreCase)
                 .ToDictionary(StringComparer.OrdinalIgnoreCase))
             .ObserveOn(RxSchedulers.MainThreadScheduler)
@@ -828,6 +940,11 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
             .DisposeWith(_disposables);
         _anyExpanded = AnyExpandedIn(_sessionGroupsSource)
             .ToProperty(this, x => x.AnyExpanded, initialValue: _sessionGroupsSource.Any(group => group.IsExpanded))
+            .DisposeWith(_disposables);
+        _canFoldSessions = Changed(_sessionGroupsSource)
+            .Select(_ => _sessionGroupsSource.Any(group => group.ShowsHeader))
+            .DistinctUntilChanged()
+            .ToProperty(this, x => x.CanFoldSessions, initialValue: _sessionGroupsSource.Any(group => group.ShowsHeader))
             .DisposeWith(_disposables);
         _anyWorkItemExpanded = AnyExpandedIn(_workItemGroupsSource)
             .ToProperty(this, x => x.AnyWorkItemExpanded, initialValue: _workItemGroupsSource.Any(group => group.IsExpanded))
@@ -865,6 +982,7 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
         if (_disposables.IsDisposed) return;
         _applying = true;
         try {
+            if (IsMine) Scope = DefaultScope;
             State = RailState.All;
             SetHiddenHarnesses([]);
         } finally {
@@ -878,7 +996,7 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
         var defaults = RailPreferences.Default;
         _applying = true;
         try {
-            Scope = IsScopeLocked ? RailScope.Mine : defaults.Scope;
+            Scope = DefaultScope;
             State = defaults.State;
             Grouping = defaults.Grouping;
             Sort = defaults.Sort;
@@ -896,7 +1014,7 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
         if (_disposables.IsDisposed) return;
         _applying = true;
         try {
-            Scope = preferences.Scope;
+            ApplyScopes(preferences);
             State = preferences.State;
             Grouping = preferences.Grouping;
             Sort = preferences.Sort;
@@ -910,6 +1028,14 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
         } finally {
             _applying = false;
         }
+    }
+
+    void ApplyScopes(RailPreferences preferences) {
+        var was = Scope;
+        (_scope, _unjoinedScope) = (preferences.Scope, preferences.UnjoinedScope);
+        if (Scope == was) return;
+        RaiseScope();
+        SwitchList();
     }
 
     public void NotifySessionOpened(string agentId, AgentOrigin origin) {
@@ -1204,7 +1330,7 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
         ApplyWorkItems();
         this.RaisePropertyChanged(nameof(HasRemoved));
         this.RaisePropertyChanged(nameof(RestoreRemovedText));
-        this.RaisePropertyChanged(nameof(FiltersDiffer));
+        RaiseFilters();
         if (persist) Persist();
     }
 
@@ -1244,19 +1370,19 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
     void ApplyWorkItems() {
         IReadOnlyList<RailWorkItem> read = !OffersWorkItem || _readProject != _shownProject?.Id ? [] : _read;
         // Ahead of the work item map, or a removed item's sessions flash into the sessions section.
-        var hidden = read.Where(item => _removed.Contains(WorkItemKey(item.Id))).SelectMany(item => item.OwnedBy(_viewerIds).Sessions)
+        var hidden = read.Where(item => _removed.Contains(WorkItemKey(item.Id))).SelectMany(item => Listed(item).Sessions)
             .Select(session => session.SessionId).ToFrozenSet(StringComparer.Ordinal);
         if (!hidden.SetEquals(_hiddenByWorkItem)) {
             _hiddenByWorkItem = hidden;
             Refilter();
         }
         IReadOnlyList<RailWorkItem> listed = [.. read.Where(item => !_removed.Contains(WorkItemKey(item.Id)))
-            .Select(item => item.OwnedBy(_viewerIds)).Where(item => item.Sessions.Count > 0 || CreatedByViewer(item))
+            .Select(Listed).Where(item => item.Sessions.Count > 0 || CreatedByViewer(item) || _shownProject is { Joined: false })
             .OrderByDescending(item => item.LastActivityAt ?? item.CreatedAt)];
         _workItemsNotShown = listed.Count > WorkItemsShown;
         IReadOnlyList<RailWorkItem> items = [.. listed.Take(WorkItemsShown)
             .Select(item => _retitled.TryGetValue(item.Id, out var title) ? item with { Title = title } : item)];
-        // Only the viewer's own sessions sit under a work item; a teammate's stays among the sessions.
+        // In a joined project only the viewer's own sessions sit under a work item; a teammate's stays among the sessions.
         var workItemOf = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var item in items)
             foreach (var session in item.Sessions) workItemOf.TryAdd(session.SessionId, item.Id);
@@ -1279,6 +1405,8 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
         this.RaisePropertyChanged(nameof(ShowsWorkItems));
         this.RaisePropertyChanged(nameof(ShowsViewAllWorkItems));
     }
+
+    RailWorkItem Listed(RailWorkItem item) => _shownProject is { Joined: false } ? item : item.OwnedBy(_viewerIds);
 
     const int WorkItemsShown = 5;
 
@@ -1314,7 +1442,7 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
         project is null || _projects is null ? project : _projects.FirstOrDefault(p => p.Id == project.Id);
 
     static IReadOnlyList<RailProjectOption> Options(IReadOnlyList<RailProject>? projects, RailProject? current, IReadOnlyList<AgentRow> working) =>
-        projects is null ? [] : [.. projects.Select(p => new RailProjectOption(p, p.Id == current?.Id, working.Any(p.Holds)))];
+        projects is null ? [] : [.. projects.OrderByDescending(p => p.Joined).Select(p => new RailProjectOption(p, p.Id == current?.Id, working.Any(p.Holds)))];
 
     /// A row the workspace is on is always shown, whatever the filters say. A null harness set shows
     /// every vendor, one this build has never heard of included; a narrowed one shows only its own.

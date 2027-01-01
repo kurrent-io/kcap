@@ -36,6 +36,10 @@ public interface IServerSessionsService {
     /// The project whose ended sessions are paged, or null for every project. Live sessions are listed
     /// whatever the project. A server that does not know the filter pages every project's.
     string? Project { get; set; }
+    /// Picks the project and the scope together, so a change of both costs one read.
+    void List(string? project, RailScope scope);
+    /// A listing whose read has finished, well or not, or cannot go out because the lane is down. Nothing is replayed.
+    IObservable<SessionListing> Settled { get; }
     /// One listing page read on its own: nothing it returns reaches the caches.
     Task<ServerSessionsFetch> ReadPageAsync(ServerSessionsQuery query, CancellationToken ct);
     /// Re-reads the live listing and the whole ended prefix and replaces the caches with the result.

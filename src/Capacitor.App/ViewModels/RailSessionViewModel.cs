@@ -39,7 +39,20 @@ public sealed class RailSessionViewModel : ReactiveObject, IDisposable {
     string? _model;
     public string? Model { get => _model; private set => this.RaiseAndSetIfChanged(ref _model, value); }
     string _meta = "";
+    /// What sets the row apart beyond its title, age and status.
     public string Meta { get => _meta; private set => this.RaiseAndSetIfChanged(ref _meta, value); }
+    string _age = "";
+    /// The time the rail sorts by, at the title's end; empty where no time is known.
+    public string Age { get => _age; private set => this.RaiseAndSetIfChanged(ref _age, value); }
+    readonly ObservableAsPropertyHelper<string> _detail;
+    /// The second line: a status worth a word, then <see cref="Meta"/>. Working has none, its glyph moves, so a row
+    /// keeps its height as turns start and end.
+    public string Detail => _detail.Value;
+    readonly ObservableAsPropertyHelper<bool> _hasDetail;
+    public bool HasDetail => _hasDetail.Value;
+    readonly ObservableAsPropertyHelper<bool> _vendorLeads;
+    /// The vendor's mark takes the leading slot while no status glyph needs it; an active status glyph replaces it in place.
+    public bool VendorLeads => _vendorLeads.Value;
     public string Tooltip => MachineBadge is { Length: > 0 } machine
         ? $"{Status.Tip}\n\nMachine · remote daemon\n{machine}" : Status.Tip;
     /// The daemon name badge for a remote row; null for a local one.
@@ -204,6 +217,12 @@ public sealed class RailSessionViewModel : ReactiveObject, IDisposable {
             .Select(state => SessionStatusDots.ForRow(state.Row, state.Pending, state.Asked, state.Work, state.Model, state.WakeUp))
             .ToProperty(this, x => x.Status, initialValue: SessionStatusDots.ForRow(row, pending: false))
             .DisposeWith(_disposables);
+        var detail = this.WhenAnyValue(x => x.Status, x => x.Meta, DetailFor).DistinctUntilChanged().Replay(1).RefCount();
+        _detail = detail.ToProperty(this, x => x.Detail, initialValue: DetailFor(Status, Meta)).DisposeWith(_disposables);
+        _hasDetail = detail.Select(text => text.Length > 0)
+            .ToProperty(this, x => x.HasDetail, initialValue: Detail.Length > 0).DisposeWith(_disposables);
+        _vendorLeads = this.WhenAnyValue(x => x.Status, x => x.HasVendor, (status, known) => known && !status.HasGlyph)
+            .ToProperty(this, x => x.VendorLeads, initialValue: HasVendor && !Status.HasGlyph).DisposeWith(_disposables);
         var inFront = (frontSessionKey ?? selectedSessionKey).Select(key => key == selectionKey).StartWith(false);
         _isUnread = this.WhenAnyValue(x => x.Status).CombineLatest(inFront, (status, opened) => (status.Kind, opened))
             .Scan((Unread: unreadKeys?.Contains(Key) == true, Kind: Status.Kind), (last, next) => (NextUnread(last.Unread, last.Kind, next.Kind, next.opened), next.Kind))
@@ -302,6 +321,7 @@ public sealed class RailSessionViewModel : ReactiveObject, IDisposable {
         OwnerTooltip = row.OwnerName is { Length: > 0 } owner ? $"{owner}\nOwner" : "";
         RepoLabel = row.RepoGroupLabel;
         Meta = MetaFor(row);
+        Age = AgeFor(row);
         MachineBadge = row.MachineBadge;
         IsRemote = row.Origin == AgentOrigin.Remote;
 
@@ -316,25 +336,32 @@ public sealed class RailSessionViewModel : ReactiveObject, IDisposable {
 
     void RefreshMeta() => Meta = MetaFor(_row.Value);
 
-    string MetaFor(AgentRow row) {
+    static string DetailFor(AgentStatusPresentation status, string meta) =>
+        Join((status.HasGlyph && status.Kind != AgentStatusKind.Working) || status.IsRunningUnknownTurn ? status.Label : null, meta);
+
+    string AgeFor(AgentRow row) {
         var created = AsUtc(row.CreatedAt);
-        if (row.IsEndedSession && row.EndedAt is { } endedRaw)
-            return Join(Since(_sort == RailSort.Created ? created : AsUtc(row.LastActivityAt ?? endedRaw)), PlaceLabel);
-        var kind = row.Kind is "agent" or "session" or AgentActionService.AttachedKind ? null : row.Kind;
-        var borrowed = row.WorkLocation == WorkLocationText.Borrowed ? "borrowed" : null;
+        if (row is { IsEndedSession: true, EndedAt: { } ended })
+            return Since(_sort == RailSort.Created ? created : AsUtc(row.LastActivityAt ?? ended));
         // A registration time moves with every daemon reconnect, so it is not shown as the session's age.
         DateTime? started = row is { Origin: AgentOrigin.Remote, CreatedAtIsSessionStart: false } ? null : created;
         var shown = _sort != RailSort.Created && row.LastActivityAt is { } active ? AsUtc(active) : started;
-        var age = shown is { } at ? Since(at) : null;
+        return shown is { } at ? Since(at) : "";
+    }
+
+    string MetaFor(AgentRow row) {
+        if (row is { IsEndedSession: true, EndedAt: not null }) return PlaceLabel ?? "";
+        var kind = row.Kind is "agent" or "session" or AgentActionService.AttachedKind ? null : row.Kind;
+        var borrowed = row.WorkLocation == WorkLocationText.Borrowed ? "borrowed" : null;
         var live = SessionStatusDots.LiveSubagents(row.LiveSubagents, _work);
         var subagents = live > 0 ? $"{live} subagent{(live == 1 ? "" : "s")}" : null;
-        return Join(kind, borrowed, age, subagents, PlaceLabel);
+        return Join(kind, borrowed, subagents, PlaceLabel);
     }
 
     string? PlaceLabel => PartLabel is { } part ? part == RailWorkItem.NoPart ? null : part
         : ShowsRepo ? RepoLabel : null;
 
-    string Since(DateTime utc) => RelativeTime.Ago(new DateTimeOffset(utc), _time.GetUtcNow(), _time.LocalTimeZone);
+    string Since(DateTime utc) => RelativeTime.Compact(new DateTimeOffset(utc), _time.GetUtcNow(), _time.LocalTimeZone);
 
     /// A local stamp is converted rather than relabelled: relabelling shifts it by the UTC offset,
     /// enough to move an age across a day boundary.
@@ -344,7 +371,7 @@ public sealed class RailSessionViewModel : ReactiveObject, IDisposable {
     void RefreshAge() {
         var row = _row.Value;
         if (row.Origin == AgentOrigin.Pending) return;
-        Meta = MetaFor(row);
+        Age = AgeFor(row);
     }
 
     /// A daemon row still running, that the viewer may control, as the workspace's Stop requires.
