@@ -138,7 +138,7 @@ public sealed class RailGroupViewModel : ReactiveObject, IDisposable {
         var query = group.Connect().QueryWhenChanged().Replay(1).RefCount();
         var kept = query.CombineLatest(openSessionKey ?? selectedSessionKey, _workItem, (rows, open, item) => KeptOfWorkItem(rows.Items, item!, open))
             .Replay(1).RefCount();
-        _liveText = query.Select(all => all.Items.Count(row => !IsEnded(row))).DistinctUntilChanged()
+        _liveText = query.Select(all => all.Items.Count(IsLive)).DistinctUntilChanged()
             .CombineLatest(this.WhenAnyValue(x => x.IsExpanded), (live, expanded) => live > 0 && !expanded ? $"{live} live" : null)
             .ToProperty(this, x => x.LiveText, initialValue: null)
             .DisposeWith(_disposables);
@@ -216,6 +216,8 @@ public sealed class RailGroupViewModel : ReactiveObject, IDisposable {
     }
 
     static bool IsEnded(AgentRow row) => row.IsEndedSession || row is { Origin: AgentOrigin.Local, Status: "Completed" };
+
+    static bool IsLive(AgentRow row) => !IsEnded(row) && row is not { Origin: AgentOrigin.Local, Status: "Failed" };
 
     static int HiddenSessionCount(IReadOnlyDictionary<string, AgentRow> kept, RailWorkItem item) {
         var shown = kept.Values.Select(row => row.SessionId).ToHashSet(StringComparer.Ordinal);

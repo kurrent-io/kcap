@@ -633,8 +633,8 @@ public sealed class ServerSessionsService : IServerSessionsService, IDisposable 
                         if (snapshot is not null) Publish(snapshot, pages, readSeq, titleSeq);
                         _current.OnNext(snapshot is { EndedPartial: false });
                         _answered.OnNext(true);
-                        // A refused read goes again once its hold lapses, so it has answered nothing yet.
-                        if (refused is null) _settled.OnNext(new(project, scope));
+                        // A refused read goes again once its hold lapses, and a live-only read with a full read queued has not answered for the latest listing yet.
+                        if (refused is null && !_fullRequested) _settled.OnNext(new(project, scope));
                     }
                     if (unauthorized) notifyUnauthorized = true;
                 }

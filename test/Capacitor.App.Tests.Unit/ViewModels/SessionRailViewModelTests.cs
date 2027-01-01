@@ -82,7 +82,7 @@ public class SessionRailViewModelTests {
 
     [Test]
     public async Task Every_listed_project_maps_with_whether_the_viewer_is_in_it() {
-        var mapped = Capacitor.App.Services.ServerProjectsHttp.Map([
+        var mapped = ServerProjectsHttp.Map([
             new() { ProjectId = "1", Name = "Own", ViewerMembership = "owner", Slug = "own" },
             new() { ProjectId = "2", Name = "In", ViewerMembership = "member" },
             new() { ProjectId = "3", Name = "Out", ViewerMembership = "none", Slug = "out" }]);
@@ -161,12 +161,12 @@ public class SessionRailViewModelTests {
 
             rail.Project = Joined;
             await Assert.That(rail.IsSwitching).IsTrue();
-            sessions.EndedCache.Clear();
+            sessions.Settle();
             await Assert.That(rail.IsSwitching).IsFalse();
 
             rail.Scope = RailScope.Team;
             await Assert.That(rail.IsSwitching).IsTrue();
-            sessions.EndedCache.Clear();
+            sessions.Settle();
             await Assert.That(rail.IsSwitching).IsFalse();
 
             projects.OnNext([Joined with { Name = "Renamed" }, Unjoined]);
@@ -196,7 +196,7 @@ public class SessionRailViewModelTests {
         });
     }
 
-    /// A teammate's work item is listed in a project the viewer has not joined, and not in one they have.
+    /// A teammate's work item is listed in a project the viewer has not joined under Team scope, and hidden under Mine.
     [Test]
     [NotInParallel("AvaloniaSession")]
     [Arguments(true, 0)]
@@ -209,6 +209,72 @@ public class SessionRailViewModelTests {
                 readWorkItems: (_, _) => Task.FromResult<RailWorkItems?>(new(true,
                     [new("w", "Theirs", 0, 0, new Dictionary<string, string>(), [], CreatedBy: "them")])));
             await Assert.That(rail.WorkItemGroups.Count).IsEqualTo(listed);
+        });
+    }
+
+    /// Switching an unjoined project to Mine hides teammates' sessions under work items and restores them on Team.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task Mine_scope_in_an_unjoined_project_hides_teammates_work_item_sessions() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            using var directory = new FakeAgentDirectory();
+            using var sessions = new FakeServerSessionsService();
+            sessions.ViewerIdsSubject.OnNext(new HashSet<string> { "me" });
+            var theirs = AgentRow.FromLocal(Dto("s1", "/z") with { SessionId = "s1" }, new RepoIdentity("repo:acme/z", "z")) with { RepoHash = "hz" };
+            directory.Rows.AddOrUpdate(theirs);
+            var wi = new RailWorkItem("w", "Theirs", 0, 0,
+                new Dictionary<string, string> { ["s1"] = RailWorkItem.NoPart },
+                [new WorkItemSessionDto { SessionId = "s1", Owner = new RepoSessionOwnerDto { UserId = "them" }, LastActivityAt = DateTimeOffset.UtcNow }],
+                CreatedBy: "them");
+            using var rail = new SessionRailViewModel(directory, _ => { }, _ => { }, TimeProvider.System, sessions: sessions,
+                preferences: RailPreferences.Default with { Project = Unjoined },
+                projects: Observable.Return<IReadOnlyList<RailProject>?>([Joined, Unjoined]),
+                readWorkItems: (_, _) => Task.FromResult<RailWorkItems?>(new(true, [wi])));
+
+            await Assert.That(rail.Scope).IsEqualTo(RailScope.Team);
+            await Assert.That(rail.WorkItemGroups.Count).IsEqualTo(1);
+            await Assert.That(rail.WorkItemGroups[0].Sessions.Count).IsEqualTo(1);
+
+            rail.Scope = RailScope.Mine;
+            sessions.Settle();
+            await Assert.That(rail.WorkItemGroups).IsEmpty();
+
+            rail.Scope = RailScope.Team;
+            sessions.Settle();
+            await Assert.That(rail.WorkItemGroups.Count).IsEqualTo(1);
+            await Assert.That(rail.WorkItemGroups[0].Sessions.Count).IsEqualTo(1);
+        });
+    }
+
+    /// A headerless group has no disclosure header, so a stale collapsed entry cannot hide its sessions.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task Headerless_group_stays_expanded_even_when_preferences_mark_it_collapsed() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            using var directory = new FakeAgentDirectory();
+            directory.Rows.AddOrUpdate(AgentRow.FromLocal(Dto("a1", "/repo"), new RepoIdentity("repo:acme/repo", "repo")));
+            using var rail = new SessionRailViewModel(directory, _ => { }, _ => { }, TimeProvider.System,
+                preferences: RailPreferences.Default with { Grouping = RailGrouping.None, Collapsed = ["all"] });
+
+            await Assert.That(rail.SessionGroups.Single().IsExpanded).IsTrue();
+            await Assert.That(rail.CanFoldSessions).IsFalse();
+        });
+    }
+
+    /// A local Failed agent has exited and must not count as live on a collapsed group header.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task Collapsed_group_excludes_failed_local_agents_from_live_count() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            using var directory = new FakeAgentDirectory();
+            directory.Rows.AddOrUpdate([
+                AgentRow.FromLocal(Dto("f1", "/repo") with { Status = "Failed" }, new RepoIdentity("repo:acme/repo", "repo")),
+                AgentRow.FromLocal(Dto("r1", "/repo") with { Status = "Running" }, new RepoIdentity("repo:acme/repo", "repo")),
+            ]);
+            using var rail = new SessionRailViewModel(directory, _ => { }, _ => { }, TimeProvider.System,
+                preferences: RailPreferences.Default with { Collapsed = ["repo:acme/repo"] });
+
+            await Assert.That(rail.SessionGroups.Single().LiveText).IsEqualTo("1 live");
         });
     }
 

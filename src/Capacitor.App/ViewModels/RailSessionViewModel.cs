@@ -41,9 +41,8 @@ public sealed class RailSessionViewModel : ReactiveObject, IDisposable {
     string _meta = "";
     /// What sets the row apart beyond its title, age and status.
     public string Meta { get => _meta; private set => this.RaiseAndSetIfChanged(ref _meta, value); }
-    string _age = "";
     /// The time the rail sorts by, at the title's end; empty where no time is known.
-    public string Age { get => _age; private set => this.RaiseAndSetIfChanged(ref _age, value); }
+    public string Age { get; private set => this.RaiseAndSetIfChanged(ref field, value); } = "";
     readonly ObservableAsPropertyHelper<string> _detail;
     /// The second line: a status worth a word, then <see cref="Meta"/>. Working has none, its glyph moves, so a row
     /// keeps its height as turns start and end.

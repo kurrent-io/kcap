@@ -19,6 +19,7 @@ public sealed class FakeServerSessionsService : IServerSessionsService, IDisposa
     public BehaviorSubject<bool> CurrentSubject { get; } = new(true);
     public BehaviorSubject<bool> AnsweredSubject { get; } = new(true);
     readonly BehaviorSubject<RailScope> _scope = new(RailScope.Mine);
+    readonly Subject<SessionListing> _settled = new();
     public BehaviorSubject<RepoSessionDto?> PinnedSubject { get; } = new(null);
     public BehaviorSubject<string?> PinnedIdSubject { get; } = new(null);
     public BehaviorSubject<SessionIdentity> IdentitySubject { get; } = new(new(0, 1, true));
@@ -106,8 +107,9 @@ public sealed class FakeServerSessionsService : IServerSessionsService, IDisposa
     public IObservable<RailScope> ScopeChanges => _scope;
     public string? Project { get; set; }
     public void List(string? project, RailScope scope) => (Project, Scope) = (project, scope);
-    /// Every cache edit answers for what is listed at the time.
-    public IObservable<SessionListing> Settled => Snapshots.Select(_ => new SessionListing(Project, Scope));
+    /// Non-replaying settlement stream; call <see cref="Settle"/> when a test finishes loading the current listing.
+    public IObservable<SessionListing> Settled => _settled;
+    public void Settle() => _settled.OnNext(new SessionListing(Project, Scope));
 
     public Task<ServerSessionsFetch> ReadPageAsync(ServerSessionsQuery query, CancellationToken ct) {
         PageCalls.Add(query);
@@ -116,6 +118,7 @@ public sealed class FakeServerSessionsService : IServerSessionsService, IDisposa
     public Task ReconcileAsync() { ReconcileCalls++; return Task.CompletedTask; }
 
     public void Dispose() {
+        _settled.Dispose();
         LiveCache.Dispose();
         MineLiveCache.Dispose();
         EndedCache.Dispose();

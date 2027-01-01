@@ -782,7 +782,7 @@
                                         </ToolTip.Tip>
                                         <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto" RowSpacing="1">
                                             <!-- Fixed left-side marks: status replaces the vendor glyph while active, followed by owner/machine/wake-up so they align across rows regardless of age width. -->
-                                            <StackPanel Orientation="Horizontal" Height="20" VerticalAlignment="Top" Spacing="5" Margin="0,0,6,0">
+                                            <StackPanel x:Name="RowLeading" Orientation="Horizontal" Height="20" VerticalAlignment="Top" Spacing="5" Margin="0,0,6,0">
                                                 <Panel Width="14" Height="20">
                                                     <Panel IsVisible="{Binding !VendorLeads}">
                                                         <views:SessionStatusSlot Height="20" DataContext="{Binding Status}" />
@@ -812,7 +812,7 @@
                                                     <views:AppIcon Kind="Bell" Size="12" Foreground="{StaticResource KcapMutedBrush}" />
                                                 </Border>
                                             </StackPanel>
-                                            <Grid Grid.Column="1" ColumnDefinitions="*,Auto,Auto">
+                                            <Grid Grid.Row="0" Grid.Column="1" ColumnDefinitions="*,Auto,Auto">
                                                 <TextBlock Text="{Binding Primary}" FontSize="{StaticResource KcapFontSizeBody}" Classes="rowTitle"
                                                            Classes.renaming="{Binding TitleEditor, Converter={x:Static ObjectConverters.IsNotNull}}"
                                                            TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
@@ -834,16 +834,19 @@
                                             </views:RailStatusLinePanel>
                                         </Grid>
                                     </Button>
-                                    <views:RailPullRequestStrip x:Name="SessionPullRequests" Classes.inline="{Binding !HasDetail}" Inline="{Binding !HasDetail}"
+                                    <views:RailPullRequestStrip x:Name="SessionPullRequests" Grid.Column="0" Classes.inline="{Binding !HasDetail}" Inline="{Binding !HasDetail}"
                                                                 Room="{Binding #PullRequestSlot.Bounds.Width}" IsVisible="{Binding HasPullRequest}" />
                                     <!-- Holds a one-line row's PRs clear of what ends its title line. -->
                                     <Panel Grid.Column="1" IsHitTestVisible="False" Margin="0,0,8,0" IsVisible="{Binding !HasDetail}">
                                         <Border Width="{Binding #RowTrailing.Bounds.Width}" Margin="8,0,0,0" />
                                     </Panel>
-                                    <views:InlineRenameBox x:Name="RailSessionRename" Grid.ColumnSpan="2" Classes="railRename" Margin="26,4,8,0" VerticalAlignment="Top"
-                                                           DataContext="{Binding TitleEditor}" Text="{Binding Draft}" IsReadOnly="{Binding IsSaving}"
-                                                           MaxLength="120" AutomationProperties.Name="{Binding InputName}"
-                                                           IsVisible="{Binding $self.DataContext, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                                    <Grid Grid.Column="0" Grid.ColumnSpan="2" ColumnDefinitions="Auto,*" Margin="6,4,8,0" VerticalAlignment="Top"
+                                          IsVisible="{Binding TitleEditor, Converter={x:Static ObjectConverters.IsNotNull}}">
+                                        <Border Width="{Binding #RowLeading.Bounds.Width}" Margin="0,0,6,0" IsHitTestVisible="False" />
+                                        <views:InlineRenameBox x:Name="RailSessionRename" Grid.Column="1" Classes="railRename"
+                                                               DataContext="{Binding TitleEditor}" Text="{Binding Draft}" IsReadOnly="{Binding IsSaving}"
+                                                               MaxLength="120" AutomationProperties.Name="{Binding InputName}" />
+                                    </Grid>
                                     </Grid>
                                 </Border>
                             </DataTemplate>
@@ -1147,7 +1150,7 @@
                                     <views:AppIcon Kind="ArrowRight" Size="12" Classes="railSectionLinkChevron" VerticalAlignment="Center" />
                                 </StackPanel>
                             </Button>
-                            <TextBlock x:Name="RailWorkItemsHeading" Text="Work items" Classes="railSectionTitle" IsVisible="{Binding !OffersPages}" />
+                            <TextBlock x:Name="RailWorkItemsHeading" Grid.Column="0" Text="Work items" Classes="railSectionTitle" IsVisible="{Binding !OffersPages}" />
                             <Button x:Name="RailNewWorkItemButton" Grid.Column="2" Classes="kcapGhost railSectionAction"
                                     DataContext="{Binding Rail}" x:DataType="vm:SessionRailViewModel"
                                     IsVisible="{Binding OffersCreateWorkItem, FallbackValue=False}"
@@ -1202,7 +1205,7 @@
                                 <views:AppIcon Kind="ArrowRight" Size="12" Classes="railSectionLinkChevron" VerticalAlignment="Center" />
                             </StackPanel>
                         </Button>
-                        <TextBlock x:Name="RailSessionsHeading" Text="Sessions" Classes="railSectionTitle" IsVisible="{Binding !OffersPages}" />
+                        <TextBlock x:Name="RailSessionsHeading" Grid.Column="0" Text="Sessions" Classes="railSectionTitle" IsVisible="{Binding !OffersPages}" />
                         <Panel Grid.Column="2" IsVisible="{Binding Rail, Converter={x:Static ObjectConverters.IsNotNull}}">
                             <Button x:Name="RailFilterButton" Classes="kcapGhost railSectionAction"
                                     DataContext="{Binding Rail}" x:DataType="vm:SessionRailViewModel"
