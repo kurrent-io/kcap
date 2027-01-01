@@ -1,4 +1,8 @@
+using System.Runtime.InteropServices;
 using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Headless;
+using Avalonia.Media;
 using Capacitor.App.Views;
 using SkiaSharp;
 
@@ -114,71 +118,6 @@ public class BackdropBlurTests {
         await Assert.That(Math.Abs(afterCaretRedraw.Red - baseline.Red)).IsLessThanOrEqualTo(2);
     }
 
-    /// The header glass sits flush with the island's top edge; the desk above it must not haze into the glass.
-    [Test]
-    [Arguments(true, 1.0f)]
-    [Arguments(true, 2.0f)]
-    [Arguments(false, 1.0f)]
-    [Arguments(false, 2.0f)]
-    public async Task Edge_glass_does_not_pull_in_what_lies_beyond_its_bounds(bool top, float scale) {
-        using var surface = SKSurface.Create(new SKImageInfo(600, 400, SKColorType.Bgra8888, SKAlphaType.Premul));
-        var canvas = surface.Canvas;
-        var desk = new SKColor(0x70, 0x6C, 0x7A, 0xFF);
-        var tint = new SKColor(0xFF, 0xFF, 0xFF, 163);
-        var edgeRect = new SKRect(0, 0, 200, 80);
-
-        canvas.Clear(desk);
-        canvas.Save();
-        canvas.Scale(scale);
-        canvas.Translate(10f, 50f);
-        using (var island = new SKPaint()) {
-            island.Color = SKColors.White;
-            canvas.DrawRect(edgeRect, island);
-        }
-        BackdropBlur.RenderEdge(canvas, edgeRect, tint, top, gpu: true);
-        canvas.Restore();
-
-        var nearEdgeY = (int)MathF.Round((50f + (top ? 2f : 78f)) * scale);
-        var pixel = ReadPixel(surface, (int)MathF.Round(110f * scale), nearEdgeY);
-        await Assert.That((int)pixel.Red).IsGreaterThanOrEqualTo(253);
-    }
-
-    /// A pulsing mark repaints a small patch. Blurring only that patch gives different glass from blurring
-    /// the whole bar, so the patch shows as a box; repainting the whole bar gives the same glass back.
-    [Test]
-    [Arguments(false)]
-    [Arguments(true)]
-    public async Task Repainting_a_patch_of_header_glass_differs_from_the_glass_around_it_and_a_full_repaint_does_not(bool dark) {
-        using var surface = SKSurface.Create(new SKImageInfo(800, 200, SKColorType.Bgra8888, SKAlphaType.Premul));
-        var canvas = surface.Canvas;
-        canvas.Scale(2);
-        var header = new SKRect(0, 0, 400, 100);
-        var paper = dark ? new SKColor(0x20, 0x21, 0x23) : SKColors.White;
-        var ink = dark ? new SKColor(0xE2, 0xE2, 0xE0) : new SKColor(0x13, 0x13, 0x16);
-        var tint = paper.WithAlpha(dark ? (byte)214 : (byte)163);
-
-        void Paint(SKRect dirty) {
-            canvas.Save();
-            canvas.ClipRect(dirty);
-            canvas.Clear(paper);
-            using var text = new SKPaint();
-            text.Color = ink;
-            for (var y = 6; y < 100; y += 24) canvas.DrawRect(new SKRect(20, y, 200, y + 12), text);
-            BackdropBlur.RenderEdge(canvas, header, tint, top: true, gpu: true);
-            canvas.Restore();
-        }
-
-        Paint(header);
-        var settled = ReadPixel(surface, 60, 64);
-        Paint(new SKRect(24, 30, 36, 42));
-        var patched = ReadPixel(surface, 60, 64);
-        Paint(header);
-        var repainted = ReadPixel(surface, 60, 64);
-
-        await Assert.That(Math.Abs(patched.Red - settled.Red)).IsGreaterThan(4);
-        await Assert.That(repainted).IsEqualTo(settled);
-    }
-
     [Test]
     public async Task Full_redraw_blurs_backdrop_across_card() {
         using var surface = SKSurface.Create(new SKImageInfo(300, 160, SKColorType.Bgra8888, SKAlphaType.Premul));
@@ -207,4 +146,34 @@ public class BackdropBlurTests {
         await Assert.That((int)farLeft.Red).IsLessThan(nearSplitRight.Red);
         await Assert.That((int)nearSplitRight.Red).IsLessThan(farRight.Red);
     }
+
+    /// Text scrolled under a bar must not show through as grey where the bar's own text sits, and must be clear of
+    /// the bar by its far edge.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    [Arguments(BackdropBlurKind.TopEdge)]
+    [Arguments(BackdropBlurKind.BottomEdge)]
+    public Task A_bar_hides_what_scrolls_under_it_and_fades_out_at_its_far_edge(BackdropBlurKind kind) => AvaloniaSession.RunOnUiAsync(async () => {
+        using var appearance = new AppearanceScope();
+        appearance.Apply(DesktopTheme.Light, DesktopLookAndFeel.Modern);
+        var window = new Window {
+            Width = 200, Height = 100,
+            Content = new Panel { Background = Brushes.Black, Children = { new BackdropBlur { Kind = kind } } },
+        };
+        try {
+            window.Show();
+            AppearanceScope.Pump(window);
+            using var frame = window.CaptureRenderedFrame()!;
+            using var locked = frame.Lock();
+            int Red(double along) {
+                var y = (int)(locked.Size.Height * (kind == BackdropBlurKind.TopEdge ? along : 1 - along));
+                // The pane is white and the text black, so every channel reads the same whatever the byte order.
+                return Marshal.ReadByte(locked.Address, y * locked.RowBytes + locked.Size.Width / 2 * 4);
+            }
+
+            await Assert.That(Red(0.02)).IsGreaterThanOrEqualTo(240);
+            await Assert.That(Red(0.4)).IsGreaterThanOrEqualTo(215);
+            await Assert.That(Red(0.98)).IsLessThan(20);
+        } finally { window.Close(); }
+    });
 }

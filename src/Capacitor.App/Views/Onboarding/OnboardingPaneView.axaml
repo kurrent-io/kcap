@@ -224,8 +224,7 @@
                         <!-- Scrolling hands the step heading to this top strip inside the island over a progressive
                              backdrop blur, or an opaque rule under reduced transparency / higher contrast. -->
                         <Panel VerticalAlignment="Top" Height="40" ZIndex="4" IsHitTestVisible="False">
-                            <app:BackdropBlur x:Name="TitleBarBlur" Kind="TopEdge" Margin="0,0,0,-24"
-                                              TintOpacity="0.64" Opacity="0" IsHitTestVisible="False" />
+                            <app:BackdropBlur x:Name="TitleBarBlur" Kind="TopEdge" Margin="0,0,0,-24" Opacity="0" IsHitTestVisible="False" />
                             <Border x:Name="TitleBar" Classes="onboardingTitleBar" IsHitTestVisible="False">
                                 <Panel>
                                     <TextBlock x:Name="CompactStepTitle" Text="{Binding Current.Title}" Margin="96,0"

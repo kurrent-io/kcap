@@ -6,7 +6,7 @@
              x:DataType="vm:SubagentPaneViewModel">
     <Grid RowDefinitions="Auto,*">
         <Panel x:Name="HeaderOverlay" Grid.Row="0" ZIndex="5">
-            <views:BackdropBlur Kind="TopEdge" Margin="0,0,0,-24" TintOpacity="0.72" />
+            <views:BackdropBlur Kind="TopEdge" Margin="0,0,0,-24" />
             <Border x:Name="SessionHeader" Classes="subagentHeader" Padding="14,8">
                 <Grid ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="8">
                     <Button x:Name="BackToSessionButton" Classes="kcapGhost" Command="{Binding BackCommand}" Padding="6,4"
