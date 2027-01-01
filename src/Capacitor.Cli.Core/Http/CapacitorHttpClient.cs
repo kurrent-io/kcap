@@ -49,7 +49,9 @@ internal sealed class CapacitorHttpClient(
         var state = await credentials.ResolveAsync(ct);
 
         return new AuthAttempt(
-            factory.CreateClient(lane), state.Status, state.Problem, state.Resolution?.IssuedServerUrl);
+            factory.CreateClient(lane), state.Status, state.Problem, state.Resolution?.IssuedServerUrl) {
+            RefreshUnanswered = state.RefreshUnanswered,
+        };
     }
 
     // Resolves nothing: the hint is the only reason ForCommandAsync does, and the handler applies

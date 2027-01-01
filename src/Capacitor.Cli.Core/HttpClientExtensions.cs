@@ -91,6 +91,15 @@ public static class HttpClientExtensions {
     /// </summary>
     internal static readonly TimeSpan PerAttemptTimeout = TimeSpan.FromSeconds(60);
 
+    static readonly HttpRequestOptionsKey<bool> RefreshUnanswered = new("kcap.refresh-unanswered");
+
+    internal static void MarkRefreshUnanswered(this HttpResponseMessage response, HttpRequestMessage request) =>
+        (response.RequestMessage ??= request).Options.Set(RefreshUnanswered, true);
+
+    /// <summary>Whether this is a 401 that renewing the sign-in could not settle, because the refresh got no answer.</summary>
+    public static bool IsRefreshUnanswered(this HttpResponseMessage response) =>
+        response.RequestMessage?.Options.TryGetValue(RefreshUnanswered, out var unanswered) == true && unanswered;
+
     /// <summary>A caller's guard on a request: a handler about to send it again within one attempt, as
     /// <c>UnauthorizedRecoveryHandler</c> does after a 401 and <c>LocalDestinationHandler</c> does for a redirect hop,
     /// sends it only when this says so.</summary>

@@ -53,7 +53,11 @@ public sealed record TokenResolution(
     StoredTokens? Tokens,
     AuthStatus    Status,
     string?       IssuedServerUrl,
-    string        ProfileName);
+    string        ProfileName) {
+    /// <summary>The token expired and its refresh got no answer, or a peer held the lock throughout: the sign-in may
+    /// still be good, so a caller that can wait retries instead of asking for a login.</summary>
+    public bool RefreshUnanswered { get; init; }
+}
 
 // Outcome of a proactive-refresh tick (<see cref="TokenStore.RefreshIfExpiringAsync"/>).
 // NotDue = no-op (no tokens, the None provider, or the token still comfortably valid);
@@ -441,10 +445,11 @@ public sealed class TokenStore(
         // Pinned to the profile resolved above: re-resolving here would let a concurrent
         // `kcap use` switch profiles mid-call and return another profile's token while
         // TokenResolution.ProfileName still names the first one.
-        var valid = await GetValidTokensForProfileAsync(profile, ct);
+        var unanswered = false;
+        var valid      = await GetValidTokensForProfileAsync(profile, () => unanswered = true, ct);
 
         if (valid is null) {
-            return new(null, AuthStatus.Expired, snapshot.ServerUrl, profile);
+            return new(null, AuthStatus.Expired, snapshot.ServerUrl, profile) { RefreshUnanswered = unanswered };
         }
 
         // Re-check: the load/refresh above re-reads storage, so a concurrent login or profile
@@ -474,9 +479,13 @@ public sealed class TokenStore(
     /// attempt, and the callers retry at most once either way. A DIFFERENT token that has expired
     /// is withheld, since rotation already declined to adopt it and the server can only refuse it.
     /// </summary>
-    public async Task<StoredTokens?> RecoverForServerAsync(
-            string profile, string targetBaseUrl, string rejectedAccessToken, CancellationToken ct = default) {
-        var rotated = await ForceRefreshForProfileAsync(profile, rejectedAccessToken, targetBaseUrl, ct);
+    public Task<StoredTokens?> RecoverForServerAsync(
+            string profile, string targetBaseUrl, string rejectedAccessToken, CancellationToken ct = default) =>
+        RecoverForServerAsync(profile, targetBaseUrl, rejectedAccessToken, onUnanswered: null, ct);
+
+    internal async Task<StoredTokens?> RecoverForServerAsync(
+            string profile, string targetBaseUrl, string rejectedAccessToken, Action? onUnanswered, CancellationToken ct) {
+        var rotated = await ForceRefreshForProfileAsync(profile, rejectedAccessToken, targetBaseUrl, onUnanswered, ct);
 
         if (rotated is not null) return rotated;
 
@@ -498,7 +507,10 @@ public sealed class TokenStore(
 
     // Load-and-refresh for ONE profile, named by the caller. Everything that refreshes goes
     // through here, so a single call can't straddle a concurrent profile switch.
-    public async Task<StoredTokens?> GetValidTokensForProfileAsync(string profile, CancellationToken ct = default) {
+    public Task<StoredTokens?> GetValidTokensForProfileAsync(string profile, CancellationToken ct = default) =>
+        GetValidTokensForProfileAsync(profile, onUnanswered: null, ct);
+
+    async Task<StoredTokens?> GetValidTokensForProfileAsync(string profile, Action? onUnanswered, CancellationToken ct) {
         var tokens = await LoadWithLegacyFallbackAsync(profile, ct);
 
         if (tokens is null) {
@@ -515,13 +527,16 @@ public sealed class TokenStore(
         // refresh token would invalidate the session.
         if (tokens is { Provider: "workos", RefreshToken: not null, ClientId: not null }) {
             return await RefreshWithCrossProcessLockAsync(
-                profile, tokens, t => RefreshWorkOSAsync(profile, t, CancellationToken.None), cancellationToken: ct);
+                profile, tokens,
+                t => RefreshWorkOSAsync(profile, t, CancellationToken.None, Unanswered(onUnanswered)),
+                onLockContended: onUnanswered, cancellationToken: ct);
         }
 
         // GitHub: refresh via server's /auth/refresh endpoint
         if (tokens.Provider is "GitHubApp") {
             return await RefreshWithCrossProcessLockAsync(
-                profile, tokens, t => RefreshGitHubAsync(profile, t, ct), cancellationToken: ct);
+                profile, tokens, t => RefreshGitHubAsync(profile, t, ct, onUnanswered),
+                onLockContended: onUnanswered, cancellationToken: ct);
         }
 
         return null;
@@ -546,13 +561,13 @@ public sealed class TokenStore(
     /// </param>
     public Task<StoredTokens?> ForceRefreshAsync(
             string profile, string rejectedAccessToken, string? expectedServerUrl = null, CancellationToken ct = default) =>
-        ForceRefreshForProfileAsync(profile, rejectedAccessToken, expectedServerUrl, ct);
+        ForceRefreshForProfileAsync(profile, rejectedAccessToken, expectedServerUrl, onUnanswered: null, ct);
 
     // Forced rotation for ONE profile, resolved by the caller — so a recovery that rotates and
     // then falls back to a raw read cannot straddle a concurrent `kcap use` and return a
     // different profile's token than the one it just tried to rotate.
     async Task<StoredTokens?> ForceRefreshForProfileAsync(
-            string profile, string rejectedAccessToken, string? expectedServerUrl, CancellationToken ct) {
+            string profile, string rejectedAccessToken, string? expectedServerUrl, Action? onUnanswered, CancellationToken ct) {
         var tokens = await LoadWithLegacyFallbackAsync(profile, ct);
         if (tokens?.Provider is not (AuthProvider.WorkOS or AuthProvider.GitHubApp)) return null;
 
@@ -566,8 +581,9 @@ public sealed class TokenStore(
                 return Task.FromResult<StoredTokens?>(null);
 
             return latest switch {
-                { Provider: AuthProvider.WorkOS, RefreshToken: not null, ClientId: not null } => RefreshWorkOSAsync(profile, latest, ct),
-                { Provider: AuthProvider.GitHubApp } => RefreshGitHubAsync(profile, latest, ct),
+                { Provider: AuthProvider.WorkOS, RefreshToken: not null, ClientId: not null } =>
+                    RefreshWorkOSAsync(profile, latest, ct, Unanswered(onUnanswered)),
+                { Provider: AuthProvider.GitHubApp } => RefreshGitHubAsync(profile, latest, ct, onUnanswered),
                 _ => Task.FromResult<StoredTokens?>(null)
             };
         }
@@ -578,6 +594,7 @@ public sealed class TokenStore(
             Refresh,
             needsRefresh: t => string.Equals(t.AccessToken, rejectedAccessToken, StringComparison.Ordinal)
                                || t.IsExpiredAt(time.GetUtcNow()),
+            onLockContended: onUnanswered,
             cancellationToken: ct);
 
         if (refreshed is null || expectedServerUrl is null) return refreshed;
@@ -688,8 +705,8 @@ public sealed class TokenStore(
     // Profile-scoped cross-process lock. Acquire it, re-read the token under it (a peer
     // may have just rotated it), refresh only if it is still due per `needsRefresh`, persist,
     // release. If the lock can't be acquired within the deadline, fall back to whatever a peer
-    // persisted; `onLockContended` (proactive path only) is invoked when we give up still-due so
-    // the caller can distinguish lock contention from an actual refresh failure.
+    // persisted; `onLockContended` is invoked when we give up still-due so the caller can
+    // distinguish lock contention from an actual refresh failure.
     internal async Task<StoredTokens?> RefreshWithCrossProcessLockAsync(
             string                                  profile,
             StoredTokens                            current,
@@ -715,7 +732,7 @@ public sealed class TokenStore(
             }
 
             // Gave up still-due: a peer holds the lock (likely mid-refresh). Signal contention so
-            // the proactive caller doesn't report this as a refresh failure.
+            // the caller doesn't report this as a refresh failure.
             onLockContended?.Invoke();
 
             return null;
@@ -797,7 +814,8 @@ public sealed class TokenStore(
     // for the default 30 s budget when the server is down.
     internal TimeSpan RefreshRetryBudget { get; init; } = TimeSpan.FromSeconds(5);
 
-    async Task<StoredTokens?> RefreshGitHubAsync(string profile, StoredTokens tokens, CancellationToken ct) {
+    async Task<StoredTokens?> RefreshGitHubAsync(
+            string profile, StoredTokens tokens, CancellationToken ct, Action? onUnanswered = null) {
         // A bound token refreshes against the server that minted it: /auth/refresh validates the
         // existing token's signature, so posting it anywhere else can only fail — and would leak
         // it to a server that never issued it. An unbound (pre-upgrade) token names no minter, so
@@ -835,6 +853,8 @@ public sealed class TokenStore(
             var response = await http.PostWithRetryAsync(url, payload, time, RefreshRetryBudget, ct);
 
             if (!response.IsSuccessStatusCode) {
+                if (WorkOSClient.IsTransientStatus((int)response.StatusCode)) onUnanswered?.Invoke();
+
                 return null;
             }
 
@@ -854,13 +874,19 @@ public sealed class TokenStore(
                 ServerUrl = stamped
             };
         } catch {
+            onUnanswered?.Invoke();
+
             return null;
         }
     }
 
-    // `onOutcome` reports the raw WorkOS classification so a caller (the proactive tick) can tell a
-    // refused refresh token — terminal, `kcap login` repairs it — from a transport failure it may
-    // retry. A non-Rotated outcome maps to null; only the proactive tick reads onOutcome.
+    static Action<WorkOSRefreshOutcome> Unanswered(Action? onUnanswered) => outcome => {
+        if (outcome is WorkOSRefreshOutcome.TransportFailed) onUnanswered?.Invoke();
+    };
+
+    // `onOutcome` reports the raw WorkOS classification so a caller can tell a refused refresh
+    // token — terminal, `kcap login` repairs it — from a transport failure it may retry. A
+    // non-Rotated outcome maps to null.
     // Runs under the lock of the profile it is given, which every caller already holds.
     async Task<StoredTokens?> RefreshWorkOSAsync(
             string profile, StoredTokens tokens, CancellationToken ct, Action<WorkOSRefreshOutcome>? onOutcome = null) {

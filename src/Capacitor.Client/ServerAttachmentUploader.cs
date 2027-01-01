@@ -19,7 +19,7 @@ public sealed class ServerAttachmentUploader(ICapacitorHttpClient? http, Profile
         var serverUrl = profiles?.Resolution.ServerUrl;
         if (http is null || profiles is null || string.IsNullOrEmpty(serverUrl)) return UploadOutcome.Unauthorized("not_signed_in");
         try {
-            var (client, status, _, _) = await http.ForWaitAsync(ct).ConfigureAwait(false);
+            var (client, status, _, _) = await http.ForWaitOrThrowAsync(ct).ConfigureAwait(false);
             using (client) {
                 if (status is not (AuthStatus.Ok or AuthStatus.NoAuthRequired)) return UploadOutcome.Unauthorized("not_signed_in");
                 using var content = new MultipartFormDataContent();
@@ -29,6 +29,7 @@ public sealed class ServerAttachmentUploader(ICapacitorHttpClient? http, Profile
                     content.Add(part, "files", file.FileName);
                 }
                 using var response = await client.PostAsync($"{serverUrl.TrimEnd('/')}/api/attachments/upload", content, ct).ConfigureAwait(false);
+                response.ThrowIfSignInNotRenewed();
                 switch (response.StatusCode) {
                     case HttpStatusCode.OK:
                         var body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);

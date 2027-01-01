@@ -37,10 +37,11 @@ public static class ServerSearchHttp {
         var serverUrl = profiles?.Resolution.ServerUrl;
         if (http is null || profiles is null || string.IsNullOrEmpty(serverUrl)) return (ServerReadOutcome.Unauthorized, null);
         try {
-            var (client, status, _, _) = await http.ForWaitAsync(ct).ConfigureAwait(false);
+            var (client, status, _, _) = await http.ForWaitOrThrowAsync(ct).ConfigureAwait(false);
             using (client) {
                 if (status is not (AuthStatus.Ok or AuthStatus.NoAuthRequired)) return (ServerReadOutcome.Unauthorized, null);
                 using var response = await client.GetAsync($"{serverUrl.TrimEnd('/')}/{route}", ct).ConfigureAwait(false);
+                response.ThrowIfSignInNotRenewed();
                 if (response.StatusCode == HttpStatusCode.Unauthorized) return (ServerReadOutcome.Unauthorized, null);
                 if (response.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.NotFound) return (ServerReadOutcome.Unavailable, null);
                 if (!response.IsSuccessStatusCode) return (ServerReadOutcome.Failed, null);

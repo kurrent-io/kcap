@@ -854,11 +854,12 @@ public sealed class ServerSessionsService : IServerSessionsService, IDisposable 
         var serverUrl = profiles?.Resolution.ServerUrl;
         if (http is null || profiles is null || string.IsNullOrEmpty(serverUrl)) return new(null, 0);
         try {
-            var (client, status, _, _) = await http.ForWaitAsync(ct).ConfigureAwait(false);
+            var (client, status, _, _) = await http.ForWaitOrThrowAsync(ct).ConfigureAwait(false);
             using (client) {
                 if (status is not (AuthStatus.Ok or AuthStatus.NoAuthRequired)) return new(null, 0, Unauthorized: true);
                 var url = $"{serverUrl.TrimEnd('/')}/{ApiRoutes.SessionListing(query.State, query.Owner, query.Limit, query.Offset, query.ProjectId)}";
                 using var response = await client.GetAsync(url, ct).ConfigureAwait(false);
+                response.ThrowIfSignInNotRenewed();
                 if (response.StatusCode == HttpStatusCode.Unauthorized) return new(null, 0, Unauthorized: true);
                 // The server-wide cap answers a one-second wait, the shortest a refusal can ask for.
                 if (response.StatusCode == HttpStatusCode.TooManyRequests)
@@ -879,10 +880,11 @@ public sealed class ServerSessionsService : IServerSessionsService, IDisposable 
         var serverUrl = profiles?.Resolution.ServerUrl;
         if (http is null || profiles is null || string.IsNullOrEmpty(serverUrl)) return new(ServerReadOutcome.Failed, null);
         try {
-            var (client, status, _, _) = await http.ForWaitAsync(ct).ConfigureAwait(false);
+            var (client, status, _, _) = await http.ForWaitOrThrowAsync(ct).ConfigureAwait(false);
             using (client) {
                 if (status is not (AuthStatus.Ok or AuthStatus.NoAuthRequired)) return new(ServerReadOutcome.Unauthorized, null);
                 using var response = await client.GetAsync($"{serverUrl.TrimEnd('/')}/{ApiRoutes.SessionById(sessionId)}", ct).ConfigureAwait(false);
+                response.ThrowIfSignInNotRenewed();
                 if (response.StatusCode == HttpStatusCode.Unauthorized) return new(ServerReadOutcome.Unauthorized, null);
                 if (!response.IsSuccessStatusCode) return new(ServerReadOutcome.Failed, null);
                 var page = await response.Content.ReadFromJsonAsync(RemoteModelsJsonContext.Default.RepoSessionsResponseDto, ct).ConfigureAwait(false);
