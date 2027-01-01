@@ -23,7 +23,7 @@
         <Style Selector="views|LaunchComposerView:not(.compact) Panel#NextWorkSourceSlot.workItem.chipShown">
             <Setter Property="IsVisible" Value="False" />
         </Style>
-        <Style Selector="Button#WorkItemChip">
+        <Style Selector="Button.launcherScopeChip">
             <Setter Property="MinHeight" Value="28" />
             <Setter Property="Padding" Value="10,4" />
         </Style>
@@ -49,75 +49,111 @@
         </Style>
         <Style Selector="TextBox#GoalInput">
             <Setter Property="MinHeight" Value="64" />
+            <Setter Property="MaxHeight" Value="180" />
         </Style>
-        <!-- Compact: one line that grows with what is typed, for a composer docked under other content. -->
+        <!-- The class is needed: without one in its selector this loses to the shared padding of Button.kcapPrimary. -->
+        <Style Selector="Button#StartButton.kcapPrimary">
+            <Setter Property="Width" Value="28" />
+            <Setter Property="Height" Value="28" />
+            <Setter Property="MinWidth" Value="28" />
+            <Setter Property="MinHeight" Value="28" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="AutomationProperties.Name" Value="Start" />
+        </Style>
+        <Style Selector="TextBlock#SendLabel">
+            <Setter Property="IsVisible" Value="False" />
+        </Style>
+        <!-- Compact starts a chat in place, so it looks like the session composer that takes over once it has started. -->
+        <Style Selector="views|LaunchComposerView.compact Button#StartButton">
+            <Setter Property="Width" Value="NaN" />
+            <Setter Property="Padding" Value="12,0" />
+            <Setter Property="AutomationProperties.Name" Value="Send" />
+        </Style>
+        <Style Selector="views|LaunchComposerView.compact TextBlock#SendLabel">
+            <Setter Property="IsVisible" Value="True" />
+        </Style>
+        <Style Selector="views|LaunchComposerView.compact views|AppIcon#StartIcon">
+            <Setter Property="IsVisible" Value="False" />
+        </Style>
         <Style Selector="views|LaunchComposerView.compact StackPanel#ComposerStack">
             <Setter Property="Spacing" Value="6" />
         </Style>
-        <!-- Compact moves the checkout chips into the card's footer; the page around it already names the work item. -->
-        <Style Selector="ContentControl#FooterChips, Border#ChipsDivider">
+        <!-- Compact: where the chat runs reads as a quiet line over the card, apart from how its agent runs inside it. -->
+        <Style Selector="views|LaunchComposerView.compact WrapPanel#ChipsRow">
+            <Setter Property="HorizontalAlignment" Value="Left" />
+        </Style>
+        <Style Selector="Button.launcherScopeChip TextBlock">
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
+        </Style>
+        <Style Selector="views|AppIcon.scopeChevron">
+            <Setter Property="Margin" Value="4,0,0,0" />
+            <Setter Property="VerticalAlignment" Value="Center" />
             <Setter Property="IsVisible" Value="False" />
         </Style>
-        <Style Selector="views|LaunchComposerView.compact ContentControl#FooterChips, views|LaunchComposerView.compact Border#ChipsDivider">
+        <Style Selector="views|LaunchComposerView.compact views|AppIcon.scopeChevron">
             <Setter Property="IsVisible" Value="True" />
         </Style>
-        <Style Selector="views|LaunchComposerView.compact WrapPanel#ChipsRow">
-            <Setter Property="IsVisible" Value="False" />
+        <Style Selector="views|LaunchComposerView.compact Button.launcherScopeChip">
+            <Setter Property="Padding" Value="8,2" />
+            <Setter Property="FontSize" Value="{StaticResource KcapFontSizeSmall}" />
         </Style>
-        <Style Selector="views|LaunchComposerView.compact Border#GoalCard">
-            <Setter Property="Padding" Value="14,12,10,10" />
+        <Style Selector="views|LaunchComposerView.compact Button.launcherScopeChip TextBlock">
+            <Setter Property="Foreground" Value="{StaticResource KcapMutedBrush}" />
+        </Style>
+        <Style Selector="views|LaunchComposerView.compact Button.launcherScopeChip:not(:pointerover):not(:pressed):not(:focus-visible) /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="Transparent" />
         </Style>
         <Style Selector="views|LaunchComposerView.compact StackPanel#CardStack">
             <Setter Property="Spacing" Value="6" />
         </Style>
         <Style Selector="views|LaunchComposerView.compact TextBox#GoalInput">
-            <Setter Property="MinHeight" Value="40" />
+            <Setter Property="MinHeight" Value="24" />
+            <Setter Property="MaxHeight" Value="120" />
         </Style>
     </UserControl.Styles>
 
-    <UserControl.Resources>
-        <!-- Machine before repo, since picking a machine resets the repo to one of its own. -->
-        <DataTemplate x:Key="CheckoutChips" x:DataType="vm:HomeViewModel">
+    <StackPanel x:Name="ComposerStack">
+        <WrapPanel x:Name="ChipsRow" ItemSpacing="8" LineSpacing="6">
+            <!-- Machine before repo, since picking a machine resets the repo to one of its own. -->
             <WrapPanel ItemSpacing="6" LineSpacing="6">
                 <Button x:Name="MachineChip" Classes="kcapChip launcherScopeChip" Click="OnMachineChipClick"
-                        HorizontalAlignment="Left" MaxWidth="220" MinHeight="28" Padding="10,4"
+                        HorizontalAlignment="Left" MaxWidth="220"
                         IsVisible="{Binding MachinePickerVisible}"
                         ToolTip.Tip="Machine to launch this session on">
-                    <TextBlock Text="{Binding SelectedMachine, Converter={x:Static views:MachineLabelConverter.Instance}}"
-                               TextTrimming="CharacterEllipsis"
-                               Foreground="{StaticResource KcapTextBrush}" />
+                    <Grid ColumnDefinitions="*,Auto">
+                        <TextBlock Text="{Binding SelectedMachine, Converter={x:Static views:MachineLabelConverter.Instance}}" TextTrimming="CharacterEllipsis" />
+                        <views:AppIcon Grid.Column="1" Classes="scopeChevron" Kind="ChevronDown" Size="12" Foreground="{StaticResource KcapMutedBrush}" />
+                    </Grid>
                 </Button>
                 <Button x:Name="RepositoryChip" Classes="kcapChip launcherScopeChip" Click="OnRepositoryChipClick"
-                        HorizontalAlignment="Left" MaxWidth="460" MinHeight="28" Padding="10,4"
+                        HorizontalAlignment="Left" MaxWidth="460"
                         ToolTip.Tip="{Binding SelectedRepoPath, Converter={x:Static views:RepositoryChipTipConverter.Instance}}">
-                    <TextBlock Text="{Binding SelectedRepoPath, Converter={x:Static views:RepositoryLabelConverter.Instance}}"
-                               TextTrimming="CharacterEllipsis"
-                               Foreground="{StaticResource KcapTextBrush}" />
+                    <Grid ColumnDefinitions="*,Auto">
+                        <TextBlock Text="{Binding SelectedRepoPath, Converter={x:Static views:RepositoryLabelConverter.Instance}}" TextTrimming="CharacterEllipsis" />
+                        <views:AppIcon Grid.Column="1" Classes="scopeChevron" Kind="ChevronDown" Size="12" Foreground="{StaticResource KcapMutedBrush}" />
+                    </Grid>
                 </Button>
                 <Button x:Name="BaseRefChip" Classes="kcapChip launcherScopeChip" Click="OnBaseRefChipClick"
-                        HorizontalAlignment="Left" MaxWidth="260" MinHeight="28" Padding="10,4"
+                        HorizontalAlignment="Left" MaxWidth="260"
                         ToolTip.Tip="Where the session's own branch starts"
                         AutomationProperties.Name="{Binding SelectedBaseRef, Converter={x:Static views:BaseRefLabelConverter.Instance}}"
                         IsVisible="{Binding SelectedRepoPath, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
-                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
-                        <views:AppIcon Kind="GitBranch" Size="14" Foreground="{StaticResource KcapMutedBrush}" />
+                    <Grid ColumnDefinitions="Auto,*,Auto">
+                        <views:AppIcon Kind="GitBranch" Size="14" Margin="0,0,6,0" Foreground="{StaticResource KcapMutedBrush}" />
                         <TextBlock Grid.Column="1" Text="{Binding SelectedBaseRef, Converter={x:Static views:BaseRefLabelConverter.Instance}}"
-                                   TextTrimming="CharacterEllipsis"
-                                   Foreground="{StaticResource KcapTextBrush}" />
+                                   TextTrimming="CharacterEllipsis" />
+                        <views:AppIcon Grid.Column="2" Classes="scopeChevron" Kind="ChevronDown" Size="12" Foreground="{StaticResource KcapMutedBrush}" />
                     </Grid>
                 </Button>
             </WrapPanel>
-        </DataTemplate>
-    </UserControl.Resources>
-
-    <StackPanel x:Name="ComposerStack">
-        <WrapPanel x:Name="ChipsRow" ItemSpacing="8" LineSpacing="6">
-            <ContentControl Content="{Binding}" ContentTemplate="{StaticResource CheckoutChips}" />
             <Panel x:Name="WorkItemChipSlot" Classes.picked="{Binding PickedWorkItemTitle, Converter={x:Static ObjectConverters.IsNotNull}}">
                 <Panel.IsVisible>
                     <MultiBinding Converter="{x:Static BoolConverters.And}">
                         <Binding Path="NextWork.ServesLaunches" FallbackValue="False" />
                         <Binding Path="OffersWorkItemPick" />
+                        <Binding Path="!Compact" RelativeSource="{RelativeSource AncestorType=views:LaunchComposerView}" />
                     </MultiBinding>
                 </Panel.IsVisible>
                 <Button x:Name="WorkItemChip" Classes="kcapChip launcherScopeChip" Click="OnWorkItemChipClick"
@@ -180,33 +216,26 @@
                     <TextBox x:Name="GoalInput" Classes="kcapEmbedded composerInput" Text="{Binding Goal}"
                              AutomationProperties.Name="Session goal"
                              PlaceholderText="{Binding GoalPlaceholder}"
-                             MaxHeight="180" TextWrapping="Wrap"
+                             TextWrapping="Wrap"
                              AcceptsReturn="True" />
 
                     <StackPanel>
                         <Grid ColumnDefinitions="*,Auto">
                             <views:LaunchChipsView x:Name="LaunchChips" DataContext="{Binding}" VerticalAlignment="Center">
                                 <views:LaunchChipsView.Leading>
-                                    <StackPanel Orientation="Horizontal" Spacing="2">
-                                        <Button x:Name="AttachButton" Classes="kcapGhost kcapIcon composerIcon"
-                                                IsEnabled="{Binding CanAttach}" ToolTip.Tip="{Binding AttachHint}"
-                                                ToolTip.ShowOnDisabled="True" AutomationProperties.Name="Attach files"
-                                                HorizontalContentAlignment="Center" VerticalContentAlignment="Center">
-                                            <views:AppIcon Kind="Paperclip" Size="16" />
-                                        </Button>
-                                        <ContentControl x:Name="FooterChips" Content="{Binding}" ContentTemplate="{StaticResource CheckoutChips}" />
-                                        <Border x:Name="ChipsDivider" Width="1" Height="16" Margin="6,0" VerticalAlignment="Center"
-                                                Background="{StaticResource KcapBorderBrush}" />
-                                    </StackPanel>
+                                    <Button x:Name="AttachButton" Classes="kcapGhost kcapIcon composerIcon"
+                                            IsEnabled="{Binding CanAttach}" ToolTip.Tip="{Binding AttachHint}"
+                                            ToolTip.ShowOnDisabled="True" AutomationProperties.Name="Attach files"
+                                            HorizontalContentAlignment="Center" VerticalContentAlignment="Center">
+                                        <views:AppIcon Kind="Paperclip" Size="16" />
+                                    </Button>
                                 </views:LaunchChipsView.Leading>
                             </views:LaunchChipsView>
 
                             <Button Grid.Column="1" x:Name="StartButton" Classes="kcapPrimary" Command="{Binding StartCommand}"
-                                    Width="28" Height="28" MinWidth="28" MinHeight="28"
-                                    Padding="0" Margin="8,0,0,0" VerticalAlignment="Center"
+                                    Margin="8,0,0,0" VerticalAlignment="Bottom"
                                     HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
                                     ToolTip.ShowOnDisabled="True"
-                                    AutomationProperties.Name="Start"
                                     IsEnabled="{Binding SelectedRepoPath, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
                                 <ToolTip.Tip>
                                     <MultiBinding Converter="{x:Static views:StartButtonTipConverter.Instance}">
@@ -214,7 +243,10 @@
                                         <Binding Path="Uploading" />
                                     </MultiBinding>
                                 </ToolTip.Tip>
-                                <views:AppIcon Kind="ArrowUp" Size="16" />
+                                <Panel>
+                                    <views:AppIcon x:Name="StartIcon" Kind="ArrowUp" Size="16" />
+                                    <TextBlock x:Name="SendLabel" Text="Send" VerticalAlignment="Center" />
+                                </Panel>
                             </Button>
                         </Grid>
                     </StackPanel>
