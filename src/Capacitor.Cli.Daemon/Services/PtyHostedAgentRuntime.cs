@@ -132,6 +132,8 @@ internal sealed partial class PtyHostedAgentRuntime(
     // Unknown until a screen reader reports it: 0 unknown, 1 shown, 2 not shown.
     int                              _promptShown;
     long                             _promptShownAt;
+    // The prompt box's text while a screen reader reads it; null while the box is not shown or its text unknown.
+    string?                          _composer;
     bool                             _unconfirmed;
     Task<bool>?                      _inputReadiness;
     int                              _deliveries;
@@ -216,7 +218,9 @@ internal sealed partial class PtyHostedAgentRuntime(
     }
 
     // The time goes in before the state, so a reader that sees the box shown never reads an older time.
-    public void NotePromptShown(bool shown) {
+    public void NotePromptShown(bool shown, string? composer = null) {
+        Volatile.Write(ref _composer, shown ? composer : null);
+
         if (!shown) {
             Volatile.Write(ref _promptShown, 2);
         } else if (Volatile.Read(ref _promptShown) != 1) {
@@ -664,6 +668,7 @@ internal sealed partial class PtyHostedAgentRuntime(
         var pasted     = false;
         var submitted  = false;
         int delivery, keystrokes;
+        string? composer;
         Task? arrived  = null;
 
         try {
@@ -672,6 +677,7 @@ internal sealed partial class PtyHostedAgentRuntime(
 
             delivery   = Interlocked.Increment(ref _deliveries);
             keystrokes = Volatile.Read(ref _keystrokes);
+            composer   = Volatile.Read(ref _composer);
 
             // A message still awaiting its turn shares this one's: the turn either starts reads as
             // both arriving, so neither reports a miss the other's turn answered.
@@ -699,7 +705,7 @@ internal sealed partial class PtyHostedAgentRuntime(
         }
 
         // The sender has its answer once the Enter is written; the receipt can take a whole turn.
-        if (arrived is not null) FollowUpConfirmation = ConfirmFollowUpAsync(arrived, delivery, keystrokes);
+        if (arrived is not null) FollowUpConfirmation = ConfirmFollowUpAsync(arrived, delivery, keystrokes, composer);
     }
 
     /// <summary>The latest follow-up's confirmation, for tests; null until a confirming runtime sends one.</summary>
@@ -707,12 +713,22 @@ internal sealed partial class PtyHostedAgentRuntime(
 
     /// <summary>Any reported turn boundary counts as the receipt, so a message sent mid-turn is taken
     /// as arrived when that turn ends and is never resubmitted. The retry is for an idle agent, where
-    /// the next boundary is the turn the message starts.</summary>
-    async Task<LaunchPromptOutcome> ConfirmFollowUpAsync(Task arrived, int delivery, int keystrokes) {
+    /// the next boundary is the turn the message starts, and only for a paste still in the prompt box:
+    /// a box that reads as it did before the paste means something else took the keyboard, such as a menu
+    /// drawn above the box, and the Enter would answer it.</summary>
+    async Task<LaunchPromptOutcome> ConfirmFollowUpAsync(Task arrived, int delivery, int keystrokes, string? composer) {
         try {
-            var outcome = await ConfirmArrivalAsync(arrived, () =>
-                Volatile.Read(ref _deliveries) == delivery && Volatile.Read(ref _keystrokes) == keystrokes, FollowUpConfirmWait);
-            if (outcome == LaunchPromptOutcome.NotConfirmed) LogFollowUpNotConfirmed(_logger, vendor);
+            var missed  = false;
+            var outcome = await ConfirmArrivalAsync(arrived, () => {
+                if (Volatile.Read(ref _deliveries) != delivery || Volatile.Read(ref _keystrokes) != keystrokes) return false;
+
+                missed = composer is not null && Volatile.Read(ref _composer) == composer;
+                return !missed;
+            }, FollowUpConfirmWait);
+            if (outcome == LaunchPromptOutcome.NotConfirmed) {
+                if (missed) LogFollowUpMissedComposer(_logger, vendor);
+                else LogFollowUpNotConfirmed(_logger, vendor);
+            }
             return outcome;
         } catch (OperationCanceledException) {
             return LaunchPromptOutcome.Cancelled;
@@ -1000,6 +1016,9 @@ internal sealed partial class PtyHostedAgentRuntime(
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "A {Vendor} agent reported no turn for a message after its submit was sent twice")]
     static partial void LogFollowUpNotConfirmed(ILogger logger, string vendor);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "A {Vendor} agent reported no turn for a message, and its prompt box reads as it did before the paste, so it got no second Enter")]
+    static partial void LogFollowUpMissedComposer(ILogger logger, string vendor);
 
     [LoggerMessage(Level = LogLevel.Debug, Message = "Dropped wheel input while PTY mouse reporting is inactive or the process has exited")]
     static partial void LogWheelDropped(ILogger logger);

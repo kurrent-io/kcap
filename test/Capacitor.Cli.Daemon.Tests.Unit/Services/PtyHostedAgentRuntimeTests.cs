@@ -1268,10 +1268,13 @@ public class PtyHostedAgentRuntimeTests {
 
     const string FollowUpSubmitted = PastedAndSubmitted + "|\e[200~and test it\e[201~|\r";
 
-    static async Task<(PtyHostedAgentRuntime Runtime, RecordingScriptedPtyProcess Pty)> SubmittedConfirmingFollowUpAsync(FakeTimeProvider time) {
+    /// <param name="composer">What the prompt box reads as the message is pasted; null leaves the box unread.</param>
+    static async Task<(PtyHostedAgentRuntime Runtime, RecordingScriptedPtyProcess Pty)> SubmittedConfirmingFollowUpAsync(
+            FakeTimeProvider time, string? composer = null) {
         var (runtime, pty) = await SubmittedConfirmingLaunchAsync(time);
         runtime.NoteTurnRelayed();
         await runtime.LaunchPromptDelivery!.WaitAsync(TimeSpan.FromSeconds(5));
+        if (composer is not null) runtime.NotePromptShown(true, composer);
 
         var send = runtime.SendUserInputAsync("and test it");
         await StepAsync(time, TimeSpan.FromSeconds(2), () => send.IsCompleted);
@@ -1409,6 +1412,34 @@ public class PtyHostedAgentRuntimeTests {
 
         await Assert.That(outcome).IsEqualTo(LaunchPromptOutcome.NotConfirmed);
         await Assert.That(pty.Writes.Count(w => w == "\r")).IsEqualTo(2);
+        pty.Exit();
+    }
+
+    /// <summary>A prompt box that reads as it did before the paste holds nothing to submit: the paste went to
+    /// whatever holds the keyboard, such as a menu drawn above the box, and a second Enter would answer it.</summary>
+    [Test]
+    public async Task A_message_the_prompt_box_never_showed_gets_no_second_enter() {
+        var time = new FakeTimeProvider();
+        var (runtime, pty) = await SubmittedConfirmingFollowUpAsync(time, composer: "ok");
+
+        await StepAsync(time, PtyHostedAgentRuntime.FollowUpConfirmWait * 3, () => runtime.FollowUpConfirmation!.IsCompleted);
+        var outcome = await runtime.FollowUpConfirmation!.WaitAsync(TimeSpan.FromSeconds(5));
+
+        await Assert.That(outcome).IsEqualTo(LaunchPromptOutcome.NotConfirmed);
+        await Assert.That(string.Join("|", pty.Writes)).IsEqualTo(FollowUpSubmitted);
+        pty.Exit();
+    }
+
+    /// <summary>A paste the prompt box still shows is there to submit, so the second Enter goes.</summary>
+    [Test]
+    public async Task A_message_the_prompt_box_still_holds_is_submitted_once_more() {
+        var time = new FakeTimeProvider();
+        var (runtime, pty) = await SubmittedConfirmingFollowUpAsync(time, composer: "ok");
+        runtime.NotePromptShown(true, "and test it");
+
+        await StepAsync(time, PtyHostedAgentRuntime.FollowUpConfirmWait + TimeSpan.FromSeconds(1), () => pty.Writes.Count >= 5);
+
+        await Assert.That(string.Join("|", pty.Writes)).IsEqualTo(FollowUpSubmitted + "|\r");
         pty.Exit();
     }
 
