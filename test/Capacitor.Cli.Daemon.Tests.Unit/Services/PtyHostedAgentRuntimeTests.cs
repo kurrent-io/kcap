@@ -1443,7 +1443,26 @@ public class PtyHostedAgentRuntimeTests {
         pty.Exit();
     }
 
-    /// <summary>Holds raw writes until released, so a test can keep the input lane busy.</summary>
+    /// <summary>A message Claude put back in its box after an interrupt is cleared ahead of the next paste, so what the
+    /// box read before says nothing about that paste: the same text sent again still gets its second Enter.</summary>
+    [Test]
+    public async Task A_message_resent_after_an_interrupt_restored_it_is_submitted_once_more() {
+        var time = new FakeTimeProvider();
+        var (runtime, pty) = await SubmittedConfirmingFollowUpAsync(time, composer: "");
+        await runtime.SendSpecialKeyAsync("Escape");
+        runtime.NotePromptShown(true, "and test it");
+
+        var resend = runtime.SendUserInputAsync("and test it");
+        await StepAsync(time, TimeSpan.FromSeconds(2), () => resend.IsCompleted);
+        await resend;
+        var enters = pty.Writes.Count(w => w == "\r");
+        await StepAsync(time, PtyHostedAgentRuntime.FollowUpConfirmWait + TimeSpan.FromSeconds(1), () => pty.Writes.Count(w => w == "\r") > enters);
+
+        await Assert.That(pty.Writes.Count(w => w == "\r")).IsEqualTo(enters + 1);
+        pty.Exit();
+    }
+
+        /// <summary>Holds raw writes until released, so a test can keep the input lane busy.</summary>
     sealed class GatedRawPty : IPtyProcess {
         readonly TaskCompletionSource _entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
         readonly TaskCompletionSource _release = new(TaskCreationOptions.RunContinuationsAsynchronously);

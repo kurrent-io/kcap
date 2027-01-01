@@ -677,7 +677,6 @@ internal sealed partial class PtyHostedAgentRuntime(
 
             delivery   = Interlocked.Increment(ref _deliveries);
             keystrokes = Volatile.Read(ref _keystrokes);
-            composer   = Volatile.Read(ref _composer);
 
             // A message still awaiting its turn shares this one's: the turn either starts reads as
             // both arriving, so neither reports a miss the other's turn answered.
@@ -689,8 +688,8 @@ internal sealed partial class PtyHostedAgentRuntime(
                 }
             }
 
-            pasted = true;
-            await PasteAsync(text);
+            pasted   = true;
+            composer = await PasteAsync(text);
             // Unlike the launch prompt, a stop alone does not withhold the Enter: the stop's "/exit"
             // would land in the composer behind the unsent paste. A stop asked for while a dialog this
             // waited on was open does, even once that dialog has closed: the stop wrote meanwhile.
@@ -741,11 +740,19 @@ internal sealed partial class PtyHostedAgentRuntime(
 
     static IOException AgentEnding() => new("The agent is stopping or has exited, so the message was not sent.");
 
-    async Task PasteAsync(string text) {
-        if (_interruptMayRestore && _lastPasted is { } restored) await ClearComposerAsync(restored);
+    /// <returns>What the prompt box read just ahead of the paste; null when that is unknown, as after clearing a
+    /// restored message, which the screen may not show gone yet.</returns>
+    async Task<string?> PasteAsync(string text) {
+        var composer = Volatile.Read(ref _composer);
+        if (_interruptMayRestore && _lastPasted is { } restored) {
+            await ClearComposerAsync(restored);
+            composer = null;
+        }
         _interruptMayRestore = false;
         _lastPasted          = text;
         await pty.WriteAsync(BracketedPaste.Frame(text));
+
+        return composer;
     }
 
     // Claude takes keys read together with a paste as pasted text and strips them, so the paste waits for the
