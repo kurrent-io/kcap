@@ -665,6 +665,78 @@ public class ClaudeTerminalDialogDetectorTests {
         await Assert.That(ClaudeTerminalDialogDetector.Read(other, 120)).IsEqualTo(((TerminalDialogDto?)null, false));
     }
 
+    // The auto-mode setup offer as Claude Code leaves it between turns: drawn above the prompt box, which stays on
+    // screen with a suggestion in it, rather than in the box's place.
+    static string SetupOfferAbovePromptBox(params string[] choices) =>
+        string.Join('\n', new[] {
+            "⏺ The rebased head is pushed, and CI is running again on it.",
+            "",
+            new string('─', 120),
+            "  Teach auto mode about your environment?",
+            "",
+            "  Auto mode works better when it knows your environment. Takes about a minute.",
+            "",
+        }.Concat(choices).Concat([
+            "",
+            "  Enter to confirm · Esc to cancel",
+            new string('─', 120),
+            "❯ ok",
+            new string('─', 120),
+            "",
+            "  ⏵⏵ auto mode on (shift+tab to cycle) · PR #35",
+        ]));
+
+    /// A menu drawn above the prompt box holds the keyboard as one in the box's place does: an Enter meant for the
+    /// box picks its default choice.
+    [Test]
+    public async Task A_menu_drawn_above_the_prompt_box_is_read_for_its_choices() {
+        var screen = SetupOfferAbovePromptBox("  ❯ 1. Yes", "    2. Not now", "    3. Don't show again");
+
+        var dialog = ClaudeTerminalDialogDetector.Parse(screen, 120);
+
+        await Assert.That(dialog!.Heading).IsEqualTo("Teach auto mode about your environment?");
+        await Assert.That(dialog.Body).IsEqualTo("Auto mode works better when it knows your environment. Takes about a minute.");
+        await Assert.That(dialog.Options.ToArray()).IsEquivalentTo(
+            new[] { "Yes", "Not now", "Don't show again" }, CollectionOrdering.Matching);
+        await Assert.That(dialog.Selected).IsEqualTo(0);
+    }
+
+    /// Caught between erasing one cursor and drawing the next, the menu above the box decides nothing, so the
+    /// watcher keeps it open rather than letting a held message through.
+    [Test]
+    public async Task A_menu_above_the_prompt_box_caught_mid_redraw_stays_open() {
+        var open = SetupOfferAbovePromptBox("  ❯ 1. Yes", "    2. Not now", "    3. Don't show again");
+        var cursorless = SetupOfferAbovePromptBox("    1. Yes", "    2. Not now", "    3. Don't show again");
+
+        var watcher = new ClaudeScreenWatcher();
+        await Assert.That(watcher.Observe(Utf8("\e[2J\e[H" + open.Replace("\n", "\r\n"))).Dialog).IsNotNull();
+
+        await Assert.That(ClaudeTerminalDialogDetector.Read(cursorless, 120)).IsEqualTo(((TerminalDialogDto?)null, true));
+        await Assert.That(watcher.Observe(Utf8("\e[2J\e[H" + cursorless.Replace("\n", "\r\n"))).Dialog?.Options.Count).IsEqualTo(3);
+    }
+
+    /// The same menu quoted in output above the prompt box has no edge of its own starting the row, so it is not a
+    /// dialog, even with a footer standing over the box.
+    [Test]
+    public async Task A_menu_quoted_in_output_above_the_prompt_box_is_not_a_dialog() {
+        var quoted = string.Join('\n',
+            "⏺ Claude showed this menu:",
+            "",
+            "  " + new string('─', 60),
+            "  Teach auto mode about your environment?",
+            "",
+            "  ❯ 1. Yes",
+            "    2. Not now",
+            "",
+            "  Enter to confirm · Esc to cancel",
+            new string('─', 120),
+            "❯ ",
+            new string('─', 120),
+            "  ⏵⏵ auto mode on (shift+tab to cycle)");
+
+        await Assert.That(ClaudeTerminalDialogDetector.Read(quoted, 120)).IsEqualTo(((TerminalDialogDto?)null, false));
+    }
+
     /// A panel whose footer offers only Esc holds the keyboard as any dialog does, and comes back
     /// as its screen.
     [Test]
