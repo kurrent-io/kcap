@@ -4306,9 +4306,9 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
     /// and must not wait, and only a real change pulses status.</summary>
     void NoteScreen(AgentInstance agent, ClaudeScreenWatcher screen, byte[] data) {
         screen.Resize(agent.CurrentCols, agent.CurrentRows);
-        var (usageLimit, dialog, promptShown, watchedSignIn, signInKeys) = screen.Observe(data);
+        var (usageLimit, dialog, composer, watchedSignIn, signInKeys) = screen.Observe(data);
         agent.Runtime.NoteTerminalDialog(dialog is not null);
-        agent.Runtime.NotePromptShown(promptShown);
+        agent.Runtime.NotePromptShown(composer is not null, composer);
         // A review flow never consents, so its watch hands out no keys.
         var signedOut = agent.Kind != LaunchKind.ReviewFlow && watchedSignIn;
         if (signInKeys is not null) _ = SendSignInKeysAsync(agent, screen.SignIn, signInKeys);

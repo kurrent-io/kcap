@@ -652,6 +652,7 @@ public class AgentDirectoryTests {
         sessions.MineLiveCache.AddOrUpdate(row);
 
         await Assert.That(dir.Rows.Lookup("remote:r1").Value.CreatedAt).IsEqualTo(new DateTime(2026, 10, 20, 8, 0, 0, DateTimeKind.Utc));
+        await Assert.That(dir.Rows.Lookup("remote:r1").Value.CreatedAtIsSessionStart).IsTrue();
     }
 
     /// The listing's start stands in only for a missing registry start, never for an earlier one.

@@ -782,6 +782,33 @@ public class RailSessionViewModelTests {
         });
     }
 
+    /// A remote row shows the time the rail sorts by, but never its registration time, which is all an
+    /// unlisted row has from a server that sends no session start.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_remote_row_shows_only_a_time_the_server_vouches_for() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            using var sort = new BehaviorSubject<RailSort>(RailSort.LastUpdated);
+            using var ticks = new Subject<System.Reactive.Unit>();
+            var time = At(Ended.AddHours(2));
+            var registered = RemoteRow("r1") with { CreatedAt = Started };
+            using var row = new RailSessionViewModel(registered, new BehaviorSubject<string?>(null), NoPending, NotStale,
+                _ => { }, _ => { }, time, ageTicks: ticks, sort: sort);
+            await Assert.That(row.Meta).IsEqualTo("");
+
+            row.Update(registered with { CreatedAtIsSessionStart = true });
+            await Assert.That(row.Meta).IsEqualTo("5h ago");
+
+            row.Update(registered with { CreatedAtIsSessionStart = true, LastActivityAt = Ended });
+            await Assert.That(row.Meta).IsEqualTo("2h ago");
+            time.Advance(TimeSpan.FromHours(1));
+            ticks.OnNext(System.Reactive.Unit.Default);
+            await Assert.That(row.Meta).IsEqualTo("3h ago");
+            sort.OnNext(RailSort.Created);
+            await Assert.That(row.Meta).IsEqualTo("6h ago");
+        });
+    }
+
     /// The server records an end apart from the last activity, and the rail sorts by the activity, so
     /// that is the time an ended row shows.
     [Test]

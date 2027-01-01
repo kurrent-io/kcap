@@ -22,6 +22,20 @@
     <Style Selector="Border.onboardingDragStrip">
         <Setter Property="Height" Value="{x:Static views:RailClearance.ModernIslandTop}" />
     </Style>
+    <!-- Templated controls clip to their bounds by default, which cuts the shadows and focus rings drawn outside them. -->
+    <Style Selector="onboarding|OnboardingPaneView :is(UserControl),
+                     onboarding|OnboardingPaneView ComboBox.kcapField,
+                     onboarding|OnboardingPaneView ComboBox.kcapField /template/ DataValidationErrors,
+                     TextBox.onboardingField,
+                     TextBox.onboardingField /template/ DataValidationErrors,
+                     Button.onboardingPrimary,
+                     Button.onboardingEditionCard,
+                     Button.onboardingSecondary:focus-visible,
+                     Button.onboardingQuiet:focus-visible,
+                     Button.onboardingLink:focus-visible,
+                     RadioButton.onboardingSegment">
+        <Setter Property="ClipToBounds" Value="False" />
+    </Style>
     <Style Selector="Border.onboardingIslandShadow">
         <Setter Property="Margin" Value="10,0,10,10" />
         <Setter Property="CornerRadius" Value="16" />
@@ -316,7 +330,7 @@
         <Setter Property="Background" Value="{StaticResource KcapChipBrush}" />
         <Setter Property="BorderBrush" Value="{StaticResource KcapChipRimBrush}" />
         <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
-        <Setter Property="Padding" Value="{DynamicResource KcapChoicePadding}" />
+        <Setter Property="Padding" Value="{DynamicResource KcapActionPadding}" />
     </Style>
     <Style Selector="Button.onboardingSecondary /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="Background" Value="{StaticResource KcapChipBrush}" />

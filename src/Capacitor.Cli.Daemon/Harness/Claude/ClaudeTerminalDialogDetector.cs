@@ -36,8 +36,7 @@ internal static class ClaudeTerminalDialogDetector {
         var footer = Array.FindLastIndex(lines, l => l.Trim().Length > 0);
         if (footer < 0) return (null, false);
         var footerText = lines[footer].Trim();
-        var select = footerText.StartsWith(SelectFooter, StringComparison.Ordinal)
-                  || footerText.StartsWith(EnterHint, StringComparison.Ordinal) && ClosesWithEsc(footerText);
+        var select = IsSelectFooter(footerText);
         var approval = footerText.StartsWith(ApprovalFooter, StringComparison.Ordinal);
         var asked = false;
         string[] region;
@@ -51,7 +50,7 @@ internal static class ClaudeTerminalDialogDetector {
         } else {
             var form = footerText.StartsWith(FormFooter, StringComparison.Ordinal);
             var escOnly = !select && !approval && !form && ClosesWithEsc(footerText);
-            if (!select && !approval && !form && !escOnly) return FooterlessMenu(lines, footer, cols);
+            if (!select && !approval && !form && !escOnly) return AbovePromptBox(lines, cols) ?? FooterlessMenu(lines, footer, cols);
             // Approval previews have dashed rules around the command. Keep the command in the
             // screen-only fallback by starting at the solid dialog edge above the preview.
             var border = Array.FindLastIndex(lines, footer,
@@ -63,6 +62,32 @@ internal static class ClaudeTerminalDialogDetector {
             if (escOnly && (region.All(l => l.Trim().Length == 0) || IsPromptBoxBottom(lines, border))) return (null, false);
         }
 
+        return Menu(region, cols, select, asked);
+    }
+
+    static bool IsSelectFooter(string footerText) =>
+        footerText.StartsWith(SelectFooter, StringComparison.Ordinal)
+        || footerText.StartsWith(EnterHint, StringComparison.Ordinal) && ClosesWithEsc(footerText);
+
+    /// A select menu Claude opens between turns, such as the auto-mode setup offer, can be drawn above the
+    /// prompt box instead of in its place, and it takes the keyboard all the same. Its edge starts the row,
+    /// as no transcript output does, and only a menu read whole counts: the rows above the box are output too.
+    static (TerminalDialogDto? Dialog, bool IncompleteRedraw)? AbovePromptBox(string[] lines, int cols) {
+        if (ClaudePromptBox.Top(lines) is not { } box || box < 1) return null;
+
+        var footer = Array.FindLastIndex(lines, box - 1, l => l.Trim().Length > 0);
+        if (footer < 0 || !IsSelectFooter(lines[footer].Trim())) return null;
+
+        var border = Array.FindLastIndex(lines, footer, IsRule);
+        if (border < 0 || !IsPromptRule(lines[border])) return null;
+
+        var (dialog, incomplete) = Menu(lines[(border + 1)..footer], cols, select: true, asked: false);
+        if (incomplete) return (null, true);
+
+        return dialog is { Options.Count: > 0 } ? (dialog, false) : null;
+    }
+
+    static (TerminalDialogDto? Dialog, bool IncompleteRedraw) Menu(string[] region, int cols, bool select, bool asked) {
         // Forms and amendable approvals use the screen-only fallback; only select menus promise
         // that moving the cursor and pressing Enter is one answer.
         (List<string> options, int selected, int firstRow, bool incomplete) = select
