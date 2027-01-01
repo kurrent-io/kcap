@@ -901,12 +901,15 @@ public class ServerSessionsServiceTests {
         Connect(lane);
         await Eventually(() => service.Ended.Count == 20, "first read");
 
-        for (var i = 0; i < 10; i++) {
-            lane.SessionPushesSubject.OnNext(new SessionPush(SessionPushKind.ActiveChanged, "live-me"));
-            scheduler.AdvanceBy(TimeSpan.FromMilliseconds(100));
+        // Each window's read is waited out: reads run on their own thread, and one still running folds the next window into it.
+        for (var window = 0; window < 4; window++) {
+            var reads = listing.Count("active", null, 0);
+            for (var i = 0; i < 5; i++) {
+                lane.SessionPushesSubject.OnNext(new SessionPush(SessionPushKind.ActiveChanged, "live-me"));
+                scheduler.AdvanceBy(TimeSpan.FromMilliseconds(50));
+            }
+            await Eventually(() => listing.Count("active", null, 0) > reads, "a live re-read in each window of the stream");
         }
-
-        await Eventually(() => listing.Count("active", null, 0) >= 4, "live re-reads during the stream");
     }
 
     /// The server pushes every live session of the tenant to every client, and each re-read is

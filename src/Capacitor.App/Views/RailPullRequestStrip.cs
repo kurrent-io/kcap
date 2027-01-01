@@ -49,15 +49,13 @@ public sealed class RailPullRequestStrip : Panel {
 
     void EnsureControls() {
         if (_chips is not null) return;
-        _chips = new Chip[MaxChips];
-        for (var i = 0; i < MaxChips; i++) {
-            Children.Add(_chips[i] = new Chip());
-            _chips[i].Name = i == 0 ? "SessionPullRequestLink" : null;
-        }
+        // Named before they join the strip: once it is on screen a child is styled as it is added, and its name is then fixed.
+        _chips = [.. Enumerable.Range(0, MaxChips).Select(i => new Chip { Name = i == 0 ? "SessionPullRequestLink" : null })];
         _moreText = Number();
         _more = new Button { Name = "SessionMorePullRequests", Content = _moreText, IsVisible = false };
         _more.Classes.Add("railPr");
         _more.Click += OnMoreClick;
+        Children.AddRange(_chips);
         Children.Add(_more);
     }
 

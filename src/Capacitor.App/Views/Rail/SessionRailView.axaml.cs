@@ -31,7 +31,6 @@ public partial class SessionRailView : UserControl, IRowDropSurface {
         KeyboardDismissible(RailFilterButton);
         RailKeyboard.Attach(RailGroups, RailWorkItemGroups, RailSessionGroups);
         RailGroups.AddHandler(PointerPressedEvent, OnRowsPointerPressed, RoutingStrategies.Tunnel);
-        RailGroups.AddHandler(ToolTip.ToolTipOpeningEvent, OnSessionToolTipOpening);
         _ = new RowMenu(RailGroups, "railRow", row => (row, RailModel) switch {
             (RailSessionViewModel session, { } rail) => rail.MenuFor(session),
             (RailGroupViewModel group, { } rail) => rail.MenuFor(group),
@@ -136,10 +135,9 @@ public partial class SessionRailView : UserControl, IRowDropSurface {
             _ = Motion.Arrive.RunAsync(button, CancellationToken.None, (OpacityProperty, 0d, 1d));
     }
 
+    // The event is raised on the row alone and does not bubble, so each row carries this handler.
     void OnSessionToolTipOpening(object? sender, CancelRoutedEventArgs e) {
-        if (e.Source is not Control source) return;
-        if (RowButtonOf(source) is not { DataContext: RailSessionViewModel row } button) return;
-        if (!ReferenceEquals(ToolTip.GetTip(button), LazySessionTip)) return;
+        if (sender is not Button { DataContext: RailSessionViewModel row } button || !ReferenceEquals(ToolTip.GetTip(button), LazySessionTip)) return;
         if (Resources["SessionRowTipTemplate"] is IDataTemplate template && template.Build(row) is { } tip)
             ToolTip.SetTip(button, tip);
     }

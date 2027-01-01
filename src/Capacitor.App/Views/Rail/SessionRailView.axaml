@@ -337,7 +337,7 @@
         </Style>
         <Style Selector="Border.railSegment Border.kcapSegmentThumb">
             <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
-            <Setter Property="BorderBrush" Value="{StaticResource KcapSideRimBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource KcapSelectionRimBrush}" />
         </Style>
         <Style Selector="Border.railSegment:not(.pillReady) Button.railSegmentItem.active /template/ ContentPresenter#PART_ContentPresenter,
                          Border.railSegment:not(.pillReady) Button.railSegmentItem.active:pointerover /template/ ContentPresenter#PART_ContentPresenter,
@@ -410,6 +410,7 @@
         </Style>
         <Style Selector="RadioButton.railChoice:checked, RadioButton.railChoice:checked:pointerover, RadioButton.railChoice:checked:pressed">
             <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource KcapSelectionRimBrush}" />
             <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
             <Setter Property="FontWeight" Value="SemiBold" />
         </Style>
@@ -733,7 +734,7 @@
                                     ToolTip.Tip="{Binding Tooltip}" AutomationProperties.Name="{Binding Label}">
                                 <Grid ColumnDefinitions="Auto,*,Auto">
                                     <Border Grid.Column="0" Width="28" Margin="0,0,6,0" IsVisible="{Binding !HasSessions}">
-                                        <views:AppIcon Kind="Folder" Size="13" Classes="railWorkItemIcon"
+                                        <views:AppIcon Kind="Folder" Size="14" Classes="railWorkItemIcon"
                                                        HorizontalAlignment="Center" VerticalAlignment="Center" />
                                     </Border>
                                     <DockPanel Grid.Column="1" HorizontalAlignment="Left"
@@ -743,7 +744,7 @@
                                                    TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
                                                    Text="{Binding Label}" />
                                     </DockPanel>
-                                    <TextBlock Grid.Column="2" Classes="railMeta railWorkItemLive" Text="{Binding LiveText}"
+                                    <TextBlock Grid.Column="2" Classes="railMeta" Text="{Binding LiveText}"
                                                Foreground="{StaticResource KcapFaintBrush}"
                                                HorizontalAlignment="Right" VerticalAlignment="Center" Margin="6,0,0,0" IsHitTestVisible="False"
                                                IsVisible="{Binding LiveText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
@@ -802,7 +803,7 @@
                                     <Grid ColumnDefinitions="*,Auto">
                                     <Button Grid.ColumnSpan="2" Command="{Binding OpenCommand}" HorizontalAlignment="Stretch"
                                             HorizontalContentAlignment="Stretch" Padding="6,4,8,4" AttachedToVisualTree="OnSessionRowAttached"
-                                            ToolTip.Tip="{x:Static rail:SessionRailView.LazySessionTip}"
+                                            ToolTip.Tip="{x:Static rail:SessionRailView.LazySessionTip}" ToolTip.ToolTipOpening="OnSessionToolTipOpening"
                                             AutomationProperties.Name="{Binding RowAccessibleName}"
                                             Classes="railRow" Classes.live="{Binding IsLive}" Classes.selected="{Binding IsSelected}" Classes.marked="{Binding IsMarked}" Classes.unread="{Binding IsUnread}">
                                         <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto" RowSpacing="1">
@@ -955,7 +956,7 @@
                                     Background="{StaticResource KcapActivityBrush}" VerticalAlignment="Center" UseLayoutRounding="False"
                                     ToolTip.Tip="A session is running in another project"
                                     IsVisible="{Binding HasRunningElsewhere}" views:PulseClock.IsActive="{Binding HasRunningElsewhere}" />
-                            <views:AppIcon Grid.Column="3" Kind="ChevronsUpDown" Size="13" Classes="railProjectChevron" VerticalAlignment="Center" />
+                            <views:AppIcon Grid.Column="3" Kind="ChevronsUpDown" Size="12" Classes="railProjectChevron" VerticalAlignment="Center" />
                         </Grid>
                         <Button.Flyout>
                             <Flyout Placement="BottomEdgeAlignedLeft" VerticalOffset="4" FlyoutPresenterClasses="kcapPanel sidePaneFlyout">

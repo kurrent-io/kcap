@@ -443,7 +443,7 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
     }
 
     /// A session is working in a project the rail is not showing.
-    public bool HasRunningElsewhere => _project is not null && _projectOptions.Any(o => o.HasRunning && !o.IsCurrent && o.Project.Joined);
+    public bool HasRunningElsewhere => _project is not null && _projectOptions.Any(o => o is { HasRunning: true, IsCurrent: false, Project.Joined: true });
 
     // Rows whose status chip says Working, in any project.
     IReadOnlyList<AgentRow> _working = [];
@@ -949,9 +949,9 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
             .AutoRefresh(group => group.IsExpanded)
             .AutoRefresh(group => group.HasSessions)
             .ToCollection()
-            .Select(all => all.Any(group => group.HasSessions && group.IsExpanded))
+            .Select(all => all.Any(group => group is { HasSessions: true, IsExpanded: true }))
             .DistinctUntilChanged()
-            .ToProperty(this, x => x.AnyWorkItemExpanded, initialValue: _workItemGroupsSource.Any(group => group.HasSessions && group.IsExpanded))
+            .ToProperty(this, x => x.AnyWorkItemExpanded, initialValue: _workItemGroupsSource.Any(group => group is { HasSessions: true, IsExpanded: true }))
             .DisposeWith(_disposables);
         _canFoldWorkItems = _workItemGroupsSource.ToObservableChangeSet()
             .AutoRefresh(group => group.HasSessions)

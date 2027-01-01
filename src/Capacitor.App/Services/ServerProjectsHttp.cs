@@ -11,7 +11,7 @@ namespace Capacitor.App.Services;
 public static class ServerProjectsHttp {
     /// Null when the read says nothing (signed out, offline, a failed status), so the rail keeps what it shows.
     /// A tenant whose plan has no projects, or a server with none, answers an empty list.
-    public static Func<CancellationToken, Task<IReadOnlyList<RailProject>?>> Reader(ICapacitorHttpClient? http, ProfileContext? profiles) => ct => Task.Run<IReadOnlyList<RailProject>?>(async () => {
+    public static Func<CancellationToken, Task<IReadOnlyList<RailProject>?>> Reader(ICapacitorHttpClient? http, ProfileContext? profiles) => ct => Task.Run(async () => {
         var serverUrl = profiles?.Resolution.ServerUrl;
         if (http is null || profiles is null || string.IsNullOrEmpty(serverUrl)) return null;
         try {
