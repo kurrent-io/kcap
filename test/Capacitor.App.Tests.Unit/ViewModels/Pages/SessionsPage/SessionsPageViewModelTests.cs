@@ -129,7 +129,7 @@ public class SessionsPageViewModelTests {
     [NotInParallel("AvaloniaSession")]
     public Task Search_and_the_work_item_filter_narrow_the_rows_read_and_the_owner_filter_asks_the_server() => Run(async (sessions, _, _, page) => {
         await Assert.That(page.WorkItems.Select(choice => choice.Label))
-            .IsEquivalentTo(["Any work item", "No work item", "Desktop: offline queue"], CollectionOrdering.Matching);
+            .IsEquivalentTo(["Any", "None", "Desktop: offline queue"], CollectionOrdering.Matching);
         await Assert.That(page.Owners.Select(choice => choice.Label)).IsEquivalentTo(["Anyone", "You", "Ada"], CollectionOrdering.Matching);
         await Assert.That(page.Count).IsEqualTo("3 sessions");
 

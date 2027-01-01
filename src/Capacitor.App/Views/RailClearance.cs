@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.VisualTree;
 using Capacitor.App.Platform.Mac;
 
 namespace Capacitor.App.Views;
@@ -48,11 +49,15 @@ public static class RailClearance {
 
         void OnChanged(object? sender, EventArgs e) => Apply();
 
-        view.AttachedToVisualTree += (_, _) => {
+        void OnAttached() {
             window = TopLevel.GetTopLevel(view) as MainWindow;
             if (window is not null) window.RailClearanceChanged += OnChanged;
             Apply();
-        };
+        }
+
+        // A template part is already in the tree when its control first sees it.
+        if (view.IsAttachedToVisualTree()) OnAttached();
+        view.AttachedToVisualTree += (_, _) => OnAttached();
         view.DetachedFromVisualTree += (_, _) => {
             if (window is not null) window.RailClearanceChanged -= OnChanged;
             window = null;
