@@ -18,7 +18,7 @@ public static class KcapMcpServers {
     /// which toolsets it has, and a call's tool which one it is for. The two servers left out have tools that share a name
     /// with a toolset's.</summary>
     public static bool HasToolsets(string server) =>
-        server is "kcap" or ['k', 'c', 'a', 'p', '-' or '_', ..] && server is not ("kcap-judge" or KcapMcpRegistry.ReservedResultChannelId);
+        server is "kcap" or ['k', 'c', 'a', 'p', '-' or '_', ..] && server.Replace('_', '-') is not ("kcap-judge" or KcapMcpRegistry.ReservedResultChannelId);
 
     /// <summary>The one server whose registration carries a driver stamp (see <see cref="ForHarness"/>).</summary>
     internal const string FlowsServerName = "kcap-flows";

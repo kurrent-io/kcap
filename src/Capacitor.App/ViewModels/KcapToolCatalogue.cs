@@ -9,6 +9,7 @@ namespace Capacitor.App.ViewModels;
 /// kcap server, so another vendor's `save_memory` is not ours.
 public static class KcapToolCatalogue {
     const string McpPrefix = "mcp__";
+    const string KcapPlugin = "plugin_kcap_";
     const string Separator = "__";
     const string PiPrefix = "kcap_";
     const string SelectPrefix = "select:";
@@ -206,8 +207,8 @@ public static class KcapToolCatalogue {
         token.Contains('_', StringComparison.Ordinal) || token.StartsWith(McpPrefix, StringComparison.Ordinal);
 
     // (server, tool) for `mcp__<server>__<tool>` or Pi's `kcap_<server>_<tool>`; (null, name) for a
-    // bare name. A plugin server segment (`plugin_kcap_kcap-plans`, `plugin_linear_linear`) keeps
-    // its last `_`-separated token.
+    // bare name. A plugin server segment (`plugin_linear_linear`) keeps its last `_`-separated token, and
+    // one of kcap's own all that follows the plugin, because the server's name can hold a `_` itself.
     static (string? Server, string Tool) Split(string name) {
         if (name.StartsWith(PiPrefix, StringComparison.Ordinal)) {
             var piRest = name[PiPrefix.Length..];
@@ -223,7 +224,9 @@ public static class KcapToolCatalogue {
         var cut = rest.LastIndexOf(Separator, StringComparison.Ordinal);
         if (cut <= 0) return ("", cut < 0 ? rest : rest[(cut + Separator.Length)..]);
         var server = rest[..cut];
-        if (server.StartsWith("plugin_", StringComparison.Ordinal)) server = server[(server.LastIndexOf('_') + 1)..];
+        if (server.StartsWith(KcapPlugin, StringComparison.Ordinal) && KcapMcpServers.HasToolsets(server[KcapPlugin.Length..]))
+            server = server[KcapPlugin.Length..];
+        else if (server.StartsWith("plugin_", StringComparison.Ordinal)) server = server[(server.LastIndexOf('_') + 1)..];
         return (server, rest[(cut + Separator.Length)..]);
     }
 

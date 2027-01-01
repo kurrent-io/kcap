@@ -619,8 +619,7 @@ switch (command) {
             return 1;
         }
 
-        // A command that ignored these would serve more than it was asked to.
-        if (args[1] is not ['-', ..] && args.Skip(2).FirstOrDefault(a => a.Split('=')[0] is "--toolsets" or "--read-only") is { } misplaced) {
+        if (args[1] is not ['-', ..] && McpToolsetOptions.MisplacedIn(args.Skip(2)) is { } misplaced) {
             Console.Error.WriteLine($"kcap mcp {args[1]} does not take {misplaced}. Use: kcap mcp --toolsets <names> [--read-only]");
 
             return 1;

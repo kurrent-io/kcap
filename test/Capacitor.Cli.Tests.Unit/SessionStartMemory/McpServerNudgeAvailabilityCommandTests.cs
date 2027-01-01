@@ -41,6 +41,10 @@ public class McpServerNudgeAvailabilityCommandTests {
     [Arguments("""  "kcap-work": {"command":"kcap","args":["mcp","--toolsets","plans","--readonly"]}  """)]
     [Arguments("""  "kcap-work": {"command":"kcap","args":["mcp","--toolsets=plans"]}  """)]
     [Arguments("""  "linear": {"command":"linear","args":["mcp","plans"]}  """)]
+    [Arguments("""  "kcap-plans": {"command":"kcap","args":["mcp","plans","--read-only"]}  """)]
+    [Arguments("""  "kcap-plans": {"command":"kcap","args":["mcp","plans","--toolsets=plans"]}  """)]
+    [Arguments("""  "kcap-plans": {"command":"kcap","args":["mcp","judge"]}  """)]
+    [Arguments("""  "kcap-work": {"command":"uvx","args":["mcp","run","kcap-plans"]}  """)]
     public async Task Anything_else_does_not(string entries) => await Assert.That(PlansAreServedBy(entries)).IsFalse();
 
     [Test]
@@ -49,6 +53,8 @@ public class McpServerNudgeAvailabilityCommandTests {
     [Arguments("""  "kcap-plans": {"command":"kcap mcp plans"}  """)]
     [Arguments("""  "kcap-plans": {"url":"https://kcap.test/mcp"}  """)]
     [Arguments("""  "kcap-plans": {"command":"kcap"}  """)]
+    [Arguments("""  "kcap-plans": {"command":[]}  """)]
+    [Arguments("""  "kcap-plans": {"command":"uvx","args":["mcp","run","kcap-plans"]}  """)]
     public async Task An_entry_that_does_not_show_its_server_goes_by_its_name(string entries) {
         await Assert.That(PlansAreServedBy(entries)).IsTrue();
         await Assert.That(McpServerNudgeAvailability.IsRegisteredFor(HarnessId.Cursor, Harnesses, "sessions")).IsFalse();

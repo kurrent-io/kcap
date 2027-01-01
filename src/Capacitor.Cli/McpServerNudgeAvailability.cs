@@ -70,18 +70,23 @@ static class McpServerNudgeAvailability {
     static bool Serves(string name, IReadOnlyList<string> commandLine, string toolset) {
         string[] args = [.. commandLine.Skip(1).SkipWhile(a => a != "mcp")];
 
+        var goesByName = name.Equals($"kcap-{toolset}", StringComparison.OrdinalIgnoreCase);
+
         // A wrapper script, a whole command in one string, or a url.
-        if (args.Length == 0) return name.Equals($"kcap-{toolset}", StringComparison.OrdinalIgnoreCase);
-        if (!KcapBinaryCommand.IsKcap(commandLine[0]) && !KcapMcpServers.HasToolsets(name.ToLowerInvariant())) return false;
+        if (args.Length == 0) return goesByName;
+
+        var isKcap = KcapBinaryCommand.IsKcap(commandLine[0]);
+        if (!isKcap && !KcapMcpServers.HasToolsets(name.ToLowerInvariant())) return false;
 
         args = args[1..];
 
         return args switch {
             [['-', ..], ..]    => McpToolsetOptions.Parse(args, out _) is { } options && options.Toolsets.Contains(toolset)
                                && (!options.ReadOnly || McpToolsetTools.ByToolset[toolset].All(t => t.Annotations.ReadOnlyHint is true)),
-            ["artefacts", ..]  => toolset == "pages",
-            [var alone, ..]    => alone == toolset,
-            _                  => false,
+            [var alone, .. var rest] when alone is "artefacts" || KcapMcpToolsets.Names.Contains(alone) =>
+                (alone is "artefacts" ? "pages" : alone) == toolset && McpToolsetOptions.MisplacedIn(rest) is null,
+            // Another program's own `mcp`, such as `uvx mcp run …`.
+            _                  => !isKcap && goesByName,
         };
     }
 

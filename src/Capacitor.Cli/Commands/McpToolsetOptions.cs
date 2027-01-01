@@ -24,6 +24,12 @@ sealed record McpToolsetOptions(IReadOnlySet<string> Toolsets, bool ReadOnly, Pr
     /// <summary>What to tell the user although the server starts, null when there is nothing.</summary>
     public string? Warning { get; init; }
 
+    /// <summary>The first of these options given to one of the commands that serve a single toolset, null when there is
+    /// none. Such a command refuses it: ignoring it would serve more than it was asked to.</summary>
+    /// <param name="args">What comes after the command.</param>
+    public static string? MisplacedIn(IEnumerable<string> args) =>
+        args.FirstOrDefault(a => a.Split('=')[0] is ToolsetsOption or ReadOnlyOption);
+
     /// <param name="args">What comes after <c>kcap mcp</c>.</param>
     /// <param name="refusal">Why nothing was parsed, null when something was.</param>
     public static McpToolsetOptions? Parse(string[] args, out string? refusal) {

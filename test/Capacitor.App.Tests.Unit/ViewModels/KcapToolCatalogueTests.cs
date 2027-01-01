@@ -87,6 +87,7 @@ public class KcapToolCatalogueTests {
     [Arguments("kcap-work")]
     [Arguments("kcap-knowledge")]
     [Arguments("kcap-sharing")]
+    [Arguments("kcap_work")]
     public async Task A_tool_reads_the_same_on_any_kcap_server(string server) {
         foreach (var toolset in KcapMcpToolsets.Names)
         foreach (var tool in McpServerTools.ByServer[$"kcap-{toolset}"]) {
@@ -112,6 +113,7 @@ public class KcapToolCatalogueTests {
     /// The judge has tools of its own under names the toolsets use too.
     [Test]
     [Arguments("mcp__kcap-judge__get_transcript")]
+    [Arguments("mcp__kcap_judge__get_transcript")]
     [Arguments("mcp__plugin_kcap_kcap-judge__list_turns")]
     [Arguments("mcp__kcap-flow-result__submit_review_result")]
     [Arguments("mcp__kcap__retired_tool")]
