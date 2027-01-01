@@ -145,6 +145,8 @@ public partial class ChatTabViewSmokeTests {
             int VisibleRow() => panel.ProjectedRowAt(original.Offset.Y);
 
             // Dragging the viewport outline keeps it under the pointer where it was grabbed.
+            // For a moment after a scroll the map holds the row heights from before it; a drag uses the live ones.
+            await WaitUntilAsync(() => !map.Frozen, what: "the map's live geometry");
             var initialRow = VisibleRow();
             var outline = map.Viewport()!.Value;
             var grab = map.TranslatePoint(new Point(map.Bounds.Width / 2, outline.Top + 2), host.Window)!.Value;

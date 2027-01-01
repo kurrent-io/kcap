@@ -1,0 +1,23 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:views="clr-namespace:Capacitor.App.Views"
+             xmlns:workItemPage="clr-namespace:Capacitor.App.ViewModels.Pages.WorkItemPage"
+             x:Class="Capacitor.App.Views.Pages.WorkItemSummaryLine"
+             x:DataType="workItemPage:WorkItemPageViewModel">
+    <UserControl.Styles>
+        <Style Selector="TextBlock">
+            <Setter Property="FontSize" Value="{StaticResource KcapFontSizeBody}" />
+            <Setter Property="Foreground" Value="{StaticResource KcapMutedBrush}" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+    </UserControl.Styles>
+    <StackPanel Orientation="Horizontal" Spacing="6">
+        <TextBlock Text="Work item" />
+        <TextBlock Text="·" />
+        <views:AppIcon Kind="{Binding StatusIcon}" Size="12" VerticalAlignment="Center"
+                       Foreground="{Binding Status, Converter={x:Static views:WorkStatusBrushConverter.Instance}}" />
+        <TextBlock Text="{Binding StatusLabel}" />
+        <TextBlock Text="·" IsVisible="{Binding HasSlices}" />
+        <TextBlock Text="{Binding SlicesDoneText}" IsVisible="{Binding HasSlices}" />
+    </StackPanel>
+</UserControl>

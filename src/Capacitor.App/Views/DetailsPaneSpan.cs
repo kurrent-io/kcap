@@ -1,7 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
-using Avalonia.Media;
 
 namespace Capacitor.App.Views;
 
@@ -38,7 +37,6 @@ public sealed class DetailsPaneSpan {
 
     public void Settle() {
         _pane.ClearValue(Layoutable.MarginProperty);
-        _pane.ClearValue(Panel.BackgroundProperty);
         _pane.ClearValue(Visual.ZIndexProperty);
     }
 
@@ -49,7 +47,6 @@ public sealed class DetailsPaneSpan {
     }
 
     void Cover(double reach) {
-        _pane.Background ??= _pane.FindResource("KcapCanvasBrush") as IBrush;
         // Over the splitter, which would otherwise draw a line where the pane's edge was.
         _pane.ZIndex = 1;
         _pane.Margin = Edge(reach);

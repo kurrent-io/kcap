@@ -13,6 +13,9 @@ public sealed record WorkItemPageLink(
     bool IsPullRequest) {
     public bool IsMerged => string.Equals(State, "merged", StringComparison.OrdinalIgnoreCase);
 
+    /// Nothing is left to do on it, so it sorts after what is still open.
+    public bool IsSettled => State?.ToLowerInvariant() is "merged" or "closed" or "done" or "completed" or "canceled" or "cancelled";
+
     public LucideIconKind Icon => !IsPullRequest ? LucideIconKind.CircleDot
         : new PullRequestStatus(DisplayState, DisplayState.ToLowerInvariant()) switch {
             { IconKind: { } icon } => icon,

@@ -129,7 +129,7 @@ public class SessionsPageViewModelTests {
     [NotInParallel("AvaloniaSession")]
     public Task Search_and_the_work_item_filter_narrow_the_rows_read_and_the_owner_filter_asks_the_server() => Run(async (sessions, _, _, page) => {
         await Assert.That(page.WorkItems.Select(choice => choice.Label))
-            .IsEquivalentTo(["Any work item", "No work item", "Desktop: offline queue"], CollectionOrdering.Matching);
+            .IsEquivalentTo(["Any", "None", "Desktop: offline queue"], CollectionOrdering.Matching);
         await Assert.That(page.Owners.Select(choice => choice.Label)).IsEquivalentTo(["Anyone", "You", "Ada"], CollectionOrdering.Matching);
         await Assert.That(page.Count).IsEqualTo("3 sessions");
 
@@ -151,6 +151,21 @@ public class SessionsPageViewModelTests {
         },
         Sessions()[3],
         Sessions()[4],
+    ]);
+
+    /// A row shows no owner on the viewer's sessions, but the viewer's name still finds them.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task Searching_the_viewers_own_name_finds_their_sessions() => Run(async (sessions, filter, _, page) => {
+        sessions.ViewerIdsSubject.OnNext(new HashSet<string>(StringComparer.Ordinal) { "github:1" });
+        filter.OnNext((RailScope.Team, null));
+        await Assert.That(page.DateSections[0].Rows[0].OwnerName).IsNull();
+
+        page.Search = "ada";
+        await Assert.That(page.DateSections.SelectMany(section => section.Rows).Select(row => row.SessionId)).IsEquivalentTo(["s2"]);
+    }, [
+        Sessions()[2] with { Owner = new() { UserId = "github:1", DisplayName = "Ada" } },
+        Sessions()[3],
     ]);
 
     [Test]

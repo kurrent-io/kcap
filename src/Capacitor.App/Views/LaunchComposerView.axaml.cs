@@ -10,6 +10,7 @@ using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using Capacitor.App.Services;
 using Capacitor.App.ViewModels;
 using Lucide.Avalonia;
@@ -37,10 +38,34 @@ public partial class LaunchComposerView : UserControl {
 
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change) {
         base.OnPropertyChanged(change);
-        if (change.Property == CompactProperty) Classes.Set("compact", Compact);
+        if (change.Property != CompactProperty) return;
+        Classes.Set("compact", Compact);
+        GoalCard.Classes.Set("launcherGoalCard", !Compact);
+        FollowReadingColumn();
+    }
+
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e) {
+        base.OnAttachedToVisualTree(e);
+        FollowReadingColumn();
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e) {
+        base.OnDetachedFromVisualTree(e);
+        _readingColumn?.Dispose();
+        _readingColumn = null;
+    }
+
+    // As wide as the session composer, so the chat it starts opens with its composer in the same place.
+    void FollowReadingColumn() {
+        _readingColumn?.Dispose();
+        _readingColumn = Compact && this.IsAttachedToVisualTree()
+            ? ChatReadingColumn.FollowMeasure(this, width => ComposerStack.MaxWidth = width)
+            : null;
+        if (!Compact) ComposerStack.ClearValue(MaxWidthProperty);
     }
 
     readonly Composer _composer;
+    IDisposable? _readingColumn;
     Flyout? _openMenu;
     IDisposable? _nudgeEnd;
     IDisposable? _fills;

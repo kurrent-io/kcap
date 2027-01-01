@@ -9,17 +9,10 @@
              x:DataType="vm:RemoteSessionViewModel">
     <!-- The session's process lives on another machine: the header, the switch over the server's
          streams, and the two actions that reach across. -->
-    <!-- The shared scope lines a docked work item page's header divider up with the session header's. -->
-    <Grid x:Name="SplitGrid" ColumnDefinitions="*,320" Grid.IsSharedSizeScope="True">
+    <Grid x:Name="SplitGrid" ColumnDefinitions="*,320">
     <Border Grid.Column="0" Classes="workspaceIslandShadow">
     <Border Classes="workspaceIsland">
-    <Grid>
-        <Grid.RowDefinitions>
-            <RowDefinition Height="Auto" SharedSizeGroup="PaneHeader" />
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="*" />
-            <RowDefinition Height="Auto" />
-        </Grid.RowDefinitions>
+    <Grid RowDefinitions="Auto,Auto,*,Auto">
         <Panel x:Name="HeaderOverlay" Grid.Row="0" ZIndex="5" Classes.terminalActive="{Binding IsTerminalActive}">
             <views:BackdropBlur Kind="TopEdge" Margin="0,0,0,-28" />
             <Border x:Name="SessionHeader" Classes="workspaceHeader"
@@ -30,7 +23,10 @@
                                               IsVisible="{Binding $parent[views:MainWindow].((vm:MainWindowViewModel)DataContext).DockedWorkItem, Converter={x:Static ObjectConverters.IsNull}}" />
                     <views:SessionTitleEditor x:Name="WorkItemTitle" DataContext="{Binding $parent[views:MainWindow].((vm:MainWindowViewModel)DataContext).DockedWorkItem.TitleEditor}"
                                               IsVisible="{Binding $parent[views:MainWindow].((vm:MainWindowViewModel)DataContext).DockedWorkItem, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                    <pageViews:WorkItemSummaryLine DataContext="{Binding $parent[views:MainWindow].((vm:MainWindowViewModel)DataContext).DockedWorkItem}"
+                                                   IsVisible="{Binding $parent[views:MainWindow].((vm:MainWindowViewModel)DataContext).DockedWorkItem, Converter={x:Static ObjectConverters.IsNotNull}}" />
                     <TextBlock x:Name="RemoteSubtitle" Text="{Binding RepoLabelText}" FontSize="{StaticResource KcapFontSizeBody}"
+                               IsVisible="{Binding $parent[views:MainWindow].((vm:MainWindowViewModel)DataContext).DockedWorkItem, Converter={x:Static ObjectConverters.IsNull}, FallbackValue=True}"
                                Foreground="{StaticResource KcapMutedBrush}" TextTrimming="CharacterEllipsis" />
                 </StackPanel>
                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
@@ -204,7 +200,7 @@
                 </MultiBinding>
             </views:WorkContextView.IsVisible>
         </views:WorkContextView>
-        <Border BorderBrush="{StaticResource KcapBorderBrush}" BorderThickness="1,0,0,0"
+        <Border Classes="dockedPage"
                 IsVisible="{Binding $parent[views:MainWindow].((vm:MainWindowViewModel)DataContext).DockedPage, Converter={x:Static ObjectConverters.IsNotNull}}">
             <ContentControl x:Name="DockedPageHost"
                             Content="{Binding $parent[views:MainWindow].((vm:MainWindowViewModel)DataContext).DockedPage}">

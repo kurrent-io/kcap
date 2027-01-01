@@ -14,8 +14,8 @@ namespace Capacitor.App.ViewModels.Pages.SessionsPage;
 public sealed class SessionsPageViewModel : ReactiveObject, IPage {
     public const int PageSize = 20;
 
-    public static readonly PageFilterOption AnyWorkItem = new(null, "Any work item");
-    public static readonly PageFilterOption NoWorkItem = new("-", "No work item");
+    public static readonly PageFilterOption AnyWorkItem = new(null, "Any") { IsFixed = true };
+    public static readonly PageFilterOption NoWorkItem = new("-", "None") { IsFixed = true };
 
     readonly CompositeDisposable _disposables = new();
     readonly IServerSessionsService _sessions;
@@ -193,7 +193,8 @@ public sealed class SessionsPageViewModel : ReactiveObject, IPage {
 
         var query = _search.Trim();
         if (query.Length == 0) return true;
-        string?[] searchableText = [row.Title, row.Subtitle, row.OwnerName];
+        // The session's own owner: a row leaves the name off the viewer's sessions.
+        string?[] searchableText = [row.Title, row.Subtitle, session.Owner?.DisplayName, session.Owner?.Username];
         return searchableText.Any(text => text?.Contains(query, StringComparison.OrdinalIgnoreCase) == true);
     }
 

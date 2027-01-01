@@ -88,7 +88,7 @@ public sealed class WorkspaceSwitchCover {
         var restore = new CompositeDisposable();
         foreach (var island in _pane.GetVisualDescendants().OfType<Border>()) {
             if (island.Classes.Contains("workspaceIslandShadow") || island.Classes.Contains("launcherIslandShadow")
-                || island.Classes.Contains("workContextChrome"))
+                || island.Classes.Contains("workItemIslandShadow") || island.Classes.Contains("workContextChrome"))
                 restore.Add(island.SetValue(Border.BoxShadowProperty, default, BindingPriority.Animation) ?? Disposable.Empty);
         }
         return restore;

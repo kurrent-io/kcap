@@ -1,7 +1,8 @@
 <Styles xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:views="clr-namespace:Capacitor.App.Views"
-        xmlns:rail="clr-namespace:Capacitor.App.Views.Rail">
+        xmlns:rail="clr-namespace:Capacitor.App.Views.Rail"
+        xmlns:pages="clr-namespace:Capacitor.App.Views.Pages">
     <Styles.Resources>
         <ResourceDictionary>
             <ResourceDictionary.ThemeDictionaries>
@@ -156,8 +157,25 @@
         <Setter Property="BorderThickness" Value="0" />
     </Style>
 
+    <Style Selector="Border.workItemIslandShadow">
+        <Setter Property="Background" Value="{StaticResource KcapReadingPaneBrush}" />
+    </Style>
+    <Style Selector="Border.workItemIslandShadow.starter">
+        <Setter Property="BorderBrush" Value="{StaticResource KcapBorderBrush}" />
+        <Setter Property="BorderThickness" Value="0,0,1,0" />
+    </Style>
+    <!-- The line between a chat and the work item docked beside it; Modern has the gap between islands. -->
+    <Style Selector="Border.dockedPage">
+        <Setter Property="BorderBrush" Value="{StaticResource KcapBorderBrush}" />
+        <Setter Property="BorderThickness" Value="1,0,0,0" />
+    </Style>
+    <Style Selector=":is(TopLevel).modern Border.dockedPage">
+        <Setter Property="BorderThickness" Value="0" />
+    </Style>
     <Style Selector=":is(TopLevel).modern Border.workspaceIslandShadow,
-                     :is(TopLevel).modern Border.launcherIslandShadow">
+                     :is(TopLevel).modern Border.launcherIslandShadow,
+                     :is(TopLevel).modern Border.workItemIslandShadow,
+                     :is(TopLevel).modern pages|ListPage /template/ Border#PART_IslandShadow">
         <Setter Property="Margin" Value="5,52,5,10" />
         <Setter Property="CornerRadius" Value="16" />
         <Setter Property="BorderThickness" Value="1" />
@@ -165,13 +183,24 @@
         <Setter Property="Background" Value="{StaticResource KcapReadingPaneBrush}" />
     </Style>
     <Style Selector=":is(TopLevel).modernGlass Border.workspaceIslandShadow,
-                     :is(TopLevel).modernGlass Border.launcherIslandShadow">
+                     :is(TopLevel).modernGlass Border.launcherIslandShadow,
+                     :is(TopLevel).modernGlass Border.workItemIslandShadow,
+                     :is(TopLevel).modernGlass pages|ListPage /template/ Border#PART_IslandShadow">
         <Setter Property="BoxShadow" Value="{DynamicResource KcapModernIslandShadow}" />
     </Style>
     <Style Selector=":is(TopLevel).modern Border.workspaceIsland,
-                     :is(TopLevel).modern Border.launcherIsland">
+                     :is(TopLevel).modern Border.launcherIsland,
+                     :is(TopLevel).modern pages|ListPage /template/ Border#PART_Island">
         <Setter Property="CornerRadius" Value="15" />
         <Setter Property="ClipToBounds" Value="True" />
+    </Style>
+    <!-- The fade at the list's edge separates it from the header here. -->
+    <Style Selector=":is(TopLevel).modern pages|ListPage /template/ Border#PART_Header">
+        <Setter Property="BorderThickness" Value="0" />
+    </Style>
+    <!-- With no divider, the header's own padding is the whole gap. -->
+    <Style Selector=":is(TopLevel).modern pages|ListPage /template/ pages|ListPageToolbar#PART_Toolbar">
+        <Setter Property="Margin" Value="20,0,20,8" />
     </Style>
     <Style Selector=":is(TopLevel).modern Grid#LauncherPane">
         <Setter Property="Margin" Value="24,14,24,20" />
@@ -210,12 +239,16 @@
     <Style Selector=":is(TopLevel).modern views|WorkContextView ScrollBar:vertical,
                      :is(TopLevel).modern rail|SessionRailView ScrollBar:vertical,
                      :is(TopLevel).modern TabControl.settingsSidebar ScrollBar:vertical,
-                     :is(TopLevel).modern views|LauncherPaneView ScrollBar:vertical">
+                     :is(TopLevel).modern views|LauncherPaneView ScrollBar:vertical,
+                     :is(TopLevel).modern ScrollViewer#WorkItemScroll /template/ ScrollBar#PART_VerticalScrollBar,
+                     :is(TopLevel).modern pages|ListPage /template/ ScrollViewer#PART_Scroll /template/ ScrollBar#PART_VerticalScrollBar">
         <Setter Property="Margin" Value="0,12,1,12" />
     </Style>
     <Style Selector=":is(TopLevel).modern rail|SessionRailView ScrollViewer#RailScroll,
                      :is(TopLevel).modern views|WorkContextView ScrollViewer#PaneScroll,
                      :is(TopLevel).modern views|LauncherPaneView > ScrollViewer,
+                     :is(TopLevel).modern ScrollViewer#WorkItemScroll,
+                     :is(TopLevel).modern pages|ListPage /template/ ScrollViewer#PART_Scroll,
                      :is(TopLevel).modern TabControl.settingsSidebar /template/ ScrollViewer#PART_SidebarScroll,
                      :is(TopLevel).modern ScrollViewer#InboxList">
         <Setter Property="views:ScrollEdgeFade.FadeLength" Value="22" />

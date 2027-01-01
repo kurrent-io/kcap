@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Documents;
 using Avalonia.Media;
 using Avalonia.Media.TextFormatting;
 
@@ -91,16 +92,25 @@ public sealed class ChatReadingColumn {
     /// the topic rail every agent row is indented by.
     internal double Measure => _measureOverride ?? (double.IsNaN(_character)
         ? double.PositiveInfinity
-        : Math.Ceiling(_character * (HasWindowToItself ? WideMeasureCharacters : MeasureCharacters))
-            + ChatVirtualizingPanel.RailWidth);
+        : Width(_character, HasWindowToItself ? WideMeasureCharacters : MeasureCharacters));
 
     void OnRailChanged(object? sender, EventArgs e) => Apply();
 
-    void OnReadingFamily(object? value) {
-        var family = value as FontFamily ?? _view.FontFamily;
-        var size = _view.TryFindResource(ProseSizeKey, out var found) && found is double d ? d : FallbackProseSize;
+    /// Reports the column's widest beside a rail or work context, now and whenever the reading font changes.
+    internal static IDisposable FollowMeasure(Control view, Action<double> apply) =>
+        view.GetResourceObservable(ReadingFamilyKey).Subscribe(family => apply(Width(CharacterWidth(view, family), MeasureCharacters)));
+
+    static double Width(double character, int characters) => Math.Ceiling(character * characters) + ChatVirtualizingPanel.RailWidth;
+
+    static double CharacterWidth(Control view, object? readingFamily) {
+        var family = readingFamily as FontFamily ?? view.GetValue(TextElement.FontFamilyProperty);
+        var size = view.TryFindResource(ProseSizeKey, out var found) && found is double d ? d : FallbackProseSize;
         using var layout = new TextLayout(Sample, new Typeface(family), size, null);
-        _character = layout.WidthIncludingTrailingWhitespace / Sample.Length;
+        return layout.WidthIncludingTrailingWhitespace / Sample.Length;
+    }
+
+    void OnReadingFamily(object? value) {
+        _character = CharacterWidth(_view, value);
         Apply();
     }
 

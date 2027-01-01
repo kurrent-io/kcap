@@ -27,7 +27,8 @@ public partial class WorkItemPageView : UserControl, IRowDropSurface {
         // Tunnels, since the field handles Enter itself before a bubbling handler sees it.
         AddHandler(KeyDownEvent, OnComposerKeyDown, RoutingStrategies.Tunnel);
         AttachedToVisualTree += (_, _) => LayOut();
-        StarterHeader.SizeChanged += (_, _) => MatchHeader();
+        RailClearance.Attach(this, StarterHeader);
+        RailClearance.Attach(this, PageHeader);
         SizeChanged += (_, _) => LayOut();
         StarterSplitter.DragCompleted += (_, _) => {
             if (TopLevel.GetTopLevel(this) is MainWindow window) window.Panes.ContextWidth = StarterGrid.ColumnDefinitions[1].ActualWidth;
@@ -50,17 +51,6 @@ public partial class WorkItemPageView : UserControl, IRowDropSurface {
             compactGhostWidth: 440, glides: false);
     }
 
-    // Expanded, the page is outside the chat's shared size scope, so the row copies the chat header's height, kept by the
-    // hidden workspace view, and the tabs stay put as the page docks or expands.
-    void MatchHeader() {
-        var header = StarterPane.IsVisible ? StarterHeader : (TopLevel.GetTopLevel(this) as MainWindow)?.WorkspaceHost.Presenter?.Child switch {
-            WorkspaceView local => local.SessionHeader,
-            RemoteSessionView remote => remote.SessionHeader,
-            _ => null,
-        };
-        HeaderGrid.RowDefinitions[0].MinHeight = header?.Bounds.Height ?? 0;
-    }
-
     protected override void OnDataContextChanged(EventArgs e) {
         base.OnDataContextChanged(e);
         if (_page is not null) _page.PropertyChanged -= OnPageChanged;
@@ -79,7 +69,6 @@ public partial class WorkItemPageView : UserControl, IRowDropSurface {
         page.Width = starting ? new GridLength(width) : new GridLength(1, GridUnitType.Star);
         page.MinWidth = starting ? PaneLayout.ContextMinWidth : 0;
         page.MaxWidth = starting ? PaneLayout.MaxWidth(Bounds.Width, PaneLayout.ContextMinWidth, PaneLayout.SessionMinWidth) : double.PositiveInfinity;
-        MatchHeader();
     }
 
     void OnPageChanged(object? sender, PropertyChangedEventArgs e) {
@@ -203,10 +192,10 @@ public partial class WorkItemPageView : UserControl, IRowDropSurface {
 
     void IRowDropSurface.DragLeft() => Outline(null);
 
-    // The tree's rows mark a drop themselves.
+    // The tree's rows mark a drop themselves; the groups under it do not.
     RowDropTarget? OutlinedTargetAt(object carried, Point at) {
         var target = DropTargetAt(carried, at);
-        Outline(_page?.IsList == true ? target?.Zone : null);
+        Outline(_page?.IsList == true || target?.Zone.Classes.Contains("group") == true ? target?.Zone : null);
         return target;
     }
 

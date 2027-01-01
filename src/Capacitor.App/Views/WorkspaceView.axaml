@@ -9,17 +9,10 @@
              x:DataType="vm:WorkspaceViewModel">
     <!-- Two columns: the workspace proper, and the work-context pane sized by ContextPaneSizing. The
          terminal keeps its own column, so the size it reports to the PTY is the real center width. -->
-    <!-- The shared scope lines a docked work item page's header divider up with the session header's. -->
-    <Grid x:Name="SplitGrid" ColumnDefinitions="*,320" Grid.IsSharedSizeScope="True">
+    <Grid x:Name="SplitGrid" ColumnDefinitions="*,320">
     <Border Grid.Column="0" Classes="workspaceIslandShadow">
     <Border Classes="workspaceIsland">
-    <Grid>
-        <Grid.RowDefinitions>
-            <RowDefinition Height="Auto" SharedSizeGroup="PaneHeader" />
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="*" />
-            <RowDefinition Height="Auto" />
-        </Grid.RowDefinitions>
+    <Grid RowDefinitions="Auto,Auto,*,Auto">
         <!-- Header: title over checkout · Chat/Terminal switch · actions.
              Harness/transport live in the work-context pane; leaving is the rail's job. -->
         <Panel x:Name="HeaderOverlay" Grid.Row="0" ZIndex="5" Classes.terminalActive="{Binding IsTerminalActive}">
@@ -32,7 +25,10 @@
                                               IsVisible="{Binding $parent[views:MainWindow].((vm:MainWindowViewModel)DataContext).DockedWorkItem, Converter={x:Static ObjectConverters.IsNull}}" />
                     <views:SessionTitleEditor x:Name="WorkItemTitle" DataContext="{Binding $parent[views:MainWindow].((vm:MainWindowViewModel)DataContext).DockedWorkItem.TitleEditor}"
                                               IsVisible="{Binding $parent[views:MainWindow].((vm:MainWindowViewModel)DataContext).DockedWorkItem, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                    <pageViews:WorkItemSummaryLine DataContext="{Binding $parent[views:MainWindow].((vm:MainWindowViewModel)DataContext).DockedWorkItem}"
+                                                   IsVisible="{Binding $parent[views:MainWindow].((vm:MainWindowViewModel)DataContext).DockedWorkItem, Converter={x:Static ObjectConverters.IsNotNull}}" />
                     <TextBlock x:Name="WorkspaceSubtitle" Text="{Binding RepoLabelText}" FontSize="{StaticResource KcapFontSizeBody}"
+                               IsVisible="{Binding $parent[views:MainWindow].((vm:MainWindowViewModel)DataContext).DockedWorkItem, Converter={x:Static ObjectConverters.IsNull}, FallbackValue=True}"
                                Foreground="{StaticResource KcapMutedBrush}" TextTrimming="CharacterEllipsis" />
                 </StackPanel>
                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
@@ -137,7 +133,7 @@
     <Panel x:Name="ContextColumn" Grid.Column="1">
         <views:WorkContextView x:Name="WorkContextHost" DataContext="{Binding WorkContext}"
                                IsVisible="{Binding $parent[views:MainWindow].((vm:MainWindowViewModel)DataContext).DockedPage, Converter={x:Static ObjectConverters.IsNull}}" />
-        <Border BorderBrush="{StaticResource KcapBorderBrush}" BorderThickness="1,0,0,0"
+        <Border Classes="dockedPage"
                 IsVisible="{Binding $parent[views:MainWindow].((vm:MainWindowViewModel)DataContext).DockedPage, Converter={x:Static ObjectConverters.IsNotNull}}">
             <ContentControl x:Name="DockedPageHost"
                             Content="{Binding $parent[views:MainWindow].((vm:MainWindowViewModel)DataContext).DockedPage}">
