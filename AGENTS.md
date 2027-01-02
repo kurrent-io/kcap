@@ -25,8 +25,8 @@ review context via MCP tools.
 
 Deliberate choices a change can silently undo — each looks like a bug until you know why.
 `docs/superpowers/specs/` holds the designs. There is no changelog file: the reasoning behind a
-change lives in its PR description and the recorded sessions that produced it — trace it with the
-kcap-review and kcap-sessions MCP tools (`search_context`, `search_sessions`), and do not add a
+change lives in its PR description and the recorded sessions that produced it — trace it with
+kcap's MCP tools (`search_pr_context`, `search_sessions`), and do not add a
 running notes file that every PR edits.
 
 - **A vendor either contains borrowed review or does not offer it.** Cursor and Copilot read a
@@ -45,6 +45,13 @@ running notes file that every PR edits.
   update still runs the old server, with tools this kcap may not know. A tool name alone never earns
   trust: a repository's `.mcp.json` can name a server so its tools carry `mcp__plugin_kcap_`, and a call
   without the report gets no trust.
+- **A kcap MCP server is added only for a different trust level, or for tools that must be removable as a
+  whole.** Every agent session keeps one process per server for its whole life, used or not, so a new tool
+  goes into an existing toolset, and a new toolset into one of the four servers of `KcapMcpServers.All`.
+  Codex and Gemini take trust for a whole server, so none mixes the toolsets of
+  `KcapMcpToolsets.AutoApproved` with others; flows stands alone because a flow participant must not start
+  flows. New tools are named `<resource>_<action>`, and no two toolsets share a name. `kcap mcp <toolset>`
+  stays as the command for one toolset, because a config an older kcap wrote starts it.
 - **The daemon never looks for a credential.** No keychain read, prompt, cache, persistence or
   default command: it forwards what the operator exported, or runs the one command they configured,
   and only when a borrowed launch needs it. Availability is configuration presence, never execution

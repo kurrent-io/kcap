@@ -10,6 +10,7 @@ using Capacitor.Cli.Core.Harness.Copilot;
 using Capacitor.Cli.Core.Harness.Grok;
 using Capacitor.Cli.Core.Harness.Kiro;
 using Capacitor.Cli.Core.LocalIpc;
+using Capacitor.Cli.Core.Mcp;
 using Capacitor.Cli.Core.Policy;
 using Capacitor.Cli.Daemon.Acp;
 using Capacitor.Cli.Daemon.Harness.Cursor;
@@ -70,7 +71,9 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
         // Kiro only: the engine Kiro Crew bundles, asked per launch because Crew's updates move it.
         Func<KiroCrewEngine?>? findCrewEngine = null,
         // Kiro only: where the engine runs from in place of Crew's own folder; null runs it there.
-        KiroCrewEngineCopies? crewEngineCopies = null
+        KiroCrewEngineCopies? crewEngineCopies = null,
+        // Grok only: the old kcap servers its own configs start, asked per launch because a refresh replaces them.
+        Func<IReadOnlyList<KcapMcpServer>>? findOldKcapServers = null
     ) : IHostedAgentRuntimeFactory {
     /// <summary>The delegate the interaction bridge calls to answer a request. With a desktop
     /// surface wired, a permission is raced across the web card and the desktop card (first wins);
@@ -759,10 +762,10 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
             ? AcpUnattendedInteractionPolicy.Fail
         : descriptor.UnattendedInteractionPolicy;
 
-    static IReadOnlyList<AcpMcpServerSpec> InteractiveMcpServers(AcpVendorDescriptor descriptor, RuntimeStartContext ctx) =>
+    IReadOnlyList<AcpMcpServerSpec> InteractiveMcpServers(AcpVendorDescriptor descriptor, RuntimeStartContext ctx) =>
         AcpPrReviewMcp.AddTo(
             descriptor.InjectsKcapMcpServers
-                ? [.. AcpInteractiveKcapMcp.Build(ctx, descriptor.Vendor), .. ctx.McpServers ?? []]
+                ? [.. AcpInteractiveKcapMcp.Build(ctx, descriptor.Vendor, findOldKcapServers?.Invoke() ?? []), .. ctx.McpServers ?? []]
                 : ctx.McpServers ?? [],
             ctx, ctx.LaunchIdentity!);
 

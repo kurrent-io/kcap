@@ -4,7 +4,7 @@ namespace Capacitor.Cli;
 
 /// <summary>
 /// The SessionStart "plans" nudge: it tells the agent to declare the plan document and task list it
-/// works from through the kcap-plans MCP tools, and what a plan is for. Like the work-items nudge it is a pure
+/// works from through the plan MCP tools, and what a plan is for. Like the work-items nudge it is a pure
 /// function of the session id, composed at the output layer after the lease-gated fragments are
 /// decided, and gated on the server being materialized in the invoking harness's config.
 /// </summary>
@@ -15,7 +15,7 @@ static class PlansNudgeEmitter {
 
     /// <summary>
     /// Resolves the nudge fragment for a harness: <c>null</c> (emit nothing) when the user opted out
-    /// (<c>disable_plans_nudge</c>), when <c>kcap-plans</c> is not materialized in that harness's
+    /// (<c>disable_plans_nudge</c>), when no server with the plan tools is materialized in that harness's
     /// config, or when there is no usable session id; otherwise the built nudge.
     /// <paramref name="codexConfigPath"/> is the availability gate's test seam and is null in production.
     /// </summary>
@@ -38,7 +38,7 @@ static class PlansNudgeEmitter {
 
         return
             "## Plans\n" +
-            "Plans and tasks are declared through the kcap-plans MCP tools: when you write or are handed a " +
+            "Plans and tasks are declared through kcap's MCP tools: when you write or are handed a " +
             "plan, spec or design document, declare it with `declare_plan_document`, and again after each change to it; " +
             "when a plan has discrete steps, declare them with `set_plan_tasks` and record every status change with `update_plan_task`. " +
             $"After compaction `get_plan` returns the list, and if a tool cannot resolve the session, pass `session_id` (`{id}`) explicitly. " +

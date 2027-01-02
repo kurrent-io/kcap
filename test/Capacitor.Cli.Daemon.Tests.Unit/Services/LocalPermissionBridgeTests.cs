@@ -644,7 +644,7 @@ public class LocalPermissionBridgeTests {
 
         try {
             await bridge.StartAsync(CancellationToken.None);
-            var reviewerUrl = bridge.RegisterReviewerToken(["kcap-review"]);
+            var reviewerUrl = bridge.RegisterReviewerToken(["kcap-work"]);
 
             using var client = CreateClient();
 
@@ -728,7 +728,7 @@ public class LocalPermissionBridgeTests {
 
         try {
             await bridge.StartAsync(CancellationToken.None);
-            var reviewerUrl = bridge.RegisterReviewerToken(["kcap-review"]);
+            var reviewerUrl = bridge.RegisterReviewerToken(["kcap-work"]);
 
             using var client = CreateClient();
 
@@ -762,7 +762,7 @@ public class LocalPermissionBridgeTests {
 
         try {
             await bridge.StartAsync(CancellationToken.None);
-            var reviewerUrl = bridge.RegisterReviewerToken(["kcap-review"]);
+            var reviewerUrl = bridge.RegisterReviewerToken(["kcap-work"]);
 
             using var client = CreateClient();
 
@@ -785,7 +785,7 @@ public class LocalPermissionBridgeTests {
 
         try {
             await bridge.StartAsync(CancellationToken.None);
-            var reviewerUrl = bridge.RegisterReviewerToken(["kcap-review"]);
+            var reviewerUrl = bridge.RegisterReviewerToken(["kcap-work"]);
 
             using var client = CreateClient();
 
@@ -810,7 +810,7 @@ public class LocalPermissionBridgeTests {
 
         try {
             await bridge.StartAsync(CancellationToken.None);
-            var reviewerUrl = bridge.RegisterReviewerToken(["kcap-review"]);
+            var reviewerUrl = bridge.RegisterReviewerToken(["kcap-work"]);
 
             using var client = CreateClient();
 
@@ -836,7 +836,7 @@ public class LocalPermissionBridgeTests {
 
         try {
             await bridge.StartAsync(CancellationToken.None);
-            var reviewerUrl = bridge.RegisterReviewerToken(["kcap-review"]);
+            var reviewerUrl = bridge.RegisterReviewerToken(["kcap-work"]);
 
             using var client = CreateClient();
 
@@ -862,7 +862,7 @@ public class LocalPermissionBridgeTests {
 
         try {
             await bridge.StartAsync(CancellationToken.None);
-            var reviewerUrl = bridge.RegisterReviewerToken(["kcap-review"]);
+            var reviewerUrl = bridge.RegisterReviewerToken(["kcap-work"]);
 
             using var client = CreateClient();
 
@@ -973,7 +973,7 @@ public class LocalPermissionBridgeTests {
         var (bridge, server) = CreateBridge((_, _, _, _, _) => Task.FromResult(new PermissionDecision("deny", null, null)));
         try {
             await bridge.StartAsync(CancellationToken.None);
-            var reviewerUrl = bridge.RegisterReviewerToken(["kcap-review"]);
+            var reviewerUrl = bridge.RegisterReviewerToken(["kcap-work"]);
 
             using var client = CreateClient();
             var payload = new { session_id = "abc", tool_name = "get_pr_summary" };   // bare Codex name
@@ -990,10 +990,10 @@ public class LocalPermissionBridgeTests {
         var (bridge, server) = CreateBridge((_, _, _, _, _) => Task.FromResult(new PermissionDecision("deny", null, null)));
         try {
             await bridge.StartAsync(CancellationToken.None);
-            var reviewerUrl = bridge.RegisterReviewerToken(["kcap-review"]);
+            var reviewerUrl = bridge.RegisterReviewerToken(["kcap-work"]);
 
             using var client = CreateClient();
-            var payload = new { session_id = "abc", tool_name = "mcp__kcap_review__get_pr_summary" };  // Claude form
+            var payload = new { session_id = "abc", tool_name = "mcp__kcap_work__get_pr_summary" };  // Claude form
             using var r = await client.PostAsync($"{reviewerUrl}/claude/permission-request", JsonContent.Create(payload));
 
             await Assert.That((int)r.StatusCode).IsEqualTo(200);
@@ -1007,7 +1007,7 @@ public class LocalPermissionBridgeTests {
         var (bridge, server) = CreateBridge((_, _, _, _, _) => Task.FromResult(new PermissionDecision("deny", null, null)));
         try {
             await bridge.StartAsync(CancellationToken.None);
-            var reviewerUrl = bridge.RegisterReviewerToken(["kcap-review"]);
+            var reviewerUrl = bridge.RegisterReviewerToken(["kcap-work"]);
 
             using var client = CreateClient();
             var payload = new { session_id = "abc", tool_name = "submit_review_result" };
@@ -1021,11 +1021,11 @@ public class LocalPermissionBridgeTests {
 
     [Test, NotInParallel(nameof(LocalPermissionBridgeTests))]
     public async Task Reviewer_token_denies_server_qualified_tool_outside_bound_allowlist() {
-        // Bound to kcap-review only; a kcap-memory (write) call is out of allowlist → DENY, never a prompt.
+        // Bound to kcap-work only; a kcap-memory (write) call is out of allowlist → DENY, never a prompt.
         var (bridge, server) = CreateBridge((_, _, _, _, _) => Task.FromResult(new PermissionDecision("allow", null, null)));
         try {
             await bridge.StartAsync(CancellationToken.None);
-            var reviewerUrl = bridge.RegisterReviewerToken(["kcap-review"]);
+            var reviewerUrl = bridge.RegisterReviewerToken(["kcap-work"]);
 
             using var client = CreateClient();
             var payload = new { session_id = "abc", tool_name = "mcp__kcap_memory__save_memory" };
@@ -1038,17 +1038,19 @@ public class LocalPermissionBridgeTests {
     }
 
     /// <summary>A bound server's name is not enough: a tool this daemon has not classified as
-    /// unattended-safe, as an MCP binary of another version could expose, is denied.</summary>
+    /// unattended-safe, as an MCP binary of another version could expose, is denied. Codex sends the tool's name alone.</summary>
     [Test, NotInParallel(nameof(LocalPermissionBridgeTests))]
-    public async Task Reviewer_token_denies_an_unclassified_tool_on_a_bound_server() {
+    [Arguments("claude", "mcp__kcap_work__publish_work")]
+    [Arguments("codex", "publish_work")]
+    public async Task Reviewer_token_denies_an_unclassified_tool_on_a_bound_server(string vendor, string tool) {
         var (bridge, server) = CreateBridge((_, _, _, _, _) => Task.FromResult(new PermissionDecision("allow", null, null)));
         try {
             await bridge.StartAsync(CancellationToken.None);
-            var reviewerUrl = bridge.RegisterReviewerToken(["kcap-review"]);
+            var reviewerUrl = bridge.RegisterReviewerToken(["kcap-work"]);
 
             using var client = CreateClient();
-            var payload = new { session_id = "abc", tool_name = "mcp__kcap_review__post_review_comment" };
-            using var r = await client.PostAsync($"{reviewerUrl}/claude/permission-request", JsonContent.Create(payload));
+            var payload = new { session_id = "abc", tool_name = tool };
+            using var r = await client.PostAsync($"{reviewerUrl}/{vendor}/permission-request", JsonContent.Create(payload));
 
             await Assert.That(await Behavior(r)).IsEqualTo("deny");
             await Assert.That(server.Calls.Count).IsEqualTo(0);
@@ -1062,7 +1064,7 @@ public class LocalPermissionBridgeTests {
         var (bridge, server) = CreateBridge((_, _, _, _, _) => Task.FromResult(new PermissionDecision("allow", null, null)));
         try {
             await bridge.StartAsync(CancellationToken.None);
-            var reviewerUrl = bridge.RegisterReviewerToken(["kcap-review"]);
+            var reviewerUrl = bridge.RegisterReviewerToken(["kcap-work"]);
 
             using var client = CreateClient();
             var payload = new { session_id = "abc", tool_name = "Bash" };
@@ -1080,7 +1082,7 @@ public class LocalPermissionBridgeTests {
         try {
             bridge.AttributeHandler = q => q.SessionId == ReviewerSession ? AutoReviewer() : null;
             await bridge.StartAsync(CancellationToken.None);
-            var reviewerUrl = bridge.RegisterReviewerToken(["kcap-review"], agent: AutoReviewer());
+            var reviewerUrl = bridge.RegisterReviewerToken(["kcap-work"], agent: AutoReviewer());
 
             using var client = CreateClient();
             var payload = new { session_id = ReviewerSession, tool_name = "Bash" };
@@ -1101,7 +1103,7 @@ public class LocalPermissionBridgeTests {
             var asked = 0;
             bridge.AttributeHandler = q => q.SessionId == ReviewerSession && Interlocked.Increment(ref asked) > 2 ? AutoReviewer() : null;
             await bridge.StartAsync(CancellationToken.None);
-            var reviewerUrl = bridge.RegisterReviewerToken(["kcap-review"], agent: AutoReviewer());
+            var reviewerUrl = bridge.RegisterReviewerToken(["kcap-work"], agent: AutoReviewer());
 
             using var client = CreateClient();
             using var r = await client.PostAsync($"{reviewerUrl}/codex/permission-request",
@@ -1123,7 +1125,7 @@ public class LocalPermissionBridgeTests {
         var (bridge, server) = CreateBridge((_, _, _, _, _) => Task.FromResult(new PermissionDecision("allow", null, null)));
         try {
             await bridge.StartAsync(CancellationToken.None);
-            var reviewerUrl = bridge.RegisterReviewerToken(["kcap-review"],
+            var reviewerUrl = bridge.RegisterReviewerToken(["kcap-work"],
                 agent: AutoReviewer() with { PolicySnapshot = DenyingPolicy });
             var asked       = 0;
             bridge.AttributeHandler = _ => {
@@ -1154,7 +1156,7 @@ public class LocalPermissionBridgeTests {
         };
         try {
             await bridge.StartAsync(CancellationToken.None);
-            var reviewerUrl = bridge.RegisterReviewerToken(["kcap-review"], agent: AutoReviewer());
+            var reviewerUrl = bridge.RegisterReviewerToken(["kcap-work"], agent: AutoReviewer());
 
             using var client = CreateClient();
             using var r = await client.PostAsync($"{reviewerUrl}/codex/permission-request",
@@ -1175,7 +1177,7 @@ public class LocalPermissionBridgeTests {
         try {
             bridge.AttributeHandler = q => q.SessionId == ReviewerSession ? AutoReviewer() : new AttributedAgent("someone-else");
             await bridge.StartAsync(CancellationToken.None);
-            var reviewerUrl = bridge.RegisterReviewerToken(["kcap-review"], agent: AutoReviewer());
+            var reviewerUrl = bridge.RegisterReviewerToken(["kcap-work"], agent: AutoReviewer());
 
             using var client = CreateClient();
             using var r = await client.PostAsync($"{reviewerUrl}/codex/permission-request",
@@ -1191,7 +1193,7 @@ public class LocalPermissionBridgeTests {
         var (bridge, server) = CreateBridge((_, _, _, _, _) => Task.FromResult(new PermissionDecision("allow", null, null)));
         try {
             await bridge.StartAsync(CancellationToken.None);
-            var reviewerUrl = bridge.RegisterReviewerToken(["kcap-review"], agent: AutoReviewer());
+            var reviewerUrl = bridge.RegisterReviewerToken(["kcap-work"], agent: AutoReviewer());
 
             using var client = CreateClient();
             using var bound = await client.PostAsync($"{reviewerUrl}/codex/permission-request",
@@ -1214,7 +1216,7 @@ public class LocalPermissionBridgeTests {
         var (bridge, server) = CreateBridge((_, _, _, _, _) => Task.FromResult(new PermissionDecision("allow", null, null)));
         try {
             await bridge.StartAsync(CancellationToken.None);
-            var reviewerUrl = bridge.RegisterReviewerToken(["kcap-review"], agent: AutoReviewer());
+            var reviewerUrl = bridge.RegisterReviewerToken(["kcap-work"], agent: AutoReviewer());
 
             using var client = CreateClient();
             using var r = await client.PostAsync($"{reviewerUrl}/claude/permission-request",
@@ -1230,7 +1232,7 @@ public class LocalPermissionBridgeTests {
         var (bridge, server) = CreateBridge();
         try {
             await bridge.StartAsync(CancellationToken.None);
-            var reviewerUrl = bridge.RegisterReviewerToken(["kcap-review"]);
+            var reviewerUrl = bridge.RegisterReviewerToken(["kcap-work"]);
 
             using var client = CreateClient();
             using var r = await client.PostAsync($"{reviewerUrl}/codex/permission-request", JsonContent.Create(new { session_id = "abc" }));
@@ -1245,7 +1247,7 @@ public class LocalPermissionBridgeTests {
         var (bridge, server) = CreateBridge();
         try {
             await bridge.StartAsync(CancellationToken.None);
-            var reviewerUrl = bridge.RegisterReviewerToken(["kcap-review"]);
+            var reviewerUrl = bridge.RegisterReviewerToken(["kcap-work"]);
 
             using var client = CreateClient();
             using var r = await client.PostAsync($"{reviewerUrl}/codex/permission-request", JsonContent.Create(new { tool_name = "get_pr_summary" }));
@@ -1276,7 +1278,7 @@ public class LocalPermissionBridgeTests {
         var (bridge, _) = CreateBridge();
         try {
             await bridge.StartAsync(CancellationToken.None);
-            var reviewerUrl = bridge.RegisterReviewerToken(["kcap-review"]);
+            var reviewerUrl = bridge.RegisterReviewerToken(["kcap-work"]);
             bridge.RevokeReviewerToken(reviewerUrl);
 
             using var client = CreateClient();
@@ -1303,7 +1305,7 @@ public class LocalPermissionBridgeTests {
             using var client = CreateClient();
 
             for (var i = 0; i < 200; i++) {
-                var reviewerUrl = bridge.RegisterReviewerToken(["kcap-review"]);
+                var reviewerUrl = bridge.RegisterReviewerToken(["kcap-work"]);
                 bridge.RevokeReviewerToken(reviewerUrl);
                 using var r = await client.PostAsync(
                     $"{reviewerUrl}/codex/permission-request",
@@ -1318,8 +1320,8 @@ public class LocalPermissionBridgeTests {
         var (bridge, _) = CreateBridge((_, _, _, _, _) => Task.FromResult(new PermissionDecision("deny", null, null)));
         try {
             await bridge.StartAsync(CancellationToken.None);
-            var urlA = bridge.RegisterReviewerToken(["kcap-review"]);
-            var urlB = bridge.RegisterReviewerToken(["kcap-review"]);
+            var urlA = bridge.RegisterReviewerToken(["kcap-work"]);
+            var urlB = bridge.RegisterReviewerToken(["kcap-work"]);
             bridge.RevokeReviewerToken(urlA);
 
             using var client = CreateClient();
@@ -1338,7 +1340,7 @@ public class LocalPermissionBridgeTests {
         var (bridge, _) = CreateBridge(logger: log);
         try {
             await bridge.StartAsync(CancellationToken.None);
-            var reviewerUrl = bridge.RegisterReviewerToken(["kcap-review"]);
+            var reviewerUrl = bridge.RegisterReviewerToken(["kcap-work"]);
             var token       = new Uri(reviewerUrl).AbsolutePath.Trim('/');
 
             using var client = CreateClient();
@@ -1357,7 +1359,7 @@ public class LocalPermissionBridgeTests {
         var (bridge, server) = CreateBridge((_, _, _, _, _) => Task.FromResult(new PermissionDecision("allow", null, null)));
         try {
             await bridge.StartAsync(CancellationToken.None);
-            var reviewerUrl = bridge.RegisterReviewerToken(["kcap-review"]);
+            var reviewerUrl = bridge.RegisterReviewerToken(["kcap-work"]);
 
             using var client = CreateClient();
             using var r = await client.PostAsync($"{reviewerUrl}/claude/permission-request", JsonContent.Create(new { session_id = "abc", tool_name = "Bash" }));
@@ -1373,7 +1375,7 @@ public class LocalPermissionBridgeTests {
         var (bridge, server) = CreateBridge();
         try {
             await bridge.StartAsync(CancellationToken.None);
-            var reviewerUrl = bridge.RegisterReviewerToken(["kcap-review"]);
+            var reviewerUrl = bridge.RegisterReviewerToken(["kcap-work"]);
 
             using var client = CreateClient();
             // "----" → "" after dash-strip → not a usable session id → 400 before any auto-approval.
@@ -1389,7 +1391,7 @@ public class LocalPermissionBridgeTests {
         var (bridge, server) = CreateBridge();
         try {
             await bridge.StartAsync(CancellationToken.None);
-            var reviewerUrl = bridge.RegisterReviewerToken(["kcap-review"]);
+            var reviewerUrl = bridge.RegisterReviewerToken(["kcap-work"]);
 
             using var client = CreateClient();
             using var r = await client.PostAsync($"{reviewerUrl}/codex/permission-request", JsonContent.Create(new { session_id = "abc", tool_name = "   " }));
@@ -1405,7 +1407,7 @@ public class LocalPermissionBridgeTests {
         try {
             await bridge.StartAsync(CancellationToken.None);
             var first = ReviewGeneration("first");
-            var reviewerUrl = bridge.RegisterReviewerToken(["kcap-review"], first);
+            var reviewerUrl = bridge.RegisterReviewerToken(["kcap-work"], first);
 
             using var client = CreateClient();
             using var response = await client.GetAsync(
@@ -1422,7 +1424,7 @@ public class LocalPermissionBridgeTests {
         var (bridge, _) = CreateBridge();
         try {
             await bridge.StartAsync(CancellationToken.None);
-            var reviewerUrl = bridge.RegisterReviewerToken(["kcap-review"], ReviewGeneration("one"));
+            var reviewerUrl = bridge.RegisterReviewerToken(["kcap-work"], ReviewGeneration("one"));
             using var client = CreateClient();
 
             using var shared = await client.GetAsync(
@@ -1452,7 +1454,7 @@ public class LocalPermissionBridgeTests {
             await bridge.StartAsync(CancellationToken.None);
             var first = ReviewGeneration("first");
             var second = ReviewGeneration("second");
-            var reviewerUrl = bridge.RegisterReviewerToken(["kcap-review"], first);
+            var reviewerUrl = bridge.RegisterReviewerToken(["kcap-work"], first);
 
             var retired = bridge.PublishReviewerContext(reviewerUrl, second);
 
@@ -1635,7 +1637,7 @@ public class LocalPermissionBridgeTests {
         await bridge.StartAsync(CancellationToken.None);
 
         try {
-            var reviewerUrl = bridge.RegisterReviewerToken(["kcap-review"]);
+            var reviewerUrl = bridge.RegisterReviewerToken(["kcap-work"]);
 
             using var client = CreateClient();
             var response = await client.PostAsync($"{reviewerUrl}/flow-result",

@@ -4,9 +4,18 @@ This plugin integrates [kcap](../README.md) with Claude Code and Codex CLI by au
 
 ## What it does
 
-**MCP servers** — stdio servers auto-registered on plugin install (no manual `claude mcp add` or `~/.codex/config.toml` edit):
+**MCP servers** — four stdio servers auto-registered on plugin install (no manual `claude mcp add` or `~/.codex/config.toml` edit):
 
-### `kcap-sessions`
+| Server | Tools for |
+|--------|-----------|
+| `kcap-work` | work items, plans, past sessions, PR review, handoff, analytics |
+| `kcap-knowledge` | team memory, retained facts and curated skills |
+| `kcap-sharing` | pages, sharing, passing work to colleagues |
+| `kcap-flows` | flows and hosted agents |
+
+Each runs `kcap mcp --toolsets <names>`, and `kcap mcp --help` describes every toolset. The most used ones:
+
+### Sessions (`kcap-work`)
 
 Search and recall past kcap sessions from inside the agent.
 
@@ -27,13 +36,13 @@ Search and recall past kcap sessions from inside the agent.
 
 Repo-aware: it resolves the cwd to a repo hash at startup, so `search_sessions` defaults to *this* repo.
 
-### `kcap-handoff`
+### Handoff (`kcap-work`)
 
 | Tool | Description |
 |------|-------------|
 | `continue_session` | Attach this session to another session's work items and unfinished plans; refuses while that session may still be running; `current_session_id` names the taking-over session where the harness does not expose it |
 
-### `kcap-review`
+### PR review (`kcap-work`)
 
 PR review context tools. Each PR-scoped tool accepts an optional `pr` argument (`"owner/repo#123"` or a GitHub PR URL), so you can review any PR from any branch — no need to check it out first. When `pr` is omitted, the server falls back to the PR passed at startup (set by `kcap review <pr>`) or to git auto-detection against the current branch.
 
@@ -41,12 +50,12 @@ PR review context tools. Each PR-scoped tool accepts an optional `pr` argument (
 |------|-------------|----------|
 | `get_pr_summary` | Overview: sessions, files changed, test runs | optional |
 | `list_pr_files` | Files changed with session links and event counts | optional |
-| `get_file_context` | Why a specific file was changed, with transcript excerpts | optional |
-| `search_context` | Free-text search across session transcripts | optional |
-| `list_sessions` | Sessions that contributed to the PR | optional |
-| `get_transcript` | Full transcript of a specific session | n/a (keys off `session_id`) |
+| `get_pr_file_context` | Why a specific file was changed, with transcript excerpts | optional |
+| `search_pr_context` | Free-text search across session transcripts | optional |
+| `list_pr_sessions` | Sessions that contributed to the PR | optional |
+| `get_pr_transcript` | Full transcript of a specific session | n/a (keys off `session_id`) |
 
-### `kcap-memory`
+### Memory (`kcap-knowledge`)
 
 Search, save, and update durable team memories — preferences, feedback, project facts, and references scoped to you, your team, or the org.
 
@@ -65,9 +74,9 @@ Search, save, and update durable team memories — preferences, feedback, projec
 
 Repo- and machine-aware: it resolves the cwd to a repo hash and the local persisted machine id at startup to scope saves and bias search results.
 
-### `kcap-analytics`
+### Analytics (`kcap-work`)
 
-Governed read-only SQL over the org's curated coding-agent analytics views (sessions, tool/skill/token usage, cost, commits, PRs, evals). Auto-registered for every supported harness — it resolves its repo scope from the working directory, so it rides the same registration path as `kcap-sessions`.
+Governed read-only SQL over the org's curated coding-agent analytics views (sessions, tool/skill/token usage, cost, commits, PRs, evals).
 
 | Tool | Description |
 |------|-------------|
@@ -76,7 +85,7 @@ Governed read-only SQL over the org's curated coding-agent analytics views (sess
 
 Repo-aware: defaults to the cwd's repo; pass `scope: "global"` for org-wide questions. Requires `kcap login` and a kcap-server new enough to expose the `/api/analytics` endpoints.
 
-### `kcap-pages`
+### Pages (`kcap-sharing`)
 
 Publish a self-contained HTML page — a plan, a report, a comparison, the artifact the user asked for — and get back a link to share. With kcap installed, "make me an artifact" means a page: the agent publishes it here instead of with its harness's own artifact tool, puts the link in its reply, and also opens it in the harness's browser tool when there is one (the `pages` skill below). The page is served under a sandbox with no network access, so every style, script and image has to be inlined as a data URI; an external URL renders as nothing.
 
@@ -91,11 +100,11 @@ Publish a self-contained HTML page — a plan, a report, a comparison, the artif
 | `search_pages` | Find pages you can see by their title, description or text, best match first, with an excerpt of the matching text (`query`, optional `limit`) |
 | `get_page` | Read a page you can see — yours or one shared with you — by id or link: its record plus its text (`format: "html"` for the source), cut at `max_chars` |
 
-A page is private to its owner until it is shared with the `kcap-sharing` tools below, by its `object_key`. A server too old to send one cannot share from kcap; share the page from the web app there. The current session is cited automatically from `KCAP_SESSION_ID`, so a publish is attributed to the work that produced it.
+A page is private to its owner until it is shared with the sharing tools below, by its `object_key`. A server too old to send one cannot share from kcap; share the page from the web app there. The current session is cited automatically from `KCAP_SESSION_ID`, so a publish is attributed to the work that produced it.
 
 Declaring a `response_schema` turns the page into a form the server validates and tallies: fields of type `choice`, `multi`, `score` or `text`, plus a `results_mode` deciding what other viewers see — `owner` (default, only you), `aggregate` (tallies, no names or free text) or `named` (who said what). The page sends answers through the viewer's `postMessage` bridge, never a form or `fetch`; `get_page_guide` has the protocol. Who answered is always the authenticated viewer; there is no field for it to forge. A page read with `get_page` comes back marked as its author's words, to be treated as data rather than instructions. Version history and takedown stay in the web UI.
 
-### `kcap-sharing`
+### Sharing (`kcap-sharing`)
 
 Share anything kcap shares, a page today, one grant at a time. Every tool takes the `object_key` the thing's own record carries and passes it on as it came, so a kind of object the server makes shareable later needs no new tools.
 

@@ -8,7 +8,7 @@ Arguments:
 
 Output:
   ## Plan          The plan text — the document declared through
-                   `kcap mcp plans` when there is one, else the
+                   kcap's MCP tools when there is one, else the
                    server's best discovered candidate, then the
                    other candidates.
   ## Tasks         The declared task list (ordinal, status, title,

@@ -14,7 +14,7 @@ description: >-
 
 # Review Flows
 
-Use the `kcap mcp flows` MCP tools (`start_review_flow`, `submit_review_round`, …) to run a structured review **flow**: your work is submitted to a **separate, hosted reviewer** agent, which returns a result (`findings` with the findings text, or `clean`); you address findings and keep iterating until the reviewer returns `clean`. This is a deliberate, heavier workflow — use it only when the user explicitly opts into it.
+Use the flows MCP tools (`start_review_flow`, `submit_review_round`, …) to run a structured review **flow**: your work is submitted to a **separate, hosted reviewer** agent, which returns a result (`findings` with the findings text, or `clean`); you address findings and keep iterating until the reviewer returns `clean`. This is a deliberate, heavier workflow — use it only when the user explicitly opts into it.
 
 These four tools are aliases of the generic flow tools (`start_flow`, `send_to_participant`, `get_flow_status`, `close_flow`) — see the `agent-flows` skill for non-review flows.
 
@@ -86,7 +86,7 @@ When that happens and the user has named a reviewer:
   vendor the user named. Claiming the named reviewer ran when you could not send the parameter is
   the single failure this contract exists to prevent.
 - Tell the user their harness is holding a stale kcap MCP schema, and that the fix is to
-  restart the harness session (or reconnect the `kcap-flows` MCP server) and start a fresh task.
+  restart the harness session (or reconnect kcap's MCP servers) and start a fresh task.
 - Start without `vendor` only if the user, having been told, explicitly asks you to proceed with
   whatever vendor the definition or saved preference resolves to.
 
@@ -130,7 +130,7 @@ capability, and the server rejects the override rather than silently ignoring it
 
 After applying the role-surface safety gate, if `start_review_flow` / `submit_review_round` are not among the tools available in this session:
 
-- Do NOT run `kcap mcp flows` from a shell, do NOT handshake it over stdio/JSON-RPC, and do NOT edit any MCP configuration.
+- Do NOT run `kcap mcp` from a shell, do NOT handshake it over stdio/JSON-RPC, and do NOT edit any MCP configuration.
 - If `submit_review_result` is present and the prompt contains a round token/result contract, you are a hosted reviewer. Skip this driver workflow, perform the review directly, and submit through that tool. Tool absence alone is not proof that you are a reviewer.
 - If neither the flows tools nor the reviewer result contract is present, the integration is missing. Tell the user to run `kcap setup` or reinstall/update the kcap plugin, then restart the harness. Do not start a shell JSON-RPC workaround or edit MCP configuration from the session.
 

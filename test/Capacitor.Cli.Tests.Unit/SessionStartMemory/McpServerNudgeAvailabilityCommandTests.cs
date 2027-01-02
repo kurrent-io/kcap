@@ -45,6 +45,7 @@ public class McpServerNudgeAvailabilityCommandTests {
     [Arguments("""  "kcap-plans": {"command":"kcap","args":["mcp","plans","--toolsets=plans"]}  """)]
     [Arguments("""  "kcap-plans": {"command":"kcap","args":["mcp","judge"]}  """)]
     [Arguments("""  "kcap-work": {"command":"uvx","args":["mcp","run","kcap-plans"]}  """)]
+    [Arguments("""  "my-kcap-work": {"command":"node","args":["kcap.js","mcp","--toolsets","plans"]}  """)]
     public async Task Anything_else_does_not(string entries) => await Assert.That(PlansAreServedBy(entries)).IsFalse();
 
     [Test]

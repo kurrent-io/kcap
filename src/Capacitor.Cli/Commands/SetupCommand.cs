@@ -1302,8 +1302,6 @@ sealed class SetupCommand(
             InstallAntigravityHooks:  path => Edited(PluginCommand.InstallAntigravityHooks(path)),
             EnableCodexNetworkAccess: () => CodexConfigToml.EnableNetworkAccess(codexAllowDomains, codex.ConfigToml),
             RegisterCodexMcp:         () => CodexConfigToml.RegisterKcapMcpServers(codex.ConfigToml),
-            // every non-Claude JSON harness registers the ForCursor subset — the full set,
-            // kcap-workitems included (see KcapMcpServers.ForCursor).
             RegisterCursorMcp:        () => HarnessMcpProjections.Cursor.Register(cursor.UserMcpJson, home),
             RegisterCopilotMcp:       () => HarnessMcpProjections.Copilot.Register(copilot.McpConfigJson, home),
             InstallCopilotInstructions: () => AgentInstructionsWriter.Write(

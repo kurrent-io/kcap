@@ -175,7 +175,7 @@ public class LocalPermissionBridgeToolSettledTests {
     public async Task A_reviewer_token_has_no_route() {
         await using var h = new Harness();
         await h.StartAsync();
-        var reviewerUrl = h.Bridge.RegisterReviewerToken(["kcap-review"]);
+        var reviewerUrl = h.Bridge.RegisterReviewerToken(["kcap-work"]);
 
         var response = await h.Client.PostAsync($"{reviewerUrl}/claude/tool-settled",
             JsonContent.Create(new { session_id = Session, agent_id = "agent-1", tool_use_id = "toolu_1" }));

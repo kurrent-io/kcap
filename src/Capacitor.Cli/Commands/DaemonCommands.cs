@@ -6,7 +6,6 @@ using Capacitor.Cli.Core.Auth;
 using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Core.Harness;
 using Capacitor.Cli.Core.Harness.Claude;
-using Capacitor.Cli.Core.Harness.Codex;
 using Capacitor.Cli.Core.Install;
 using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Core.Resume;
@@ -899,8 +898,7 @@ public sealed class DaemonCommands(
         // breaks the servers outright after an npm re-layout).
         await McpDoctorSection.RunAsync(console.Out, clean,
             claude.UserConfigJson, claude.UserSettings,
-            McpDoctorSection.DefaultJsonRegistrations(harnesses),
-            harnesses.Of<CodexHarness>().Paths.ConfigToml,
+            McpDoctorSection.DefaultRegistrations(harnesses),
             Environment.ProcessPath is { } exe ? InstallPaths.Stabilize(exe) : null);
         await console.Out.WriteLineAsync();
 

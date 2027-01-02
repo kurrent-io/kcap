@@ -1651,7 +1651,7 @@ internal static class CodingAgentsStep {
 
         switch (installers.RegisterCodexMcp()) {
             case CodexConfigToml.Change.Updated:
-                writeLine($"  [green]✓[/] Codex MCP servers registered: {string.Join(", ", KcapMcpServers.ForCodex.Select(s => s.Name))} ([dim]{configPath}[/])");
+                writeLine($"  [green]✓[/] Codex MCP servers registered ([dim]{configPath}[/])");
 
                 return true;
             case CodexConfigToml.Change.Unchanged:

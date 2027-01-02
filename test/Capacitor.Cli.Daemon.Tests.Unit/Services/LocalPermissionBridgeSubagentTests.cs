@@ -151,7 +151,7 @@ public class LocalPermissionBridgeSubagentTests {
     public async Task A_reviewer_token_has_no_route() {
         await using var h = new Harness();
         await h.StartAsync();
-        var reviewerUrl = h.Bridge.RegisterReviewerToken(["kcap-review"]);
+        var reviewerUrl = h.Bridge.RegisterReviewerToken(["kcap-work"]);
 
         var response = await h.Client.PostAsync($"{reviewerUrl}/claude/subagent",
             JsonContent.Create(new { session_id = Session, agent_id = "agent-1", subagent_id = "sub-1", live = true }));

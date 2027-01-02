@@ -77,12 +77,23 @@ public class ClaudePolicySeamToolTrustTests {
     [Arguments("kcap-knowledge", "save_memory")]
     [Arguments("kcap-sharing", "publish_page")]
     [Arguments("kcap-sharing", "set_sharing_grant")]
-    [Arguments("kcap-sharing", "pass")]
+    [Arguments("kcap-sharing", "pass_to_colleague")]
     [Arguments("kcap-memory", "save_memory")]
     [Arguments("kcap-knowledge", "curate_fact_cluster")]
     [Arguments("kcap-flows", "start_flow")]
     public async Task A_write_on_any_other_kcap_server_stays_with_the_classifier(string server, string tool) =>
         await Assert.That(await DecisionForPluginTool(server, tool)).IsNull();
+
+    /// <summary>A rule written for the server a toolset used to have must win over kcap's trust in its own tools.</summary>
+    [Test]
+    [Arguments("deny")]
+    [Arguments("ask")]
+    public async Task A_rule_by_a_tools_old_server_name_comes_before_the_trust(string outcome) {
+        WriteUserPolicy($"version: 1\nrules:\n  - match: {{ kind: mcp_tool, server: plugin_kcap_kcap-workitems }}\n    outcome: {outcome}\n");
+
+        await Assert.That(await DecisionForPluginTool("kcap-work", "publish_work")).IsEqualTo(outcome);
+        await Assert.That(await DecisionForPluginTool("kcap-work", "update_plan_task")).IsEqualTo("allow");
+    }
 
     /// <summary>A <c>.mcp.json</c> server named <c>plugin_kcap_kcap-workitems</c> gets this very tool
     /// name, so only Claude's report of where the server came from tells the two apart.</summary>

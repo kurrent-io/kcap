@@ -115,7 +115,7 @@ public record Profile {
     public bool? DisableFirstRunNotice { get; init; }
 
     /// <summary>when true, kcap skips injecting the SessionStart plans nudge (the guidance to declare
-    /// the plan document and task list through the kcap-plans MCP tools). Independent of the other
+    /// the plan document and task list through the plan MCP tools). Independent of the other
     /// SessionStart opt-outs.</summary>
     [JsonPropertyName("disable_plans_nudge")]
     public bool? DisablePlansNudge { get; init; }

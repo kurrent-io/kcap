@@ -75,8 +75,8 @@ sealed class McpReviewServer(ConfigRoot config, ProfileContext profiles, TokenSt
         switch (toolName) {
             case null:
                 return McpResponses.Error(id, -32602, "Missing params.name");
-            // get_transcript keys off session_id, not PR — skip PR resolution.
-            case "get_transcript":
+            // get_pr_transcript keys off session_id, not PR — skip PR resolution.
+            case "get_pr_transcript":
                 return await DispatchAsync(id, toolName, arguments, client, baseUrl, pr: null);
         }
 
@@ -103,16 +103,16 @@ sealed class McpReviewServer(ConfigRoot config, ProfileContext profiles, TokenSt
                 : $"{baseUrl}/api/review/{Uri.EscapeDataString(pr.Owner)}/{Uri.EscapeDataString(pr.Repo)}/pulls/{pr.PrNumber}";
 
             var httpResponse = toolName switch {
-                "get_pr_summary"   => await client.GetAsync(prBase),
-                "list_pr_files"    => await client.GetAsync($"{prBase}/files"),
-                "get_file_context" => await client.GetAsync($"{prBase}/files/{GetRequiredArg(arguments, "file_path").TrimStart('/')}"),
-                "search_context" => await client.PostAsync(
+                "get_pr_summary"      => await client.GetAsync(prBase),
+                "list_pr_files"       => await client.GetAsync($"{prBase}/files"),
+                "get_pr_file_context" => await client.GetAsync($"{prBase}/files/{GetRequiredArg(arguments, "file_path").TrimStart('/')}"),
+                "search_pr_context"   => await client.PostAsync(
                     $"{prBase}/search",
                     JsonContent.Create(new(GetRequiredArg(arguments, "query")), McpJsonContext.Default.SearchQuery)
                 ),
-                "list_sessions"  => await client.GetAsync($"{prBase}/sessions"),
-                "get_transcript" => await client.GetAsync(BuildTranscriptUrl(baseUrl, arguments)),
-                _                => throw new ArgumentException($"Unknown tool: {toolName}")
+                "list_pr_sessions"    => await client.GetAsync($"{prBase}/sessions"),
+                "get_pr_transcript"   => await client.GetAsync(BuildTranscriptUrl(baseUrl, arguments)),
+                _                     => throw new ArgumentException($"Unknown tool: {toolName}")
             };
 
             var body = await httpResponse.Content.ReadAsStringAsync();
@@ -176,7 +176,7 @@ sealed class McpReviewServer(ConfigRoot config, ProfileContext profiles, TokenSt
                 McpToolAnnotations.Read
             ),
             new(
-                "get_file_context",
+                "get_pr_file_context",
                 "Get deep context for a specific file: which sessions modified it, when, and relevant transcript excerpts where the file was discussed or changed. When a reviewer asks 'why was this file changed?', reach for this before git blame or git log — it surfaces the reasoning behind the change from the session transcript, complementing (not replacing) the diff.",
                 new(
                     "object",
@@ -189,7 +189,7 @@ sealed class McpReviewServer(ConfigRoot config, ProfileContext profiles, TokenSt
                 McpToolAnnotations.Read
             ),
             new(
-                "search_context",
+                "search_pr_context",
                 "Full-text search across all session transcripts linked to this PR. Returns ranked excerpts with speaker (user/assistant/tool), content, and highlighted snippets. For 'why' questions ('why retry logic', 'what alternatives', 'error handling rationale'), search here before git blame or git log — it finds the implementer's reasoning across the session, which commits and diffs don't capture; still read the diff for correctness.",
                 new(
                     "object",
@@ -202,13 +202,13 @@ sealed class McpReviewServer(ConfigRoot config, ProfileContext profiles, TokenSt
                 McpToolAnnotations.Read
             ),
             new(
-                "list_sessions",
-                "List all Claude Code sessions that contributed to this PR, with session IDs, titles, timestamps, and models used. Use this to understand the work timeline and pick sessions to drill into with get_transcript.",
+                "list_pr_sessions",
+                "List all Claude Code sessions that contributed to this PR, with session IDs, titles, timestamps, and models used. Use this to understand the work timeline and pick sessions to drill into with get_pr_transcript.",
                 new("object", new() { ["pr"] = new("string", PrArgDescription) }, []),
                 McpToolAnnotations.Read
             ),
             new(
-                "get_transcript",
+                "get_pr_transcript",
                 "Get the full transcript of a specific session: user messages, assistant reasoning, tool calls, and results. Paginated (default 100 events). Use file_path filter to scope to events mentioning a specific file. This is the deepest level of detail — use when you need to trace the exact reasoning chain.",
                 new(
                     "object",

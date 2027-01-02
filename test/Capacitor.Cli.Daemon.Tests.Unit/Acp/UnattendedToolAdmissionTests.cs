@@ -93,7 +93,7 @@ public class UnattendedToolAdmissionTests {
         var identity = LaunchIdentity.ForLaunch(aliasResultChannel: true);
         var specs = new List<AcpMcpServerSpec> {
             new(identity.ResultChannelWireName, "kcap", ["mcp", "flow-result"], []),
-            new(identity.AllowlistWireName("kcap-review"), "kcap", ["mcp", "review"], []),
+            new(identity.AllowlistWireName("kcap-work"), "kcap", ["mcp", "--toolsets", "review", "--read-only"], []),
         };
 
         var admitted = UnattendedToolAdmission.AdmittedFor(specs, identity);
@@ -108,7 +108,7 @@ public class UnattendedToolAdmissionTests {
         await Assert.That(admitted).Contains("thinking");
         await Assert.That(admitted).Contains(
             $"@{identity.ResultChannelWireName}/{KcapMcpRegistry.ReservedResultChannelTools[0].Name}");
-        await Assert.That(admitted.Any(e => e.Contains("kcap-review", StringComparison.Ordinal))).IsTrue();
+        await Assert.That(admitted.Any(e => e.Contains("kcap-work", StringComparison.Ordinal))).IsTrue();
     }
 
     /// <summary>A frame naming a native trusted tool (<c>fs_read</c>/<c>thinking</c>) is admitted, so a

@@ -109,9 +109,9 @@ public class ClaudeLauncherReviewFlowTests {
         var allowed = args[Array.IndexOf(args, "--allowedTools") + 1].Split(',');
 
         await Assert.That(allowed).Contains("mcp__kcap-flow-result__submit_review_result");
-        await Assert.That(allowed).Contains("mcp__kcap-sessions__search_sessions");
-        await Assert.That(allowed.Count(t => t.StartsWith("mcp__kcap-sessions__", StringComparison.Ordinal)))
-            .IsEqualTo(KcapMcpRegistry.ReviewFlowUnattendedSafeTools["kcap-sessions"].Count);
+        await Assert.That(allowed).Contains("mcp__kcap-work__search_sessions");
+        await Assert.That(allowed.Count(t => t.StartsWith("mcp__kcap-work__", StringComparison.Ordinal)))
+            .IsEqualTo(KcapMcpRegistry.ReviewFlowUnattendedSafeTools["kcap-work"].Count);
         await Assert.That(allowed.Any(t => t.Contains("kcap-flows", StringComparison.Ordinal))).IsFalse();
         await Assert.That(allowed.Any(t => t.Contains("not-a-server", StringComparison.Ordinal))).IsFalse();
     }
@@ -224,8 +224,7 @@ public class ClaudeLauncherReviewFlowTests {
 
         var allowed = args[Array.IndexOf(args, "--allowedTools") + 1].Split(',');
         await Assert.That(allowed).Contains("mcp__kcap-review__get_pr_summary");
-        await Assert.That(allowed.All(t => t.StartsWith("mcp__kcap-review__", StringComparison.Ordinal))).IsTrue();
-        await Assert.That(allowed.Length).IsEqualTo(KcapMcpRegistry.ReviewFlowUnattendedSafeTools["kcap-review"].Count);
+        await Assert.That(allowed).IsEquivalentTo([.. KcapMcpRegistry.PrReviewTools.Select(tool => $"mcp__kcap-review__{tool}")]);
     }
 
     /// <summary>Claude acts on its first message, not on a system prompt: a review given its task
@@ -268,12 +267,29 @@ public class ClaudeLauncherReviewFlowTests {
         var flowResult = servers["kcap-flow-result"]!.AsObject();
         await Assert.That(flowResult["env"]!["KCAP_FLOW_AGENT_ID"]!.GetValue<string>()).IsEqualTo("a-1");
 
-        var sessions = servers["kcap-sessions"]!.AsObject();
+        var sessions = servers["kcap-work"]!.AsObject();
         await Assert.That(sessions["command"]!.GetValue<string>()).IsEqualTo("/opt/kcap");
-        await Assert.That(sessions["args"]![0]!.GetValue<string>()).IsEqualTo("mcp");
-        await Assert.That(sessions["args"]![1]!.GetValue<string>()).IsEqualTo("sessions");
+        await Assert.That(sessions["args"]!.AsArray().Select(a => (string)a!))
+            .IsEquivalentTo(["mcp", "--toolsets", "workitems,plans,sessions,review,handoff,analytics", "--read-only"]);
         await Assert.That(sessions["env"]!["KCAP_URL"]!.GetValue<string>()).IsEqualTo("https://t.example");
         await Assert.That(sessions["env"]!.AsObject().ContainsKey("KCAP_FLOW_AGENT_ID")).IsFalse();
+    }
+
+    /// <summary>A stored definition names the servers of its day. It gets the tools it asked for and no more, and nothing
+    /// that changes the work record.</summary>
+    [Test]
+    [Arguments(new[] { "kcap-pages" }, "kcap-sharing", "mcp --toolsets pages")]
+    [Arguments(new[] { "kcap-sharing" }, "kcap-sharing", "mcp --toolsets sharing")]
+    [Arguments(new[] { "kcap-pass", "kcap-pages" }, "kcap-sharing", "mcp --toolsets pages,pass")]
+    [Arguments(new[] { "kcap-memory" }, "kcap-knowledge", "mcp --toolsets memory")]
+    [Arguments(new[] { "kcap-knowledge" }, "kcap-knowledge", "mcp --toolsets knowledge")]
+    [Arguments(new[] { "kcap-review", "kcap-sessions" }, "kcap-work", "mcp --toolsets workitems,plans,sessions,review,handoff,analytics --read-only")]
+    public async Task ReviewFlow_allowlist_of_old_names_launches_one_server_with_their_tools(string[] allowlist, string server, string launch) {
+        var args    = NewLauncher(serverUrl: "https://t.example", capacitorPath: "/opt/kcap").BuildArgs(NewCtx(isReviewFlow: true) with { McpAllowlist = allowlist }).Args;
+        var servers = JsonNode.Parse(args[Array.IndexOf(args, "--mcp-config") + 1])!["mcpServers"]!.AsObject();
+
+        await Assert.That(servers.Select(s => s.Key)).IsEquivalentTo(["kcap-flow-result", server]);
+        await Assert.That(string.Join(' ', servers[server]!["args"]!.AsArray().Select(a => (string)a!))).IsEqualTo(launch);
     }
 
     [Test]
@@ -286,7 +302,7 @@ public class ClaudeLauncherReviewFlowTests {
 
         await Assert.That(servers.Count).IsEqualTo(2);
         await Assert.That(servers.ContainsKey("kcap-flow-result")).IsTrue();
-        await Assert.That(servers.ContainsKey("kcap-sessions")).IsTrue();
+        await Assert.That(servers.ContainsKey("kcap-work")).IsTrue();
         await Assert.That(servers.ContainsKey("kcap-flows")).IsFalse();
     }
 
@@ -340,7 +356,7 @@ public class ClaudeLauncherReviewFlowTests {
 
         await Assert.That(servers.Count).IsEqualTo(2);
         await Assert.That(servers.ContainsKey("kcap-flow-result")).IsTrue();
-        await Assert.That(servers.ContainsKey("kcap-sessions")).IsTrue();
+        await Assert.That(servers.ContainsKey("kcap-work")).IsTrue();
     }
 
     [Test]

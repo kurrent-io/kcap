@@ -26,7 +26,7 @@ static class WorkItemsNudgeEmitter {
     /// <summary>
     /// Resolves the nudge fragment for a harness: <c>null</c> (emit nothing) when the user opted out
     /// (<c>disable_workitems_nudge</c>), when the tenant's plan does not include Work Items, when
-    /// <c>kcap-workitems</c> is not materialized in that harness's config (fail-closed availability
+    /// no server with the work item tools is materialized in that harness's config (fail-closed availability
     /// gate), or when there is no usable session id; otherwise the built nudge.
     /// <paramref name="codexConfigPath"/> is the availability gate's test seam and is null in production.
     ///
@@ -44,7 +44,7 @@ static class WorkItemsNudgeEmitter {
         return Build(sessionId);
     }
 
-    /// <summary>Whether the harness has the <c>kcap-workitems</c> tools to call — fail closed, so
+    /// <summary>Whether the harness has the work item tools to call — fail closed, so
     /// guidance naming them is never shown to an agent that cannot reach them.</summary>
     public static bool ToolsRegisteredFor(HarnessId harness, HarnessRegistry harnesses,
                                           string? codexConfigPath = null, SessionStartAudience? audience = null) =>
@@ -64,7 +64,7 @@ static class WorkItemsNudgeEmitter {
         return
             "## Work items\n" +
             $"You are in a recorded kcap session (id: `{id}`). Work on a work item or one of its parts in a " +
-            "loop with the kcap-workitems MCP tools: find it with `list_session_work` or `list_work`, start it " +
+            "loop with kcap's MCP tools: find it with `list_session_work` or `list_work`, start it " +
             "with `start_work`, which puts this session on it and answers its job, what to read first and what " +
             "it waits on, do the work, then hand in with `publish_work` the PRs and issues it produced and what is left unfinished. " +
             "A rejected `publish_work` says what to fix. Undo a wrong start with `leave_work`. Never invent a work " +

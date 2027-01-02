@@ -5,6 +5,7 @@ using System.Text.RegularExpressions;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Acp;
 using Capacitor.Cli.Core.LocalIpc;
+using Capacitor.Cli.Core.Mcp;
 using Capacitor.Cli.Core.Setup;
 using Capacitor.Cli.Daemon.Acp;
 using Capacitor.Cli.Daemon.Harness.Cursor;
@@ -437,7 +438,7 @@ public partial class AcpHostedAgentRuntimeFactoryTests : IDisposable {
         // Resolved, not echoed: the raw input had three entries with mixed casing, padding and a
         // duplicate; the surface must be canonical and deduplicated. A build logging ctx.McpAllowlist
         // verbatim fails here on every count.
-        await Assert.That(logged.Split(',').Count(n => n == "kcap-review")).IsEqualTo(1);
+        await Assert.That(logged.Split(',').Count(n => n == "kcap-work")).IsEqualTo(1);
         await Assert.That(logged).DoesNotContain("KCAP-Review");
         await Assert.That(logged).DoesNotContain(" ");
         await Assert.That(logged.Split(',').Length).IsEqualTo(2);
@@ -937,8 +938,8 @@ public partial class AcpHostedAgentRuntimeFactoryTests : IDisposable {
     const string PrBoundReviewServer =
         """{"name":"kcap-review","command":"/usr/local/bin/kcap","args":["mcp","review","--owner","acme","--repo","widgets","--pr","42"],"env":[{"name":"KCAP_URL","value":"http://kcap.test"}]}""";
 
-    /// <summary>A PR review is an interactive launch that also gets <c>kcap-review</c> bound to its PR; for a
-    /// vendor handed kcap's own servers, that one takes the unbound one's place.</summary>
+    /// <summary>A PR review is an interactive launch that also gets <c>kcap-review</c> bound to its PR, beside
+    /// kcap's own servers for a vendor that is handed them.</summary>
     [Test]
     [Arguments(false)]
     [Arguments(true)]
@@ -952,7 +953,8 @@ public partial class AcpHostedAgentRuntimeFactoryTests : IDisposable {
         var started = await RunSyntheticStartAsync(descriptor, fake, PrReviewContext(), cts.Token);
         var servers = JsonElement.Parse(await WaitForSessionNewMcpServersJsonAsync(fake)).EnumerateArray().ToArray();
 
-        await Assert.That(servers.Count(s => s.GetProperty("name").GetString() == "kcap-review")).IsEqualTo(1);
+        await Assert.That(servers.Select(s => s.GetProperty("name").GetString()))
+            .IsEquivalentTo([.. injectsKcapMcpServers ? KcapMcpServers.All.Select(s => s.Name) : [], "kcap-review"]);
         await Assert.That(servers.Single(s => s.GetProperty("name").GetString() == "kcap-review").GetRawText())
             .IsEqualTo(PrBoundReviewServer);
 
@@ -1232,7 +1234,7 @@ public partial class AcpHostedAgentRuntimeFactoryTests : IDisposable {
         var mcpServersJson = await WaitForSessionNewMcpServersJsonAsync(fake);
 
         await Assert.That(mcpServersJson).IsEqualTo(
-            """[{"name":"kcap-flow-result","command":"/usr/local/bin/kcap","args":["mcp","flow-result"],"env":[{"name":"KCAP_URL","value":"http://kcap.test"},{"name":"KCAP_FLOW_AGENT_ID","value":"agent-1"}]},{"name":"kcap-review","command":"/usr/local/bin/kcap","args":["mcp","review"],"env":[{"name":"KCAP_URL","value":"http://kcap.test"}]}]""");
+            """[{"name":"kcap-flow-result","command":"/usr/local/bin/kcap","args":["mcp","flow-result"],"env":[{"name":"KCAP_URL","value":"http://kcap.test"},{"name":"KCAP_FLOW_AGENT_ID","value":"agent-1"}]},{"name":"kcap-work","command":"/usr/local/bin/kcap","args":["mcp","--toolsets","workitems,plans,sessions,review,handoff,analytics","--read-only"],"env":[{"name":"KCAP_URL","value":"http://kcap.test"}]}]""");
 
         cts.Cancel();
         try { await fakeRunTask.WaitAsync(HangGuard); } catch (OperationCanceledException) { }
@@ -1254,7 +1256,7 @@ public partial class AcpHostedAgentRuntimeFactoryTests : IDisposable {
         var mcpServersJson = await WaitForSessionNewMcpServersJsonAsync(fake);
 
         await Assert.That(mcpServersJson).IsEqualTo(
-            """[{"name":"kcap-flow-result","command":"/usr/local/bin/kcap","args":["mcp","flow-result"],"env":[{"name":"KCAP_URL","value":"http://kcap.test"},{"name":"KCAP_FLOW_AGENT_ID","value":"agent-1"}]},{"name":"kcap-sessions","command":"/usr/local/bin/kcap","args":["mcp","sessions"],"env":[{"name":"KCAP_URL","value":"http://kcap.test"}]}]""");
+            """[{"name":"kcap-flow-result","command":"/usr/local/bin/kcap","args":["mcp","flow-result"],"env":[{"name":"KCAP_URL","value":"http://kcap.test"},{"name":"KCAP_FLOW_AGENT_ID","value":"agent-1"}]},{"name":"kcap-work","command":"/usr/local/bin/kcap","args":["mcp","--toolsets","workitems,plans,sessions,review,handoff,analytics","--read-only"],"env":[{"name":"KCAP_URL","value":"http://kcap.test"}]}]""");
 
         cts.Cancel();
         try { await fakeRunTask.WaitAsync(HangGuard); } catch (OperationCanceledException) { }
@@ -1276,9 +1278,9 @@ public partial class AcpHostedAgentRuntimeFactoryTests : IDisposable {
         var started = await RunSyntheticStartAsync(descriptor, fake, ReviewContext(["kcap-flow-result", "KCAP-FLOW-RESULT", "kcap-review"]), cts.Token);
         var mcpServersJson = await WaitForSessionNewMcpServersJsonAsync(fake);
 
-        // Exactly one flow-result server + kcap-review; the redundant allowlist entries are dropped.
+        // Exactly one flow-result server + kcap-work; the redundant allowlist entries are dropped.
         await Assert.That(mcpServersJson).IsEqualTo(
-            """[{"name":"kcap-flow-result","command":"/usr/local/bin/kcap","args":["mcp","flow-result"],"env":[{"name":"KCAP_URL","value":"http://kcap.test"},{"name":"KCAP_FLOW_AGENT_ID","value":"agent-1"}]},{"name":"kcap-review","command":"/usr/local/bin/kcap","args":["mcp","review"],"env":[{"name":"KCAP_URL","value":"http://kcap.test"}]}]""");
+            """[{"name":"kcap-flow-result","command":"/usr/local/bin/kcap","args":["mcp","flow-result"],"env":[{"name":"KCAP_URL","value":"http://kcap.test"},{"name":"KCAP_FLOW_AGENT_ID","value":"agent-1"}]},{"name":"kcap-work","command":"/usr/local/bin/kcap","args":["mcp","--toolsets","workitems,plans,sessions,review,handoff,analytics","--read-only"],"env":[{"name":"KCAP_URL","value":"http://kcap.test"}]}]""");
 
         cts.Cancel();
         try { await fakeRunTask.WaitAsync(HangGuard); } catch (OperationCanceledException) { }
@@ -1292,10 +1294,10 @@ public partial class AcpHostedAgentRuntimeFactoryTests : IDisposable {
     [Arguments("kcap-flows")]
     [Arguments("KCAP-FLOWS")]
     [Arguments("kcap-memory")]
-    [Arguments("kcap-workitems")]
-    [Arguments("kcap-plans")]
     [Arguments("kcap-pages")]
-    [Arguments("kcap-analytics")]
+    [Arguments("kcap-artefacts")]
+    [Arguments("kcap-pass")]
+    [Arguments("kcap-sharing")]
     [Arguments("kcap-knowledge")]
     [Arguments("totally-unknown")]
     public async Task ReviewFlow_NonAutoApprovableAllowlistEntry_ThrowsBeforeSpawn(string entry) {
@@ -1554,15 +1556,36 @@ public partial class AcpHostedAgentRuntimeFactoryTests : IDisposable {
             "--no-custom-instructions",
             "--disable-builtin-mcps",
             "--additional-mcp-config",
-            """{"mcpServers":{"kcap-flow-result":{"type":"stdio","command":"/usr/local/bin/kcap","args":["mcp","flow-result"],"env":{"KCAP_URL":"http://kcap.test","KCAP_FLOW_AGENT_ID":"agent-1"}},"kcap-review":{"type":"stdio","command":"/usr/local/bin/kcap","args":["mcp","review"],"env":{"KCAP_URL":"http://kcap.test"}}}}""",
+            """{"mcpServers":{"kcap-flow-result":{"type":"stdio","command":"/usr/local/bin/kcap","args":["mcp","flow-result"],"env":{"KCAP_URL":"http://kcap.test","KCAP_FLOW_AGENT_ID":"agent-1"}},"kcap-work":{"type":"stdio","command":"/usr/local/bin/kcap","args":["mcp","--toolsets","workitems,plans,sessions,review,handoff,analytics","--read-only"],"env":{"KCAP_URL":"http://kcap.test"}}}}""",
             "--available-tools=kcap-flow-result-submit_review_result",
             "--available-tools=kcap-flow-result-send_flow_message",
-            "--available-tools=kcap-review-get_file_context",
-            "--available-tools=kcap-review-get_pr_summary",
-            "--available-tools=kcap-review-get_transcript",
-            "--available-tools=kcap-review-list_pr_files",
-            "--available-tools=kcap-review-list_sessions",
-            "--available-tools=kcap-review-search_context"
+            "--available-tools=kcap-work-get_analytics_schema",
+            "--available-tools=kcap-work-get_connection",
+            "--available-tools=kcap-work-get_declared_plans",
+            "--available-tools=kcap-work-get_eval_report",
+            "--available-tools=kcap-work-get_plan",
+            "--available-tools=kcap-work-get_pr_file_context",
+            "--available-tools=kcap-work-get_pr_summary",
+            "--available-tools=kcap-work-get_pr_transcript",
+            "--available-tools=kcap-work-get_session_evals",
+            "--available-tools=kcap-work-get_session_summary",
+            "--available-tools=kcap-work-get_session_transcript",
+            "--available-tools=kcap-work-get_turn",
+            "--available-tools=kcap-work-get_work_item_eval",
+            "--available-tools=kcap-work-list_dismissed_next_work",
+            "--available-tools=kcap-work-list_eval_runs",
+            "--available-tools=kcap-work-list_loose_ends",
+            "--available-tools=kcap-work-list_pr_files",
+            "--available-tools=kcap-work-list_pr_sessions",
+            "--available-tools=kcap-work-list_repo_plans",
+            "--available-tools=kcap-work-list_repo_sessions",
+            "--available-tools=kcap-work-list_session_work",
+            "--available-tools=kcap-work-list_turns",
+            "--available-tools=kcap-work-list_work",
+            "--available-tools=kcap-work-list_work_item_evals",
+            "--available-tools=kcap-work-query_analytics",
+            "--available-tools=kcap-work-search_pr_context",
+            "--available-tools=kcap-work-search_sessions"
         ])).IsTrue();
     }
 
@@ -1658,10 +1681,10 @@ public partial class AcpHostedAgentRuntimeFactoryTests : IDisposable {
         var emitted = argv.Where(a => a.StartsWith("--available-tools=", StringComparison.Ordinal)).ToArray();
 
         await Assert.That(emitted).IsEquivalentTo(ExpectedAvailableTools(
-            allowlisted: ["kcap-review"], extra: CopilotBorrowedReviewPolicy.ReadToolIds));
+            allowlisted: ["kcap-work"], extra: CopilotBorrowedReviewPolicy.ReadToolIds));
 
         string[] expected = ExpectedAvailableTools(
-            allowlisted: ["kcap-review"], extra: CopilotBorrowedReviewPolicy.ReadToolIds);
+            allowlisted: ["kcap-work"], extra: CopilotBorrowedReviewPolicy.ReadToolIds);
         // Duplicates would not change the effective set but would signal the argv builder losing
         // track of what it emitted, so pin the count too.
         await Assert.That(emitted.Length).IsEqualTo(expected.Length);
@@ -1708,7 +1731,7 @@ public partial class AcpHostedAgentRuntimeFactoryTests : IDisposable {
             .ArgumentList.Where(a => a.StartsWith("--available-tools=", StringComparison.Ordinal)).ToArray();
 
         await Assert.That(emitted).IsEquivalentTo(ExpectedAvailableTools(
-            allowlisted: ["kcap-review"], extra: host.ExtraBorrowedToolIds));
+            allowlisted: ["kcap-work"], extra: host.ExtraBorrowedToolIds));
     }
 
     /// <summary>A borrowed snapshot never auto-approves an interaction frame, whatever the vendor

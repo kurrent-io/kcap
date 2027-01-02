@@ -48,7 +48,7 @@ public class LaunchIdentityTests {
     public async Task Aliasing_AllowlistWireNameIsTheCanonicalIdSuffixedWithExactlyTheAllowlistGuid() {
         var id = LaunchIdentity.FromGuids(A, B, C, aliasResultChannel: true);
 
-        await Assert.That(id.AllowlistWireName("kcap-review")).IsEqualTo($"kcap-review-{CHex}");
+        await Assert.That(id.AllowlistWireName("kcap-work")).IsEqualTo($"kcap-work-{CHex}");
     }
 
     /// <summary>Reserved-name comparisons must keep resolving on the canonical id, or the registry's
@@ -81,8 +81,8 @@ public class LaunchIdentityTests {
     public async Task NonAliasing_AllowlistWireNameReturnsTheCanonicalIdUnchanged() {
         var id = LaunchIdentity.FromGuids(A, B, C, aliasResultChannel: false);
 
-        await Assert.That(id.AllowlistWireName("kcap-review")).IsEqualTo("kcap-review");
-        await Assert.That(id.AllowlistWireName("kcap-review-context")).IsEqualTo("kcap-review-context");
+        await Assert.That(id.AllowlistWireName("kcap-work")).IsEqualTo("kcap-work");
+        await Assert.That(id.AllowlistWireName("kcap-work-context")).IsEqualTo("kcap-work-context");
     }
 
     /// <summary>The unmatchable name is per-launch for EVERY vendor — that behaviour predates aliasing and
@@ -110,7 +110,7 @@ public class LaunchIdentityTests {
         var id = LaunchIdentity.ForLaunch(alias);
 
         foreach (var name in new[] {
-                     id.ResultChannelWireName, id.UnmatchableMcpName, id.AllowlistWireName("kcap-review") }) {
+                     id.ResultChannelWireName, id.UnmatchableMcpName, id.AllowlistWireName("kcap-work") }) {
             await Assert.That(name).DoesNotContain(",");
             await Assert.That(name.Any(char.IsWhiteSpace)).IsFalse();
         }
@@ -123,7 +123,7 @@ public class LaunchIdentityTests {
 
         await Assert.That(a.ResultChannelWireName).IsNotEqualTo(b.ResultChannelWireName);
         await Assert.That(a.UnmatchableMcpName).IsNotEqualTo(b.UnmatchableMcpName);
-        await Assert.That(a.AllowlistWireName("kcap-review")).IsNotEqualTo(b.AllowlistWireName("kcap-review"));
+        await Assert.That(a.AllowlistWireName("kcap-work")).IsNotEqualTo(b.AllowlistWireName("kcap-work"));
     }
 
     /// <summary>
@@ -136,7 +136,7 @@ public class LaunchIdentityTests {
 
         var channelGuid   = id.ResultChannelWireName[(KcapMcpRegistry.ReservedResultChannelId.Length + 1)..];
         var denyGuid      = id.UnmatchableMcpName["kcap-deny-".Length..];
-        var allowlistGuid = id.AllowlistWireName("kcap-review")["kcap-review-".Length..];
+        var allowlistGuid = id.AllowlistWireName("kcap-work")["kcap-work-".Length..];
 
         await Assert.That(channelGuid).IsNotEqualTo(denyGuid);
         await Assert.That(channelGuid).IsNotEqualTo(allowlistGuid);

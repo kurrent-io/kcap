@@ -38,15 +38,12 @@ public class PluginCommandKiroTests {
         var servers = JsonNode.Parse(await File.ReadAllTextAsync(env.Harnesses.Of<KiroHarness>().Paths.SettingsMcpJson))!.AsObject()["mcpServers"]!.AsObject();
         // Standard shape: command="kcap" + args, no `type`, no `trust` (autoApprove left unset).
         // Registered command is the resolved native binary (injected seam), not the wrapper-resolved "kcap".
-        await Assert.That(servers["kcap-review"]!["command"]!.GetValue<string>()).IsEqualTo(TestBinaryPath);
-        await Assert.That(servers["kcap-review"]!["type"]).IsNull();
-        await Assert.That(servers["kcap-review"]!["trust"]).IsNull();
-        await Assert.That(servers["kcap-review"]!["autoApprove"]).IsNull();
-        await Assert.That(servers.Select(kv => kv.Key)).Contains("kcap-sessions");
-        await Assert.That(servers.Select(kv => kv.Key)).Contains("kcap-flows");
-        await Assert.That(servers.Select(kv => kv.Key)).Contains("kcap-memory");
-        await Assert.That(servers.Select(kv => kv.Key)).Contains("kcap-analytics");
-        await Assert.That(servers["kcap-analytics"]!["trust"]).IsNull();                    // Kiro has no config trust knob
+        await Assert.That(servers["kcap-work"]!["command"]!.GetValue<string>()).IsEqualTo(TestBinaryPath);
+        await Assert.That(servers["kcap-work"]!["type"]).IsNull();
+        await Assert.That(servers["kcap-work"]!["trust"]).IsNull();
+        await Assert.That(servers["kcap-work"]!["autoApprove"]).IsNull();
+        foreach (var name in new[] { "kcap-work", "kcap-knowledge", "kcap-sharing", "kcap-flows" })
+            await Assert.That(servers.Select(kv => kv.Key)).Contains(name);
         await Assert.That(servers["my-tool"]).IsNotNull();                                  // user server preserved
         await Assert.That(servers["my-tool"]!["autoApprove"]!.AsArray().Count).IsEqualTo(1); // its autoApprove preserved
     }
@@ -119,8 +116,7 @@ public class PluginCommandKiroTests {
 
         var servers = JsonNode.Parse(await File.ReadAllTextAsync(env.Harnesses.Of<KiroHarness>().Paths.SettingsMcpJson))!.AsObject()["mcpServers"]!.AsObject();
         var keys    = servers.Select(kv => kv.Key).ToArray();
-        await Assert.That(keys).DoesNotContain("kcap-review");
-        await Assert.That(keys).DoesNotContain("kcap-memory");
+        await Assert.That(keys.Where(k => k.StartsWith("kcap-", StringComparison.Ordinal))).IsEmpty();
         await Assert.That(servers["my-tool"]).IsNotNull();  // user server preserved
     }
 
@@ -129,9 +125,9 @@ public class PluginCommandKiroTests {
         using var home = new TempHome();
         var env = TestEnv(home.Path);
 
-        // MCP-only prior install, PARTIAL (only kcap-review registered, e.g. from an older kcap),
+        // MCP-only prior install, PARTIAL (only kcap-work registered, e.g. from an older kcap),
         // and NO agent clone — as `--skip-kiro-hooks`, or a kiro-cli-less clone failure, leaves it.
-        var partial = KcapMcpServers.All.Where(s => s.Name == "kcap-review").ToList();
+        var partial = KcapMcpServers.All.Where(s => s.Name == "kcap-work").ToList();
         JsonMcpConfigWriter.Register(env.Harnesses.Of<KiroHarness>().Paths.SettingsMcpJson, partial, McpConfigShape.Standard, cwd: null, new McpMarker("kiro", env.Home));
         await Assert.That(File.Exists(env.Harnesses.Of<KiroHarness>().Paths.KcapAgentJson)).IsFalse();  // no agent installed
 
@@ -142,9 +138,7 @@ public class PluginCommandKiroTests {
         // marker) and added the three servers the partial install lacked...
         var servers = JsonNode.Parse(await File.ReadAllTextAsync(env.Harnesses.Of<KiroHarness>().Paths.SettingsMcpJson))!.AsObject()["mcpServers"]!.AsObject();
         var keys    = servers.Select(kv => kv.Key).ToArray();
-        await Assert.That(keys).Contains("kcap-sessions");
-        await Assert.That(keys).Contains("kcap-flows");
-        await Assert.That(keys).Contains("kcap-memory");
+        await Assert.That(keys).IsEquivalentTo(["kcap-work", "kcap-knowledge", "kcap-sharing", "kcap-flows"]);
         // ...and the agent was NOT cloned — a refresh must never install hooks the user opted out of.
         await Assert.That(File.Exists(env.Harnesses.Of<KiroHarness>().Paths.KcapAgentJson)).IsFalse();
     }

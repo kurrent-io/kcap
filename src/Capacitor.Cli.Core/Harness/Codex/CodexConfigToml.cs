@@ -6,6 +6,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 using Capacitor.Cli.Core.LocalEdition;
 using Capacitor.Cli.Core.Mcp;
+using Capacitor.Cli.Core.Toml;
 using Tomlyn;
 using Tomlyn.Model;
 using Tomlyn.Serialization;
@@ -84,8 +85,8 @@ public static partial class CodexConfigToml {
     }
 
     /// <summary>
-    /// Removes the kcap-owned MCP server entries (<see cref="KcapMcpServers.ForCodex"/>)
-    /// from <c>~/.codex/config.toml</c> . Only those names
+    /// Removes the kcap-owned MCP server entries (<see cref="KcapMcpServers.ForCodex"/> and
+    /// <see cref="KcapMcpServers.Retired"/>) from <c>~/.codex/config.toml</c>. Only those names
     /// are touched; user-defined servers are preserved. Drops the <c>[mcp_servers]</c> table
     /// entirely when removing them empties it, so uninstall leaves no bare table behind.
     /// </summary>
@@ -109,9 +110,9 @@ public static partial class CodexConfigToml {
                     ? found
                     : null;
                 if (remove && ledger is null) {
-                    var hasCanonicalEntries = servers is not null &&
-                        KcapMcpServers.ForCodex.Any(d => servers.ContainsKey(d.Name));
-                    return hasCanonicalEntries ? Change.PreservedOwnershipUnknown : Change.Unchanged;
+                    var hasKcapNames = servers is not null &&
+                        KcapMcpServers.ForCodex.Select(d => d.Name).Concat(KcapMcpServers.Retired).Any(servers.ContainsKey);
+                    return hasKcapNames ? Change.PreservedOwnershipUnknown : Change.Unchanged;
                 }
                 ledger ??= NewOwnershipLedger();
                 var claims = (JsonObject)ledger["entries"]!;
@@ -120,45 +121,26 @@ public static partial class CodexConfigToml {
 
                 if (!remove) {
                     servers ??= GetOrAddTable(root, "mcp_servers");
-                    foreach (var descriptor in KcapMcpServers.ForCodex) {
-                        if (servers.TryGetValue(descriptor.Name, out var existingValue)) {
-                            if (claims[descriptor.Name] is JsonObject claim && existingValue is TomlTable existingTable) {
-                                if (!string.Equals(StringField(claim, "fingerprint"), Fingerprint(existingTable), StringComparison.Ordinal)) {
-                                    claims.Remove(descriptor.Name); // user changed an owned entry: relinquish it
-                                    ledgerChanged = true;
-                                    continue;
-                                }
-                                // Fingerprint still matches → the entry is exactly what kcap wrote,
-                                // so heal it to the current canonical shape (e.g. re-point an
-                                // absolute binary path left stale by an npm re-layout).
-                                var healed = BuildMcpTable(descriptor, command);
-                                if (!string.Equals(Fingerprint(healed), Fingerprint(existingTable), StringComparison.Ordinal)) {
-                                    servers[descriptor.Name] = healed;
-                                    tomlChanged = true;
-                                    claims[descriptor.Name] = BuildClaim(healed);
-                                    ledgerChanged = true;
-                                }
-                            }
-                            continue; // never mutate or claim a pre-existing/manual (unclaimed) entry
-                        }
+                    // Only a claim that still matches shows an entry to be kcap's. Without one it stays, however much it looks
+                    // like kcap's, and keeps its toolset.
+                    var entries = KcapMcpRegistrationPlan.Names.Where(servers.ContainsKey)
+                        .Select(n => new KcapMcpEntry(n, servers[n] is TomlTable t ? TomlConfigFile.Strings(t, "args") : [], IsClaimed(n) ? KcapMcpEntry.Writer.Kcap : KcapMcpEntry.Writer.User)).ToList();
+                    var plan = KcapMcpRegistrationPlan.For(KcapMcpServers.ForCodex, entries);
 
+                    foreach (var name in plan.Removed) tomlChanged |= servers.Remove(name);
+
+                    foreach (var descriptor in plan.Servers) {
                         var table = BuildMcpTable(descriptor, command);
+                        if (servers.TryGetValue(descriptor.Name, out var current) && current is TomlTable given && Fingerprint(given) == Fingerprint(table)) continue;
                         servers[descriptor.Name] = table;
                         tomlChanged = true;
                         claims[descriptor.Name] = BuildClaim(table);
                         ledgerChanged = true;
                     }
 
-                    foreach (var name in KcapMcpServers.Retired) {
-                        if (claims[name] is not JsonObject claim) continue;
-                        if (servers.TryGetValue(name, out var value) && value is TomlTable table &&
-                            string.Equals(StringField(claim, "fingerprint"), Fingerprint(table), StringComparison.Ordinal)) {
-                            servers.Remove(name);
-                            tomlChanged = true;
-                        }
-                        claims.Remove(name);
-                        ledgerChanged = true;
-                    }
+                    // What the user changed or deleted is no longer kcap's.
+                    foreach (var name in KcapMcpRegistrationPlan.Names.Except(plan.Servers.Select(d => d.Name)))
+                        ledgerChanged |= claims.Remove(name);
 
                     // Safe crash ordering: config first, ownership claim second. A crash leaks an
                     // unowned entry, which uninstall deliberately preserves.
@@ -168,6 +150,10 @@ public static partial class CodexConfigToml {
                     }
                     if (ledgerChanged) WriteJsonAtomic(ledgerPath, ledger);
                     return tomlChanged || ledgerChanged ? Change.Updated : Change.Unchanged;
+
+                    bool IsClaimed(string name) =>
+                        claims[name] is JsonObject claim && servers[name] is TomlTable entry &&
+                        string.Equals(StringField(claim, "fingerprint"), Fingerprint(entry), StringComparison.Ordinal);
                 }
 
                 var names = KcapMcpServers.ForCodex.Select(d => d.Name).Concat(KcapMcpServers.Retired).ToArray();
@@ -358,6 +344,11 @@ public static partial class CodexConfigToml {
     /// </summary>
     public static IReadOnlyList<(string Name, string Command)> ReadMcpServerCommands(string configPath) =>
         [.. McpServersWithCommand(configPath).Select(s => (s.Name, (string)s.Table["command"])).OrderBy(s => s.Name, StringComparer.Ordinal)];
+
+    public static IReadOnlyList<ConfiguredKcapServer> ReadKcapServers(string configPath) =>
+        [.. McpServersWithCommand(configPath).Where(s => McpRegistrationAudit.IsKcapName(s.Name))
+            .Select(s => new ConfiguredKcapServer(s.Name, [(string)s.Table["command"], .. TomlConfigFile.Strings(s.Table, "args")], !(s.Table.TryGetValue("enabled", out var on) && on is false)))
+            .OrderBy(s => s.Name, StringComparer.Ordinal)];
 
     /// <summary>What each enabled server of the same table runs: its command, then its arguments. A server whose arguments
     /// are not all strings is left out.</summary>

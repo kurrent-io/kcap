@@ -40,14 +40,11 @@ public class PluginCommandAntigravityTests {
 
         var servers = JsonNode.Parse(await File.ReadAllTextAsync(env.Harnesses.Of<AntigravityHarness>().Paths.McpConfigJson))!.AsObject()["mcpServers"]!.AsObject();
         // Registered command is the resolved native binary (injected seam), not the wrapper-resolved "kcap".
-        await Assert.That(servers["kcap-review"]!["command"]!.GetValue<string>()).IsEqualTo(TestBinaryPath);
-        await Assert.That(servers["kcap-review"]!["type"]).IsNull();   // Standard shape: no `type`
-        await Assert.That(servers["kcap-review"]!["trust"]).IsNull();  // Antigravity has no config trust knob
-        await Assert.That(servers.Select(kv => kv.Key)).Contains("kcap-sessions");
-        await Assert.That(servers.Select(kv => kv.Key)).Contains("kcap-flows");
-        await Assert.That(servers.Select(kv => kv.Key)).Contains("kcap-memory");
-        await Assert.That(servers.Select(kv => kv.Key)).Contains("kcap-analytics");
-        await Assert.That(servers["kcap-analytics"]!["trust"]).IsNull();  // Antigravity has no config trust knob
+        await Assert.That(servers["kcap-work"]!["command"]!.GetValue<string>()).IsEqualTo(TestBinaryPath);
+        await Assert.That(servers["kcap-work"]!["type"]).IsNull();   // Standard shape: no `type`
+        await Assert.That(servers["kcap-work"]!["trust"]).IsNull();  // Antigravity has no config trust knob
+        foreach (var name in new[] { "kcap-work", "kcap-knowledge", "kcap-sharing", "kcap-flows" })
+            await Assert.That(servers.Select(kv => kv.Key)).Contains(name);
         await Assert.That(servers["my-tool"]).IsNotNull();  // user server preserved
     }
 
@@ -114,9 +111,7 @@ public class PluginCommandAntigravityTests {
         await Assert.That(exit).IsEqualTo(0);
 
         var servers = JsonNode.Parse(await File.ReadAllTextAsync(env.Harnesses.Of<AntigravityHarness>().Paths.McpConfigJson))!.AsObject()["mcpServers"]!.AsObject();
-        var keys    = servers.Select(kv => kv.Key).ToArray();
-        await Assert.That(keys).DoesNotContain("kcap-review");
-        await Assert.That(servers["my-tool"]).IsNotNull();  // user server preserved
+        await Assert.That(servers.Select(kv => kv.Key)).IsEquivalentTo(["my-tool"]);
 
         var content = await File.ReadAllTextAsync(env.Harnesses.Of<AntigravityHarness>().Paths.InstructionsMd);
         await Assert.That(content).Contains("Always use tabs.");

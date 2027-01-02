@@ -36,21 +36,15 @@ public class PluginCommandGeminiTests {
         var root    = JsonNode.Parse(await File.ReadAllTextAsync(env.Harnesses.Of<GeminiHarness>().Paths.SettingsJson))!.AsObject();
         var servers = root["mcpServers"]!.AsObject();
         // Registered command is the resolved native binary (injected seam), not the wrapper-resolved "kcap".
-        await Assert.That(servers["kcap-review"]!["command"]!.GetValue<string>()).IsEqualTo(TestBinaryPath);
-        await Assert.That(servers["kcap-review"]!["type"]).IsNull();  // Gemini shape: no `type`
-        await Assert.That(servers.Select(kv => kv.Key)).Contains("kcap-sessions");
-        await Assert.That(servers.Select(kv => kv.Key)).Contains("kcap-flows");
-        await Assert.That(servers.Select(kv => kv.Key)).Contains("kcap-memory");
-        await Assert.That(servers.Select(kv => kv.Key)).Contains("kcap-analytics");
+        await Assert.That(servers["kcap-work"]!["command"]!.GetValue<string>()).IsEqualTo(TestBinaryPath);
+        await Assert.That(servers["kcap-work"]!["type"]).IsNull();  // Gemini shape: no `type`
+        foreach (var name in new[] { "kcap-work", "kcap-knowledge", "kcap-sharing", "kcap-flows" })
+            await Assert.That(servers.Select(kv => kv.Key)).Contains(name);
         // Reads and own-record writers are trusted; servers that can widen an audience or launch paid work still prompt.
-        await Assert.That(servers["kcap-review"]!["trust"]!.GetValue<bool>()).IsTrue();
-        await Assert.That(servers["kcap-sessions"]!["trust"]!.GetValue<bool>()).IsTrue();
-        await Assert.That(servers["kcap-analytics"]!["trust"]!.GetValue<bool>()).IsTrue();
-        await Assert.That(servers["kcap-workitems"]!["trust"]!.GetValue<bool>()).IsTrue();
-        await Assert.That(servers["kcap-plans"]!["trust"]!.GetValue<bool>()).IsTrue();
+        await Assert.That(servers["kcap-work"]!["trust"]!.GetValue<bool>()).IsTrue();
         await Assert.That(servers["kcap-flows"]!["trust"]).IsNull();
-        await Assert.That(servers["kcap-memory"]!["trust"]).IsNull();
-        await Assert.That(servers["kcap-pages"]!["trust"]).IsNull();
+        await Assert.That(servers["kcap-knowledge"]!["trust"]).IsNull();
+        await Assert.That(servers["kcap-sharing"]!["trust"]).IsNull();
         await Assert.That(servers["my-tool"]).IsNotNull();  // user server preserved
         await Assert.That(root["hooks"]).IsNotNull();       // hooks block preserved
         await Assert.That(root["theme"]!.GetValue<string>()).IsEqualTo("dark");  // unrelated setting preserved
@@ -99,7 +93,7 @@ public class PluginCommandGeminiTests {
         await Assert.That(exit).IsEqualTo(0);
 
         var servers = JsonNode.Parse(await File.ReadAllTextAsync(env.Harnesses.Of<GeminiHarness>().Paths.SettingsJson))!.AsObject()["mcpServers"]!.AsObject();
-        await Assert.That(servers.Select(kv => kv.Key)).Contains("kcap-review");
+        await Assert.That(servers.Select(kv => kv.Key)).Contains("kcap-work");
         await Assert.That(File.Exists(env.Harnesses.Of<GeminiHarness>().Paths.GeminiMd)).IsTrue();
     }
 
@@ -162,12 +156,7 @@ public class PluginCommandGeminiTests {
 
         var root    = JsonNode.Parse(await File.ReadAllTextAsync(env.Harnesses.Of<GeminiHarness>().Paths.SettingsJson))!.AsObject();
         var servers = root["mcpServers"]!.AsObject();
-        var keys    = servers.Select(kv => kv.Key).ToArray();
-        await Assert.That(keys).DoesNotContain("kcap-review");
-        await Assert.That(keys).DoesNotContain("kcap-sessions");
-        await Assert.That(keys).DoesNotContain("kcap-flows");
-        await Assert.That(keys).DoesNotContain("kcap-memory");
-        await Assert.That(servers["my-tool"]).IsNotNull();                        // user server preserved
+        await Assert.That(servers.Select(kv => kv.Key)).IsEquivalentTo(["my-tool"]);
         await Assert.That(root["theme"]!.GetValue<string>()).IsEqualTo("dark");   // unrelated setting preserved
     }
 
@@ -195,7 +184,7 @@ public class PluginCommandGeminiTests {
         var root    = JsonNode.Parse(await File.ReadAllTextAsync(env.Harnesses.Of<GeminiHarness>().Paths.SettingsJson))!.AsObject();
         var servers = root["mcpServers"] as JsonObject;
         var keys    = servers?.Select(kv => kv.Key).ToArray() ?? [];
-        await Assert.That(keys).DoesNotContain("kcap-review");
+        await Assert.That(keys.Where(k => k.StartsWith("kcap-", StringComparison.Ordinal))).IsEmpty();
         await Assert.That(new McpMarker("gemini", env.Home).Owned(env.Harnesses.Of<GeminiHarness>().Paths.SettingsJson).ToArray()).IsEmpty();  // marker cleared after clean removal
     }
 

@@ -83,7 +83,7 @@ internal sealed partial class PiRpcHostedAgentRuntimeFactory(
     /// unlike a vendor whose model-selection hook is unverified.</summary>
     public bool SupportsModelSelection => true;
 
-    /// <summary>A hosted PR review runs as an interactive launch, with the <c>kcap-review</c> server kcap
+    /// <summary>A hosted PR review runs as an interactive launch, with the review tools of the server kcap
     /// registers for this harness and the task as its first message.</summary>
     public bool SupportsPrReview => true;
 
@@ -437,7 +437,7 @@ internal sealed partial class PiRpcHostedAgentRuntimeFactory(
 
         if (!string.IsNullOrEmpty(ctx.ServerUrl)) psi.Environment[ProfileOverrides.UrlVar] = ctx.ServerUrl;
 
-        // kcap's Pi bridge starts kcap-review from the user's install, unbound, with this process's env.
+        // kcap's Pi bridge starts the review tools from the user's install, unbound, with this process's env.
         if (ctx is { IsReview: true, IsReviewFlow: false, Review: { } review })
             psi.Environment[ReviewLaunchBuilder.BoundPrEnvVar] = ReviewLaunchBuilder.BoundPr(review.Owner, review.Repo, review.PrNumber);
         else

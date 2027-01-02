@@ -158,12 +158,12 @@ public class PluginCommandToolsOnlyTests {
         var cursor = env.Harnesses.Of<CursorHarness>().Paths;
         await Run(env, "plugin", "install", "--cursor", "--tools-only");
         File.Delete(cursor.UserMcpJson);
-        var partial = KcapMcpServers.All.Where(s => s.Name == "kcap-review").ToList();
+        var partial = KcapMcpServers.All.Where(s => s.Name == "kcap-work").ToList();
         JsonMcpConfigWriter.Register(cursor.UserMcpJson, partial, McpConfigShape.Standard, cwd: null, new McpMarker("cursor", env.Home));
 
         await Assert.That(await Run(env, "plugin", "install", "--cursor", "--if-installed")).IsEqualTo(0);
 
-        await Assert.That(await File.ReadAllTextAsync(cursor.UserMcpJson)).Contains("kcap-sessions");
+        await Assert.That(await File.ReadAllTextAsync(cursor.UserMcpJson)).Contains("kcap-sharing");
         await Assert.That(File.Exists(cursor.UserHooksJson)).IsFalse();
     }
 
@@ -295,12 +295,12 @@ public class PluginCommandToolsOnlyTests {
             "plugin", "install", "--mistral-vibe", "--tools-only");
         var config  = TomlSerializer.Deserialize<TomlTable>(await File.ReadAllTextAsync(vibe.ConfigToml))!;
         var servers = (TomlTableArray)config["mcp_servers"];
-        servers.Remove(servers.Single(t => (string)t["name"] == "kcap-sessions"));
+        servers.Remove(servers.Single(t => (string)t["name"] == "kcap-work"));
         await File.WriteAllTextAsync(vibe.ConfigToml, TomlSerializer.Serialize(config));
 
         await Assert.That(await Run(env, "plugin", "install", "--mistral-vibe", "--if-installed", "--strict-refresh")).IsEqualTo(0);
 
-        await Assert.That(await File.ReadAllTextAsync(vibe.ConfigToml)).Contains("kcap-sessions");
+        await Assert.That(await File.ReadAllTextAsync(vibe.ConfigToml)).Contains("kcap-work");
         await Assert.That(await File.ReadAllTextAsync(vibe.ConfigToml)).DoesNotContain("/Users/someone/Applications/kcap.app");
         await Assert.That(await File.ReadAllTextAsync(vibe.ConfigToml)).Contains(TestBinaryPath);
         await Assert.That(File.Exists(vibe.HooksToml)).IsFalse();

@@ -162,16 +162,14 @@ public class PluginCommandOpenCodeTests {
         var mcp = root["mcp"]!.AsObject();
         await Assert.That(mcp["my-tool"]).IsNotNull();                                     // user server preserved
 
-        // kcap-review has the exact OpenCode shape: type=local, command-as-array, enabled=true.
-        var review = mcp["kcap-review"]!.AsObject();
-        await Assert.That(review["type"]!.GetValue<string>()).IsEqualTo("local");
-        await Assert.That(review["enabled"]!.GetValue<bool>()).IsTrue();
-        var cmd = string.Join(",", review["command"]!.AsArray().Select(n => n!.GetValue<string>()));
-        await Assert.That(cmd).IsEqualTo($"{TestBinaryPath},mcp,review"); // argv head = the resolved native binary (injected seam)
-        await Assert.That(mcp.Select(kv => kv.Key)).Contains("kcap-sessions");
-        await Assert.That(mcp.Select(kv => kv.Key)).Contains("kcap-flows");
-        await Assert.That(mcp.Select(kv => kv.Key)).Contains("kcap-memory");
-        await Assert.That(mcp.Select(kv => kv.Key)).Contains("kcap-analytics");
+        // kcap-work has the exact OpenCode shape: type=local, command-as-array, enabled=true.
+        var work = mcp["kcap-work"]!.AsObject();
+        await Assert.That(work["type"]!.GetValue<string>()).IsEqualTo("local");
+        await Assert.That(work["enabled"]!.GetValue<bool>()).IsTrue();
+        var cmd = string.Join(",", work["command"]!.AsArray().Select(n => n!.GetValue<string>()));
+        await Assert.That(cmd).IsEqualTo($"{TestBinaryPath},mcp,--toolsets,workitems,plans,sessions,review,handoff,analytics"); // argv head = the resolved native binary (injected seam)
+        foreach (var name in new[] { "kcap-work", "kcap-knowledge", "kcap-sharing", "kcap-flows" })
+            await Assert.That(mcp.Select(kv => kv.Key)).Contains(name);
     }
 
     [Test]
@@ -238,7 +236,7 @@ public class PluginCommandOpenCodeTests {
 
         var mcp  = JsonNode.Parse(await File.ReadAllTextAsync(env.Harnesses.Of<OpenCodeHarness>().Paths.McpConfigJson))!.AsObject()["mcp"]!.AsObject();
         var keys = mcp.Select(kv => kv.Key).ToArray();
-        await Assert.That(keys).DoesNotContain("kcap-review");
+        await Assert.That(keys.Where(k => k.StartsWith("kcap-", StringComparison.Ordinal))).IsEmpty();
         await Assert.That(mcp["my-tool"]).IsNotNull();  // user server preserved
 
         var content = await File.ReadAllTextAsync(env.Harnesses.Of<OpenCodeHarness>().Paths.AgentsMd);

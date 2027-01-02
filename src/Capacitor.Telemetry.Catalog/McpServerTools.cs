@@ -1,7 +1,8 @@
 namespace Capacitor.Telemetry.Catalog;
 
 /// <summary>The tools each kcap MCP server declares, which bound what <c>mcp_tools_daily</c> may report.
-/// The servers live outside Core, so a test pins this against their own tool lists.</summary>
+/// Names a server has given up stay, because an older kcap still reports them. The servers live outside Core, so a test
+/// pins this against their own tool lists.</summary>
 public static class McpServerTools {
     public static readonly IReadOnlyDictionary<string, IReadOnlyList<string>> ByServer = new Dictionary<string, IReadOnlyList<string>> {
         ["kcap-sessions"] = [
@@ -18,7 +19,8 @@ public static class McpServerTools {
             "send_flow_message", "submit_review_result",
         ],
         ["kcap-pass"] = [
-            "approve_pass", "catch_me_up", "find_colleague", "message", "pass", "pass_status", "what_else",
+            "approve_pass", "catch_me_up", "find_colleague", "get_pass_details", "message", "message_colleague",
+            "pass", "pass_status", "pass_to_colleague", "what_else",
         ],
         ["kcap-flows"] = [
             "cancel_wakeup", "close_flow", "close_review_flow", "get_flow_definition", "get_flow_status",
@@ -58,8 +60,8 @@ public static class McpServerTools {
             "list_skills", "search_facts", "transition_skill",
         ],
         ["kcap-review"] = [
-            "get_file_context", "get_pr_summary", "get_transcript", "list_pr_files", "list_sessions",
-            "search_context",
+            "get_file_context", "get_pr_file_context", "get_pr_summary", "get_pr_transcript", "get_transcript",
+            "list_pr_files", "list_pr_sessions", "list_sessions", "search_context", "search_pr_context",
         ],
     };
 

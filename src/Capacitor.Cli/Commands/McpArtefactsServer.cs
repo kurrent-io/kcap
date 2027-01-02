@@ -61,7 +61,7 @@ sealed class McpArtefactsServer(ConfigRoot config, ProfileContext profiles, Toke
         "never fixed colours, " +
         "which look wrong in the other theme. A page " +
         "is private to its owner, and publishing never shares it. To let other people open it, share it " +
-        "with the kcap-sharing tools by the object_key the page's record carries; a record without an " +
+        "with search_sharing_candidates and set_sharing_grant, by the object_key the page's record carries; a record without an " +
         "object_key comes from a server kcap cannot share through, so tell the user to share it from the " +
         "page in the web app. Publishing a revision of something you " +
         "already published is publish_page with update_id — it keeps the same URL, so a link you " +
@@ -309,8 +309,8 @@ sealed class McpArtefactsServer(ConfigRoot config, ProfileContext profiles, Toke
         => BuildPublishRequest(baseUrl, args, html, Environment.GetEnvironmentVariable);
 
     internal const string PublishSharesNothingMessage =
-        "publish_page does not share a page: publish it without 'visibility' or 'grants', then share it with the "
-      + "kcap-sharing tools (search_sharing_candidates, set_sharing_grant) by the object_key the result carries.";
+        "publish_page does not share a page: publish it without 'visibility' or 'grants', then share it with "
+      + "search_sharing_candidates and set_sharing_grant, by the object_key the result carries.";
 
     internal const string UpdateLinksNothingMessage =
         "publish_page with update_id cannot link work items: pass 'work_items' only when you create a page, "
@@ -532,7 +532,7 @@ sealed class McpArtefactsServer(ConfigRoot config, ProfileContext profiles, Toke
           + "data URI. Colour it with the viewer's theme through the --kcap-* custom properties, such as "
           + "var(--kcap-bg) and var(--kcap-fg), never fixed colours; get_page_guide lists them. "
           + "Pass the page as 'html' or name a local file with 'path'. It is private to you "
-          + "until you share it with the kcap-sharing tools. Use update_id to publish a revision of a page you already "
+          + "until you share it with set_sharing_grant. Use update_id to publish a revision of a page you already "
           + "published — the URL stays the same. Before publishing a page with a response_schema, call get_page_guide. "
           + "Give the page a kind: when the user has not named one, ask them, suggesting the kind that fits. When you "
           + "create a page, pass the work items it belongs to in work_items, including the one you are working on; any "

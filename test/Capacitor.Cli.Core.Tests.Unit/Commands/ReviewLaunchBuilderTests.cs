@@ -38,9 +38,7 @@ public class ReviewLaunchBuilderTests {
             await Assert.That(json).Contains("/opt/kcap");
 
             await Assert.That(launch.Mcp.Command).IsEqualTo("/opt/kcap");
-            await Assert.That(launch.Mcp.Args).Contains("--owner");
-            await Assert.That(launch.Mcp.Args).Contains("acme");
-            await Assert.That(launch.Mcp.Args).Contains("42");
+            await Assert.That(string.Join(' ', launch.Mcp.Args)).IsEqualTo("mcp review --owner acme --repo widgets --pr 42");
             await Assert.That(launch.Mcp.Env["KCAP_URL"]).IsEqualTo("https://srv");
             await Assert.That(launch.SystemPrompt).Contains("acme");
         } finally {
@@ -56,8 +54,7 @@ public class ReviewLaunchBuilderTests {
 
         await Assert.That(launch.McpConfigPath).IsNull();
         await Assert.That(launch.Mcp.Command).IsEqualTo("/opt/kcap");
-        await Assert.That(launch.Mcp.Args).Contains("review");
-        await Assert.That(launch.Mcp.Args).Contains("widgets");
+        await Assert.That(string.Join(' ', launch.Mcp.Args)).IsEqualTo("mcp review --owner acme --repo widgets --pr 42");
         await Assert.That(launch.Mcp.Env["KCAP_URL"]).IsEqualTo("https://srv");
         await Assert.That(launch.SystemPrompt).Contains("widgets");
     }

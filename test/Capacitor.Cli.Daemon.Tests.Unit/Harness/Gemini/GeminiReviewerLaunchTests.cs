@@ -97,7 +97,7 @@ public class GeminiReviewerLaunchTests {
     }
 
     /// <summary>A PR review stays interactive, with no approval mode, and opens the allowlist to its
-    /// <c>kcap-review</c> alone, under the launch's unguessable name.</summary>
+    /// <c>kcap-work</c> alone, under the launch's unguessable name.</summary>
     [Test]
     public async Task PrReviewLaunch_ArgvAdmitsOnlyItsReviewServer() {
         await Assert.That(string.Join(" ", Build(isReviewFlow: false, config: new DaemonConfig(), isReview: true))).IsEqualTo(
@@ -160,7 +160,7 @@ public class GeminiReviewerLaunchTests {
 
         await Assert.That(argv.Count(a => a == "--allowed-mcp-server-names")).IsEqualTo(1);
         await Assert.That(argv[Array.IndexOf(argv, "--allowed-mcp-server-names") + 1])
-            .IsEqualTo($"{Identity.ResultChannelWireName},{Identity.AllowlistWireName("kcap-review")}");
+            .IsEqualTo($"{Identity.ResultChannelWireName},{Identity.AllowlistWireName("kcap-work")}");
     }
 
     /// <summary>
@@ -195,8 +195,8 @@ public class GeminiReviewerLaunchTests {
         var argv = Build(isReviewFlow: true, mcpAllowlist: ["kcap-review"]);
         var gate = argv[Array.IndexOf(argv, "--allowed-mcp-server-names") + 1].Split(',');
 
-        await Assert.That(gate).DoesNotContain("kcap-review");
-        await Assert.That(gate).Contains(Identity.AllowlistWireName("kcap-review"));
+        await Assert.That(gate).DoesNotContain("kcap-work");
+        await Assert.That(gate).Contains(Identity.AllowlistWireName("kcap-work"));
     }
 
     /// <summary>
@@ -217,7 +217,7 @@ public class GeminiReviewerLaunchTests {
         var gate = argv[argv.IndexOf("--allowed-mcp-server-names") + 1].Split(',');
 
         await Assert.That(gate).DoesNotContain(KcapMcpRegistry.ReservedResultChannelId);
-        await Assert.That(gate).DoesNotContain("kcap-review");
+        await Assert.That(gate).DoesNotContain("kcap-work");
     }
 
     /// <summary>Neither the placeholder nor a deny-all name may survive into a review launch — the review arm
@@ -352,7 +352,7 @@ public class GeminiReviewerLaunchTests {
         await Assert.That(injected.Select(s => s.Name)).Contains(KcapMcpRegistry.ReservedResultChannelId);
         // Allowlist servers keep their CANONICAL ids for a non-aliasing vendor — Cursor has no name gate,
         // and renaming its servers as a side effect of a Gemini change is exactly what this guard exists for.
-        await Assert.That(injected.Select(s => s.Name)).Contains("kcap-review");
+        await Assert.That(injected.Select(s => s.Name)).Contains("kcap-work");
     }
 
     // ── the whole-vector assertion itself ──

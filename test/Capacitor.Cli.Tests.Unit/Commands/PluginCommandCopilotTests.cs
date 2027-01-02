@@ -36,12 +36,10 @@ public class PluginCommandCopilotTests {
         var root    = JsonNode.Parse(await File.ReadAllTextAsync(env.Harnesses.Of<CopilotHarness>().Paths.McpConfigJson))!.AsObject();
         var servers = root["mcpServers"]!.AsObject();
         // Registered command is the resolved native binary (injected seam), not the wrapper-resolved "kcap".
-        await Assert.That(servers["kcap-review"]!["command"]!.GetValue<string>()).IsEqualTo(TestBinaryPath);
-        await Assert.That(servers["kcap-review"]!["type"]!.GetValue<string>()).IsEqualTo("stdio");
-        await Assert.That(servers.Select(kv => kv.Key)).Contains("kcap-sessions");
-        await Assert.That(servers.Select(kv => kv.Key)).Contains("kcap-flows");
-        await Assert.That(servers.Select(kv => kv.Key)).Contains("kcap-memory");
-        await Assert.That(servers.Select(kv => kv.Key)).Contains("kcap-analytics");
+        await Assert.That(servers["kcap-work"]!["command"]!.GetValue<string>()).IsEqualTo(TestBinaryPath);
+        await Assert.That(servers["kcap-work"]!["type"]!.GetValue<string>()).IsEqualTo("stdio");
+        foreach (var name in new[] { "kcap-work", "kcap-knowledge", "kcap-sharing", "kcap-flows" })
+            await Assert.That(servers.Select(kv => kv.Key)).Contains(name);
         await Assert.That(servers["my-tool"]).IsNotNull(); // user server preserved
     }
 
@@ -122,7 +120,7 @@ public class PluginCommandCopilotTests {
         await Assert.That(File.Exists(env.Harnesses.Of<CopilotHarness>().Paths.McpConfigJson)).IsTrue();
         await Assert.That(File.Exists(env.Harnesses.Of<CopilotHarness>().Paths.InstructionsMd)).IsTrue();
         var servers = JsonNode.Parse(await File.ReadAllTextAsync(env.Harnesses.Of<CopilotHarness>().Paths.McpConfigJson))!.AsObject()["mcpServers"]!.AsObject();
-        await Assert.That(servers.Select(kv => kv.Key)).Contains("kcap-review");
+        await Assert.That(servers.Select(kv => kv.Key)).Contains("kcap-work");
     }
 
     [Test]
@@ -163,10 +161,7 @@ public class PluginCommandCopilotTests {
         var root    = JsonNode.Parse(await File.ReadAllTextAsync(env.Harnesses.Of<CopilotHarness>().Paths.McpConfigJson))!.AsObject();
         var servers = root["mcpServers"]!.AsObject();
         var keys    = servers.Select(kv => kv.Key).ToArray();
-        await Assert.That(keys).DoesNotContain("kcap-review");
-        await Assert.That(keys).DoesNotContain("kcap-sessions");
-        await Assert.That(keys).DoesNotContain("kcap-flows");
-        await Assert.That(keys).DoesNotContain("kcap-memory");
+        await Assert.That(keys.Where(k => k.StartsWith("kcap-", StringComparison.Ordinal))).IsEmpty();
         await Assert.That(servers["my-tool"]).IsNotNull(); // user server preserved
     }
 
@@ -194,7 +189,7 @@ public class PluginCommandCopilotTests {
         var root    = JsonNode.Parse(await File.ReadAllTextAsync(env.Harnesses.Of<CopilotHarness>().Paths.McpConfigJson))!.AsObject();
         var servers = root["mcpServers"] as JsonObject;
         var keys    = servers?.Select(kv => kv.Key).ToArray() ?? [];
-        await Assert.That(keys).DoesNotContain("kcap-review");
+        await Assert.That(keys.Where(k => k.StartsWith("kcap-", StringComparison.Ordinal))).IsEmpty();
         await Assert.That(new McpMarker("copilot", env.Home).Owned(env.Harnesses.Of<CopilotHarness>().Paths.McpConfigJson).ToArray()).IsEmpty();  // marker cleared after clean removal
     }
 

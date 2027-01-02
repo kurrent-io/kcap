@@ -46,12 +46,11 @@ internal static class AcpReviewFlowMcp {
             new(channelName, ctx.CapacitorPath, ["mcp", "flow-result"], resultEnv)
         };
 
-        foreach (var id in allowlistServerIds) {
-            // id is a validated canonical id, so Resolve is non-null. Allowlist servers get KCAP_URL only.
+        foreach (var descriptor in KcapMcpRegistry.ResolveAll(allowlistServerIds, out _)) {
+            // Allowlist servers get KCAP_URL only.
             // Injected under the launch's wire name: for an aliasing vendor the canonical id is a fixed,
             // public literal the reviewed repository could declare a server under, so admitting it in the
             // vendor's name gate would be the same impersonation hole the result channel's alias closes.
-            var descriptor = KcapMcpRegistry.Resolve(id)!;
             servers.Add(new(WireName(ctx, descriptor.Id), ctx.CapacitorPath, descriptor.Args,
                 [new(ProfileOverrides.UrlVar, ctx.ServerUrl!)]));
         }

@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Acp;
 using Capacitor.Cli.Core.LocalIpc;
+using Capacitor.Cli.Core.Mcp;
 using Capacitor.Cli.Daemon.Harness.Antigravity;
 using Capacitor.Cli.Daemon.Services;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -1078,8 +1079,8 @@ public class AntigravityReviewerLaunchTests {
         await Assert.That(factory.SupportsBorrowedReviewFlow).IsFalse();
     }
 
-    /// <summary>A PR review is a hosted launch whose <c>kcap-review</c> is bound to the PR, in place of the unbound
-    /// one every hosted launch gets.</summary>
+    /// <summary>A PR review is a hosted launch whose <c>kcap-review</c> is bound to the PR, beside the
+    /// servers every hosted launch gets.</summary>
     [Test]
     public async Task A_pr_review_launch_takes_the_hosted_arm_with_kcap_review_bound_to_its_pr() {
         var spy = new SpyTurnSource();
@@ -1094,7 +1095,7 @@ public class AntigravityReviewerLaunchTests {
         var args    = servers["kcap-review"]!["args"]!.AsArray().Select(a => a!.GetValue<string>()).ToArray();
 
         await Assert.That(args).IsEquivalentTo(["mcp", "review", "--owner", "owner", "--repo", "repo", "--pr", "42"]);
-        await Assert.That(servers.Count(s => s.Key.StartsWith("kcap-review"))).IsEqualTo(1);
+        await Assert.That(servers.Select(s => s.Key)).IsEquivalentTo([.. KcapMcpServers.All.Select(s => s.Name), "kcap-review"]);
         await Assert.That(spy.Spawns[0].ArgumentList).Contains("--dangerously-skip-permissions");
     }
 
@@ -1172,7 +1173,7 @@ public class AntigravityReviewerLaunchTests {
 
         var config = await McpConfigOf(spy);
 
-        await Assert.That(config).Contains("\"kcap-review\"");
+        await Assert.That(config).Contains("\"kcap-work\"");
         await Assert.That(config).Contains("\"kcap-flow-result\"");
     }
 
@@ -1251,8 +1252,8 @@ public class AntigravityReviewerLaunchTests {
         var config = await McpConfigOf(spy);
 
         await Assert.That(config).Contains("\"caller-supplied\"");
-        await Assert.That(config).Contains("\"kcap-sessions\"");
-        await Assert.That(config).Contains("\"kcap-workitems\"");
+        await Assert.That(config).Contains("\"kcap-work\"");
+        await Assert.That(config).Contains("\"kcap-flows\"");
         await Assert.That(config).DoesNotContain("kcap-flow-result");
     }
 

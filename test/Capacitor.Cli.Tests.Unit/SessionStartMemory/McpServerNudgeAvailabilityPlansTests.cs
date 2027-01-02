@@ -3,6 +3,7 @@ using Capacitor.Cli.Core.Harness;
 using Capacitor.Cli.Core.Harness.Kiro;
 using Capacitor.Cli.Core.Harness.Muse;
 using Capacitor.Cli.Core.Harness.Pi;
+using Capacitor.Cli.Core.Mcp;
 
 namespace Capacitor.Cli.Tests.Unit.SessionStartMemory;
 
@@ -23,6 +24,18 @@ public class McpServerNudgeAvailabilityPlansTests {
         Home.CreateFile(extension, """const KCAP_MCP_SERVERS = ["review", "workitems"];""");
         await Assert.That(McpServerNudgeAvailability.IsRegisteredFor(HarnessId.Pi, Harnesses, "plans")).IsFalse();
         await Assert.That(McpServerNudgeAvailability.IsRegisteredFor(HarnessId.Pi, Harnesses, "workitems")).IsTrue();
+    }
+
+    [Test]
+    public async Task The_pi_extension_kcap_installs_makes_every_toolset_available() {
+        var extension = Path.GetRelativePath(Home.Path, Harnesses.Of<PiHarness>().Paths.KcapMcpExtension);
+        Home.CreateFile(extension, PiMcpExtensionInstaller.ExtensionContent);
+
+        foreach (var toolset in KcapMcpToolsets.Names)
+            await Assert.That(McpServerNudgeAvailability.IsRegisteredFor(HarnessId.Pi, Harnesses, toolset)).IsTrue().Because(toolset);
+
+        Home.CreateFile(extension, PiMcpExtensionInstaller.ExtensionContent.Replace("workitems,plans,", "workitems,"));
+        await Assert.That(McpServerNudgeAvailability.IsRegisteredFor(HarnessId.Pi, Harnesses, "plans")).IsFalse();
     }
 
     [Test]

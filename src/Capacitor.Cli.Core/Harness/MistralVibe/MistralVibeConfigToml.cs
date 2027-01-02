@@ -12,11 +12,13 @@ namespace Capacitor.Cli.Core.Harness.MistralVibe;
 ///
 /// <para>Ownership is proven by shape rather than a side ledger: an entry is kcap's only when its
 /// <c>name</c> is one of <see cref="KcapMcpServers.All"/> AND its <c>command</c> resolves to the
-/// <c>kcap</c> binary. Register heals those and leaves everything else; unregister removes only
-/// those. A user server merely sharing a kcap name but a different command is never touched.</para>
+/// <c>kcap</c> binary. An entry that still runs an old command is replaced or removed only while it is
+/// exactly what kcap wrote, because nothing else shows that the user did not change it. Register heals
+/// kcap's entries and leaves everything else; unregister removes only those.</para>
 /// </summary>
 public static class MistralVibeConfigToml {
     const string ServersKey = "mcp_servers";
+    const string Vendor     = "mistral-vibe";
 
     static readonly HashSet<string> KcapServerNames =
         new(KcapMcpServers.All.Select(s => s.Name), StringComparer.Ordinal);
@@ -54,32 +56,55 @@ public static class MistralVibeConfigToml {
             && root.TryGetValue(ServersKey, out var v) && v is TomlTableArray array
             && array.Any(IsKcapOwned);
 
+    public static IReadOnlyList<ConfiguredKcapServer> ReadKcapServers(string configPath) =>
+        TomlConfigFile.Read(configPath) is { } root && root.TryGetValue(ServersKey, out var v) && v is TomlTableArray array
+            ? [.. array.Where(e => NameOf(e) is { } name && KcapMcpRegistrationPlan.Names.Contains(name) && StringField(e, "command") is not null)
+                .Select(e => new ConfiguredKcapServer(NameOf(e)!, [StringField(e, "command")!, .. Args(e)], !(e.TryGetValue("disabled", out var off) && off is true)))]
+            : [];
+
     static bool RegisterMutate(TomlTable root, string command) {
         if (root.TryGetValue(ServersKey, out var existing) && existing is not TomlTableArray)
             return false; // unknown shape — never clobber
 
-        var array   = existing as TomlTableArray;
+        var array   = existing as TomlTableArray ?? [];
         var changed = false;
 
-        foreach (var descriptor in KcapMcpServers.ForHarness("mistral-vibe")) {
+        var plan = KcapMcpRegistrationPlan.For(KcapMcpServers.ForHarness(Vendor), [
+            .. KcapMcpRegistrationPlan.Names.Select(n => (Name: n, Index: IndexOfNamed(array, n))).Where(e => e.Index >= 0)
+                .Select(e => new KcapMcpEntry(e.Name, Args(array[e.Index]), IsKcapOwned(array[e.Index]) ? KcapMcpEntry.Writer.Kcap : KcapMcpEntry.Writer.User))]);
+
+        foreach (var name in plan.Removed) {
+            array.RemoveAt(IndexOfNamed(array, name));
+            changed = true;
+        }
+
+        foreach (var descriptor in plan.Servers) {
             var desired = BuildEntry(descriptor, command);
             var index   = IndexOfNamed(array, descriptor.Name);
 
-            if (index >= 0) {
-                if (!IsKcapOwned(array![index])) continue;      // a user's same-named server — leave it
-                if (!EntryMatches(array[index], desired)) {
-                    array[index] = desired;                      // heal a stale command/args/timeout
-                    changed = true;
-                }
-            } else {
-                array ??= [];
+            if (index < 0) {
                 array.Add(desired);
+                changed = true;
+            } else if (!EntryMatches(array[index], desired)) {
+                Heal(array[index], desired);
                 changed = true;
             }
         }
 
-        if (changed && array is not null) root[ServersKey] = array;
+        // An entry the user changed keeps what they changed, but not a kcap that is gone.
+        foreach (var entry in array.Where(IsEditedOldEntry).Where(e => StringField(e, "command") is { } c && Path.IsPathRooted(c) && !File.Exists(c))) {
+            entry["command"] = command;
+            changed = true;
+        }
+
+        if (changed) root[ServersKey] = array;
         return changed;
+    }
+
+    /// <summary>Puts back what kcap writes and leaves any other field, such as one that turns the server off.</summary>
+    static void Heal(TomlTable entry, TomlTable desired) {
+        if (!desired.ContainsKey("tool_timeout_sec")) entry.Remove("tool_timeout_sec");
+        foreach (var (key, value) in desired) entry[key] = value;
     }
 
     static bool RemoveMutate(TomlTable root) {
@@ -108,16 +133,33 @@ public static class MistralVibeConfigToml {
         return table;
     }
 
-    static int IndexOfNamed(TomlTableArray? array, string name) {
-        if (array is null) return -1;
+    static int IndexOfNamed(TomlTableArray array, string name) {
         for (var i = 0; i < array.Count; i++)
-            if (array[i].TryGetValue("name", out var n) && n is string s && s == name) return i;
+            if (NameOf(array[i]) == name) return i;
         return -1;
     }
 
+    static string? NameOf(TomlTable entry) => StringField(entry, "name");
+
     static bool IsKcapOwned(TomlTable entry) =>
-        entry.TryGetValue("name", out var n) && n is string name && KcapServerNames.Contains(name)
-     && entry.TryGetValue("command", out var c) && c is string cmd && CommandIsKcap(cmd);
+        NameOf(entry) is { } name && RunsKcap(entry)
+     && (KcapMcpReplacements.OldToolset(name, Args(entry)) is not null ? IsOldRegistration(entry, name) : KcapServerNames.Contains(name));
+
+    static bool IsEditedOldEntry(TomlTable entry) =>
+        NameOf(entry) is { } name && RunsKcap(entry) && KcapMcpReplacements.OldToolset(name, Args(entry)) is not null && !IsOldRegistration(entry, name);
+
+    /// <summary>Whether the entry holds only what kcap wrote for this name. The driver stamp and the timeout came later than
+    /// the entry itself, so either may be missing.</summary>
+    static bool IsOldRegistration(TomlTable entry, string name) =>
+        KcapMcpReplacements.OldRegistration(name, Vendor) is { } old
+     && entry.Keys.All(k => k is "name" or "transport" or "command" or "args" or "tool_timeout_sec")
+     && StringField(entry, "transport") == "stdio"
+     && (!entry.ContainsKey("tool_timeout_sec") || LongField(entry, "tool_timeout_sec") == (long?)old.ToolTimeout?.TotalSeconds)
+     && (Args(entry).SequenceEqual(old.Args) || Args(entry).SequenceEqual(old.Args.TakeWhile(a => a != KcapMcpServers.DriverArg)));
+
+    static IReadOnlyList<string> Args(TomlTable entry) => TomlConfigFile.Strings(entry, "args");
+
+    static bool RunsKcap(TomlTable entry) => StringField(entry, "command") is { } command && CommandIsKcap(command);
 
     static bool CommandIsKcap(string command) {
         var slash = command.LastIndexOfAny(['/', '\\']);

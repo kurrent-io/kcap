@@ -99,7 +99,7 @@ public class McpReviewServerPrTests {
         await using var output = await ServeAsync(null, () => Task.FromResult<PrIdentity?>(Branch), Input(
             Call(1, "get_pr_summary", new() { ["pr"] = "acme/other#9" }),
             Call(2, "get_pr_summary", new() { ["pr"] = "not a pr" }),
-            Call(3, "get_transcript", new() { ["session_id"] = "s-1" })));
+            Call(3, "get_pr_transcript", new() { ["session_id"] = "s-1" })));
 
         await Assert.That(_detections).IsEqualTo(0);
         await Assert.That(_paths).Contains(p => p.StartsWith("/api/review/acme/other/pulls/9", StringComparison.Ordinal));

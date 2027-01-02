@@ -60,8 +60,8 @@ public class CodexAppServerLaunchArgsTests {
     [Test]
     public async Task Preapproves_each_allowlisted_server() {
         var args = NewLauncher().BuildAppServerLaunchArgs(FlowCtx(["kcap-sessions"]));
-        await Assert.That(args).Contains("mcp_servers.kcap-sessions.enabled=true");
-        await Assert.That(args).Contains("mcp_servers.kcap-sessions.default_tools_approval_mode=\"approve\"");
+        await Assert.That(args).Contains("mcp_servers.kcap-work.enabled=true");
+        await Assert.That(args).Contains("mcp_servers.kcap-work.default_tools_approval_mode=\"approve\"");
     }
 
     [Test]

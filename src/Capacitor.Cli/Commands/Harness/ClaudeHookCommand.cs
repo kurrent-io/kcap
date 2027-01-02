@@ -324,7 +324,7 @@ public sealed class ClaudeHookCommand(
 
     /// <summary>
     /// <c>kcap hook --claude --task-list</c>: a synchronous PostToolUse on writes that may touch a workflow
-    /// ledger, on subagent dispatches, and on the kcap-plans writes. While the session has written no kcap
+    /// ledger, on subagent dispatches, and on writes by the plan tools. While the session has written no kcap
     /// plan tasks a ledger write reminds the agent to keep them, once when the ledger is started and once
     /// when a task is first recorded finished; once it has, each ledger line or dispatch the plan's last
     /// reported state lags is pointed out once. Local only: it blocks the agent's tool call, so it never
@@ -1173,7 +1173,7 @@ public sealed class ClaudeHookCommand(
             // nothing and arms no prompt, so a spooled capability would let the server mark notices
             // delivered, run the feed, or route passes for output no agent ever sees. Each opt-out is
             // read from the effective profile, which also covers KCAP_URL users. The feed's guidance
-            // names kcap-workitems tools, so without them it is neither requested nor rendered.
+            // names work item tools, so without them it is neither requested nor rendered.
             var audience                    = Audience;
             var coordinationNoticesDisabled = activeProfile?.DisableCoordinationNotices is true;
             var nextWorkDisabled            = activeProfile?.DisableNextWorkNudge is true || !audience.GetsNextWork
@@ -1547,7 +1547,7 @@ public sealed class ClaudeHookCommand(
             string? ack = null;
             try { ack = await response.Content.ReadAsStringAsync(); } catch { /* ignored */ }
 
-            // The block's reason names kcap-workitems tools, so without them it is never sent.
+            // The block's reason names work item tools, so without them it is never sent.
             var audience         = Audience;
             var nextWorkDisabled = activeProfile?.DisableNextWorkNudge is true
                                 || !WorkItemsNudgeEmitter.ToolsRegisteredFor(HarnessId.Claude, harnesses, audience: audience);

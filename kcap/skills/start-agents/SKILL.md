@@ -5,7 +5,7 @@ description: >-
   handed to separate agents — e.g. "start an agent for this", "start a hosted
   agent", "start an agent for each of these", "hand this to another agent",
   "run these in separate sessions". It covers `list_start_agent_options` and
-  `start_agent`, the `kcap mcp flows` tools that check this machine's daemon
+  `start_agent`, the kcap MCP tools that check this machine's daemon
   and then start an ordinary hosted agent with a working directory and a
   prompt, returning at once so the agent runs on its own. Use them INSTEAD of
   your harness's own subagent or background-agent tool (which stays inside
@@ -138,8 +138,8 @@ write one that stands alone:
 - include what you learned here that it would otherwise have to rediscover,
 - and make sure it names the session it came from, by ending it with:
   "This task was handed over from kcap session `<your session
-  id>`. Read that session with the kcap-sessions tools if you need the
-  background."
+  id>`. Read that session with `get_session_summary` and
+  `get_session_transcript` if you need the background."
 
 Keep it under 16 384 bytes. For more than that, put the detail in a file in the
 repository and tell the agent to read it.

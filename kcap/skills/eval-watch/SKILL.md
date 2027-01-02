@@ -16,8 +16,7 @@ You follow ONE import: the sessions listed in a handoff file `kcap setup` wrote.
 make names only those sessions — never a repo-wide or tenant-wide read. If a response ever carries
 an entry for a session id outside the cohort, discard it: never count it, link it, or mention it.
 
-Eval state comes from `get_session_evals` in the `kcap-sessions` MCP — never from the
-`kcap-analytics` MCP, which is a paid feature the workspace may not have.
+Eval state comes from `get_session_evals` — never from `query_analytics`, which is a paid feature the workspace may not have.
 
 ## The safety rule — read this first
 
@@ -91,7 +90,7 @@ watching was never possible.
 
 Otherwise, in this order — any CLOSE here makes **NO** eval lookup:
 
-1. If `get_connection` is not among your `kcap-sessions` tools, this kcap is older than the skill:
+1. If `get_connection` is not among your kcap tools, this kcap is older than the skill:
    say to update kcap and restart the agent, then CLOSE. `kcap whoami` is no substitute — it runs
    in another process and cannot say which server the agent's MCP server reads.
 2. Run `kcap whoami`. If it fails because kcap is not logged in, say to run `kcap login`, then CLOSE.
@@ -100,8 +99,8 @@ Otherwise, in this order — any CLOSE here makes **NO** eval lookup:
    as-is — and its `profile` to the file's `profile`, exactly. Both match → continue to section 5.
    Either differs → CLOSE with the file's links and this remediation: start your agent from a
    shell with `KCAP_PROFILE=<profile>`, `KCAP_URL` unset, and `KCAP_CONFIG_DIR` set if kcap uses a
-   custom config directory — restarting the agent, since its kcap-sessions server only reads those
-   when it starts — then prompt again.
+   custom config directory — restarting the agent, since its kcap MCP servers only read those
+   when they start — then prompt again.
 
 ## 5. Watch the cohort
 
@@ -132,7 +131,7 @@ entry's `state` is one of:
 
 Arrived = any state but `not_found` and `error`. A tool error (including a login prompt), or any
 `error` entry, fails the poll: nothing from it commits, and it counts toward the two-failure stop
-rule. If the tool is missing — no `kcap-sessions` MCP, or one without `get_session_evals` — this
+rule. If `get_session_evals` is not among your kcap tools, this
 kcap is older than the skill: say to update kcap and restart the agent, then CLOSE.
 
 Progress = watched sessions arrived / W and foreground sessions evaluated / min(K, 25), from the

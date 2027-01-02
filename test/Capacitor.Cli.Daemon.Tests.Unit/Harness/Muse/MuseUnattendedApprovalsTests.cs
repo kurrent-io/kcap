@@ -9,7 +9,7 @@ namespace Capacitor.Cli.Daemon.Tests.Unit.Harness.Muse;
 
 public class MuseUnattendedApprovalsTests {
     const string Unadmitted = "unattended reviewer: not admitted";
-    const string SearchTool = "mcp__kcap_sessions__search_sessions";
+    const string SearchTool = "mcp__kcap_work__search_sessions";
 
     static JsonElement ParamsOf(string line) {
         using var frame = MuseMspFrame.TryParse(line)!;
@@ -46,11 +46,11 @@ public class MuseUnattendedApprovalsTests {
     [Test]
     public async Task Each_server_is_admitted_under_its_per_launch_alias() {
         var admitted = MuseUnattendedApprovals.AdmittedFor(
-            Servers(Aliasing, KcapMcpRegistry.ReservedResultChannelId, "kcap-sessions"), Aliasing);
+            Servers(Aliasing, KcapMcpRegistry.ReservedResultChannelId, "kcap-work"), Aliasing);
 
         await Assert.That(admitted.Contains($"mcp__{ChannelAlias}__submit_review_result")).IsTrue();
         await Assert.That(admitted.Contains($"mcp__{ChannelAlias}__send_flow_message")).IsTrue();
-        await Assert.That(admitted.Contains($"mcp__kcap_sessions{ServerSuffix}__search_sessions")).IsTrue();
+        await Assert.That(admitted.Contains($"mcp__kcap_work{ServerSuffix}__search_sessions")).IsTrue();
     }
 
     /// <summary>A workspace-declared server can take a kcap server's canonical name, so the canonical
@@ -58,7 +58,7 @@ public class MuseUnattendedApprovalsTests {
     [Test]
     public async Task The_canonical_names_are_not_admitted_for_an_aliasing_launch() {
         var admitted = MuseUnattendedApprovals.AdmittedFor(
-            Servers(Aliasing, KcapMcpRegistry.ReservedResultChannelId, "kcap-sessions"), Aliasing);
+            Servers(Aliasing, KcapMcpRegistry.ReservedResultChannelId, "kcap-work"), Aliasing);
 
         await Assert.That(admitted.Contains("mcp__kcap_flow_result__submit_review_result")).IsFalse();
         await Assert.That(admitted.Contains(SearchTool)).IsFalse();
@@ -68,7 +68,7 @@ public class MuseUnattendedApprovalsTests {
     [Test]
     public async Task A_server_name_the_launch_identity_did_not_produce_fails_the_launch() {
         var ex = Assert.Throws<InvalidOperationException>(
-            () => MuseUnattendedApprovals.AdmittedFor([Server("kcap-sessions")], Aliasing));
+            () => MuseUnattendedApprovals.AdmittedFor([Server("kcap-work")], Aliasing));
 
         await Assert.That(ex.Message).Contains("muse_reviewer_unclassified_server");
     }
@@ -82,7 +82,7 @@ public class MuseUnattendedApprovalsTests {
 
     [Test]
     public async Task A_non_aliasing_launch_admits_the_names_muse_shows_for_canonical_servers() {
-        var admitted = Admitted(KcapMcpRegistry.ReservedResultChannelId, "kcap-sessions");
+        var admitted = Admitted(KcapMcpRegistry.ReservedResultChannelId, "kcap-work");
 
         await Assert.That(admitted.Contains("mcp__kcap_flow_result__submit_review_result")).IsTrue();
         await Assert.That(admitted.Contains(SearchTool)).IsTrue();
@@ -107,16 +107,16 @@ public class MuseUnattendedApprovalsTests {
 
     [Test]
     public async Task An_admitted_tool_gets_the_allow_once_choice() {
-        var admitted = Admitted(KcapMcpRegistry.ReservedResultChannelId, "kcap-sessions");
+        var admitted = Admitted(KcapMcpRegistry.ReservedResultChannelId, "kcap-work");
 
-        var decision = MuseUnattendedApprovals.Decide(ParamsOf(MuseMspWire.ApprovalRequested), admitted);
+        var decision = MuseUnattendedApprovals.Decide(ParamsOf(MuseMspWire.ApprovalRequested.Replace("mcp__kcap_sessions__search_sessions", SearchTool)), admitted);
 
         await Assert.That(decision).IsEqualTo(new MuseApprovalDecision("allow_once", null));
     }
 
     [Test]
     public async Task A_shell_approval_is_refused() {
-        var admitted = Admitted(KcapMcpRegistry.ReservedResultChannelId, "kcap-sessions");
+        var admitted = Admitted(KcapMcpRegistry.ReservedResultChannelId, "kcap-work");
 
         var decision = MuseUnattendedApprovals.Decide(ParamsOf(MuseMspWire.ShellApprovalRequested), admitted);
 
@@ -125,13 +125,13 @@ public class MuseUnattendedApprovalsTests {
 
     [Test]
     [Arguments("mcp__kcap_memory__save_memory")]
-    [Arguments("mcp__kcap_sessions__not_a_tool")]
-    [Arguments("Running: mcp__kcap_sessions__search_sessions")]
-    [Arguments("mcp__kcap_sessions__search_sessions ")]
-    [Arguments("MCP__KCAP_SESSIONS__SEARCH_SESSIONS")]
+    [Arguments("mcp__kcap_work__not_a_tool")]
+    [Arguments("Running: mcp__kcap_work__search_sessions")]
+    [Arguments("mcp__kcap_work__search_sessions ")]
+    [Arguments("MCP__KCAP_WORK__SEARCH_SESSIONS")]
     [Arguments("")]
     public async Task A_tool_outside_the_admitted_set_is_refused(string toolName) {
-        var decision = MuseUnattendedApprovals.Decide(ToolApproval(toolName), Admitted("kcap-sessions"));
+        var decision = MuseUnattendedApprovals.Decide(ToolApproval(toolName), Admitted("kcap-work"));
 
         await Assert.That(decision).IsEqualTo(new MuseApprovalDecision("abort", Unadmitted));
     }
@@ -146,9 +146,9 @@ public class MuseUnattendedApprovalsTests {
     [Test]
     public async Task An_admitted_tool_without_an_allow_once_choice_is_refused() {
         var p = JsonElement.Parse(
-            """{"subject":{"kind":"tool","toolName":"mcp__kcap_sessions__search_sessions"},"availableChoices":[{"choiceId":"abort","label":"Reject","decision":"abort"}]}""");
+            """{"subject":{"kind":"tool","toolName":"mcp__kcap_work__search_sessions"},"availableChoices":[{"choiceId":"abort","label":"Reject","decision":"abort"}]}""");
 
-        var decision = MuseUnattendedApprovals.Decide(p, Admitted("kcap-sessions"));
+        var decision = MuseUnattendedApprovals.Decide(p, Admitted("kcap-work"));
 
         await Assert.That(decision).IsEqualTo(new MuseApprovalDecision("abort", Unadmitted));
     }
@@ -157,7 +157,7 @@ public class MuseUnattendedApprovalsTests {
     public async Task A_payload_without_a_subject_is_refused_and_never_falls_back_to_an_allow_choice() {
         var p = JsonElement.Parse("""{"availableChoices":[{"choiceId":"allow_once","label":"x","decision":"approved"}]}""");
 
-        var decision = MuseUnattendedApprovals.Decide(p, Admitted("kcap-sessions"));
+        var decision = MuseUnattendedApprovals.Decide(p, Admitted("kcap-work"));
 
         await Assert.That(decision).IsEqualTo(new MuseApprovalDecision("abort", Unadmitted));
     }

@@ -250,13 +250,13 @@ public class AntigravityReviewerHomeTests {
 
         var home = AntigravityReviewerHome.Create(
             root.Path, "epoch1", "agent1",
-            [ResultChannel, new AcpMcpServerSpec("kcap-review", "kcap", ["mcp", "review"], [])],
+            [ResultChannel, new AcpMcpServerSpec("kcap-work", "kcap", ["mcp", "--toolsets", "review", "--read-only"], [])],
             grantInjectedMcpTools: true);
 
         var rules = AllowRulesIn(home);
 
-        foreach (var tool in KcapMcpRegistry.ReviewFlowUnattendedSafeTools["kcap-review"])
-            await Assert.That(rules).Contains($"mcp(kcap-review/{tool})");
+        foreach (var tool in KcapMcpRegistry.ReviewFlowUnattendedSafeTools["kcap-work"])
+            await Assert.That(rules).Contains($"mcp(kcap-work/{tool})");
 
         // Still the channel's own, so granting the allowlist cannot have replaced it.
         await Assert.That(rules).Contains("mcp(kcap-flow-result/submit_review_result)");

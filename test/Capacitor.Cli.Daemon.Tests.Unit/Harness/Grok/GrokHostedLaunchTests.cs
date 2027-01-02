@@ -1,9 +1,12 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Capacitor.Cli.Core;
+using Capacitor.Cli.Core.Harness.Cursor;
 using Capacitor.Cli.Core.Harness.Grok;
 using Capacitor.Cli.Core.Mcp;
 using Capacitor.Cli.Core.Setup;
 using Capacitor.Cli.Daemon.Acp;
+using Capacitor.Cli.Daemon.Harness.Grok;
 using Capacitor.Cli.Daemon.Services;
 using Capacitor.Cli.Daemon.Tests.Unit.Acp;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -74,7 +77,8 @@ public class GrokHostedLaunchTests {
     }
 
     static async Task<JsonElement> SessionNewMcpServersAsync(
-            RuntimeStartContext ctx, DaemonConfig? config = null, Func<string, string?>? resolveVendorVersion = null) {
+            RuntimeStartContext ctx, DaemonConfig? config = null, Func<string, string?>? resolveVendorVersion = null,
+            Func<IReadOnlyList<KcapMcpServer>>? findOldKcapServers = null) {
         var fake = new FakeAcpAgent();
         using var cts = new CancellationTokenSource();
         var run = fake.RunAsync(cts.Token);
@@ -86,7 +90,8 @@ public class GrokHostedLaunchTests {
             connection: new StubServerConnection(),
             connectionSource: _ => (fake.ClientWriteStream, fake.ClientReadStream, new FakeAcpProcess()),
             timeProvider: TimeProvider.System,
-            resolveVendorVersion: resolveVendorVersion);
+            resolveVendorVersion: resolveVendorVersion,
+            findOldKcapServers: findOldKcapServers);
 
         var start   = await factory.StartAsync(ctx, cts.Token).WaitAsync(HangGuard);
         var servers = fake.ReceivedCalls.Single(c => c.Method == "session/new").Params!.Value.GetProperty("mcpServers").Clone();
@@ -110,6 +115,41 @@ public class GrokHostedLaunchTests {
             env = new[] { new { name = "KCAP_URL", value = "https://kcap.example" } },
         }));
         await Assert.That(servers.EnumerateArray().Select(server => server.GetRawText())).IsEquivalentTo(expected);
+    }
+
+    /// <summary>Grok runs an injected server in place of its config's of the same name and beside any other, so each old
+    /// entry it would start is replaced by name, and no toolset is there twice.</summary>
+    [Test]
+    public async Task A_launch_replaces_each_old_entry_in_the_configs_grok_loads() {
+        using var home = new TempHome();
+        var grok   = new GrokPaths(new UserHome(home.Path), null);
+        var cursor = new CursorPaths(new UserHome(home.Path));
+        home.CreateFile(".grok/config.toml", "[mcp_servers.kcap-memory]\ncommand = \"kcap\"\nargs = [\"mcp\", \"memory\"]\n");
+        var old = new JsonObject();
+        foreach (var toolset in KcapMcpToolsets.Names.Except(["memory", "pass"]))
+            old[$"kcap-{toolset}"] = new JsonObject { ["command"] = "/gone/kcap", ["args"] = new JsonArray("mcp", toolset) };
+        home.CreateFile(".cursor/mcp.json", new JsonObject { ["mcpServers"] = old }.ToJsonString());
+
+        var servers = await SessionNewMcpServersAsync(Ctx(), findOldKcapServers: () => GrokOldKcapServers.Find(grok, cursor));
+
+        var injected = servers.EnumerateArray().ToDictionary(s => s.GetProperty("name").GetString()!, s => s.GetProperty("args").EnumerateArray().Select(a => a.GetString()!).ToArray());
+        await Assert.That(injected.Keys).IsEquivalentTo([.. old.Select(e => e.Key), "kcap-memory"]);
+        await Assert.That(injected.Values.SelectMany(KcapMcpServers.ToolsetsIn).Order()).IsEquivalentTo(KcapMcpToolsets.Names.Order());
+        await Assert.That(injected["kcap-plans"]).IsEquivalentTo(["mcp", "plans"]);
+        await Assert.That(injected["kcap-sharing"]).IsEquivalentTo(["mcp", "--toolsets", "sharing,pass"]);
+    }
+
+    [Test]
+    public async Task Configs_that_are_missing_or_hold_todays_entries_have_no_old_servers() {
+        using var home = new TempHome();
+        var grok   = new GrokPaths(new UserHome(home.Path), null);
+        var cursor = new CursorPaths(new UserHome(home.Path));
+        await Assert.That(GrokOldKcapServers.Find(grok, cursor)).IsEmpty();
+
+        GrokConfigToml.RegisterKcapMcpServers(grok, () => "kcap");
+        HarnessMcpProjections.Cursor.Register(cursor.UserMcpJson, home, resolveBinaryPath: () => "kcap");
+
+        await Assert.That(GrokOldKcapServers.Find(grok, cursor)).IsEmpty();
     }
 
     /// <summary>A review keeps exactly its own surface: the result channel it reports through.</summary>

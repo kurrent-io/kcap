@@ -27,8 +27,8 @@ kcap validate-plan <sessionId>
 
 The command outputs these sections:
 
-- **`## Plan`** — the full plan text: the document declared through the `kcap-plans` MCP tools when there is one, otherwise the server's best discovered candidate, followed by the other candidates
-- **`## Tasks`** — the task list declared through the `kcap-plans` MCP tools, one line per task as `ordinal. [status] title (source)` with a progress line above it; absent when no tasks were declared
+- **`## Plan`** — the full plan text: the document declared through kcap's MCP tools when there is one, otherwise the server's best discovered candidate, followed by the other candidates
+- **`## Tasks`** — the task list declared through kcap's MCP tools, one line per task as `ordinal. [status] title (source)` with a progress line above it; absent when no tasks were declared
 - **`## What's Done`** — two sub-sections:
   - **Summary** — AI-generated summary of what was accomplished (from `WhatsDoneGenerated` events, if available)
   - **Details** — list of files created (`Write`), modified (`Edit`) and deleted (`Delete`) during the session; a change marked `(failed)` was attempted but its tool call failed, so it is not done

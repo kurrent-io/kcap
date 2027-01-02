@@ -3,7 +3,7 @@ using System.Text.Json.Nodes;
 namespace Capacitor.Cli.Commands;
 
 /// <summary>
-/// <c>get_connection</c>: the server URL and profile this <c>kcap-sessions</c> process resolved at
+/// <c>get_connection</c>: the server URL and profile this MCP process resolved at
 /// start. A fresh <c>kcap whoami</c> runs in another process and cannot speak for this one.
 /// </summary>
 static class ConnectionTool {

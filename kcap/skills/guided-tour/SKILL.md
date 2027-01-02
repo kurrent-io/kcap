@@ -259,14 +259,14 @@ the card implied should be there.
 | card | questions | tools |
 |---|---|---|
 | 1 | loose ends / plan coverage; finished, checked, remaining | `list_loose_ends`, the session's declared plan (`get_declared_plans`), `get_session_summary`. A server without next-work answers `list_loose_ends` with "not enabled": answer from the summary's Unfinished section instead |
-| 1, 5 | decisions behind a PR; review a teammate's PR | `kcap-review`: `get_pr_summary`, then `search_context` / `get_transcript` for the reasoning |
+| 1, 5 | decisions behind a PR; review a teammate's PR | `get_pr_summary`, then `search_pr_context` / `get_pr_transcript` for the reasoning |
 | 3, 4, 6 | past sessions, team activity, who solved what, unfinished work | `search_sessions`, `list_repo_sessions`, `get_session_summary` |
 | 1, 4, 6 | continue another session (a teammate's, or one from another agent) | `continue_session` takes a session id, so find it first: `list_repo_sessions` (`state: "active"`, `owner: "me"` for the user's own) or `search_sessions` on the feature's keywords, and confirm the match with the user when more than one fits. If it refuses because that session may still be running, ask before retrying with `force: true` |
 | 1, 5 | spec and code review flows | the agent-flows skill: `get_flow_definition` first, the reviewer is `{{OTHER_AGENT}}`. A flow needs a connected kcap daemon with that reviewer installed — if the start is refused, say exactly which part is missing |
 | 6 | what to do next; what is blocking | `get_next_work`, citing its because-clauses. If it reports next-work is not enabled, answer from the latest session summaries' Unfinished sections and say the ranked list is off on this server |
 | 7 | evaluate a session | `kcap eval`: LLM judges, 1–3 minutes and real spend. Say both and get a go before starting; run it in the background where the harness allows |
 | 7 | promote lessons | `kcap curate apply --dry-run` first and show what would be written; write only on an explicit yes. On a young record there is nothing to promote yet — say so plainly |
-| 7 | remember a fix; recurring lessons | `kcap-memory` `save_memory`; the eval facts (`search_facts`, `list_facts`) |
+| 7 | remember a fix; recurring lessons | `save_memory`; the eval facts (`search_facts`, `list_facts`) |
 
 Accuracy:
 

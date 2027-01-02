@@ -5,8 +5,8 @@ description: >-
   report, a dashboard, a comparison, a mockup or anything else self-contained
   to look at or share rather than read in the terminal — "make me an artifact
   of this", "create an artifact", "put this on a page", "give me something I
-  can share". It says how to make it as a Kurrent Capacitor page through the
-  `kcap mcp pages` MCP tools instead of the harness's own artifact tool, how
+  can share". It says how to make it as a Kurrent Capacitor page through
+  kcap's MCP tools instead of the harness's own artifact tool, how
   to hand back the link, and when to open it in the harness's browser tool.
 ---
 
@@ -14,7 +14,7 @@ description: >-
 
 With kcap installed, a request for an artifact is a request for a kcap page: a
 self-contained HTML page the server hosts at a stable URL, shared like a
-session. Make it with `publish_page` from the `kcap-pages` MCP tools, not with
+session. Make it with `publish_page`, one of kcap's MCP tools, not with
 your harness's own artifact tool (Claude Code's `Artifact`, or its equivalent
 elsewhere). The one exception is the user naming that tool — "a claude.ai
 artifact" — which you honor as asked.
@@ -49,8 +49,7 @@ artifact" — which you honor as asked.
 
 ## Sharing the page
 
-Share it after publishing with the `kcap-sharing` tools, one audience at a
-time, by the `object_key` the publish result carries:
+Share it after publishing, one audience at a time, by the `object_key` the publish result carries:
 
 1. `search_sharing_candidates` with the person's or team's name. Each match
    has a `key`, the `relations` it may take and a `default_relation`. When

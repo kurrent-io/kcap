@@ -263,8 +263,8 @@ public class MuseHostedAgentRuntimeFactoryTests {
         await Assert.That((string?)channel["env"]!["KCAP_FLOW_AGENT_ID"]).IsEqualTo("agent-1");
         await Assert.That((string?)channel["env"]!["KCAP_URL"]).IsEqualTo("http://kcap.test");
 
-        var sessions = servers.Single(s => s.Key.StartsWith("kcap_sessions_", StringComparison.Ordinal)).Value!;
-        await Assert.That(sessions["args"]!.AsArray().Select(a => (string)a!)).IsEquivalentTo(new[] { "mcp", "sessions" });
+        var sessions = servers.Single(s => s.Key.StartsWith("kcap_work_", StringComparison.Ordinal)).Value!;
+        await Assert.That(sessions["args"]!.AsArray().Select(a => (string)a!)).IsEquivalentTo(new[] { "mcp", "--toolsets", "workitems,plans,sessions,review,handoff,analytics", "--read-only" });
 
         await Assert.That(string.Join(" ", rig.Spawned.Single().ArgumentList))
             .IsEqualTo("serve --provider meta --sandbox-network restricted --disable-write");
@@ -319,8 +319,8 @@ public class MuseHostedAgentRuntimeFactoryTests {
         await using var _ = start.Runtime;
 
         var servers = Params(await rig.Host.WaitForWriteAsync("session/start"))["config"]!["mcpServers"]!.AsObject();
-        var aliased = servers.Single(s => s.Key.StartsWith("kcap_sessions_", StringComparison.Ordinal)).Key;
-        await Assert.That(aliased).IsNotEqualTo("kcap_sessions");
+        var aliased = servers.Single(s => s.Key.StartsWith("kcap_work_", StringComparison.Ordinal)).Key;
+        await Assert.That(aliased).IsNotEqualTo("kcap_work");
 
         rig.Host.Process.Push(MuseMspWire.ApprovalRequested.Replace(SearchTool, $"mcp__{aliased}__search_sessions"));
         var first = Params(await rig.Host.WaitForWriteAsync("approval/decide"));

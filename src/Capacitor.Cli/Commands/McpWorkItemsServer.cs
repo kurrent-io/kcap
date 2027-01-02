@@ -968,7 +968,7 @@ sealed class McpWorkItemsServer(ConfigRoot config, ProfileContext profiles, Toke
             "Start work: put the session on a work item or part, and answer its status, its job (title and goal), what to "
           + "read first (Pages and issues, each with an id, name and url), the parts it waits on and your open loose ends "
           + "under it. A blocked item still starts, and its status says so. Refused when a person put the session on "
-          + "other work, naming it. Read a Page with the kcap-pages tool get_page and its id.",
+          + "other work, naming it. Read a Page with get_page and its id.",
             new("object", new() {
                 ["work_item_id"] = new("string", "The work item or part to start on."),
                 ["session_id"]   = new("string", "The session to put on it. Defaults to the session this server runs in.")

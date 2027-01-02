@@ -313,13 +313,7 @@ internal sealed partial class CodexLauncher(
 
         set.Add("kcap-flow-result");
 
-        foreach (var name in ctx.McpAllowlist ?? []) {
-            var descriptor = KcapMcpRegistry.Resolve(name);
-
-            if (descriptor is null || descriptor.StartsFlows) continue;
-
-            set.Add(descriptor.Id);
-        }
+        set.UnionWith(KcapMcpRegistry.ResolveAll(ctx.McpAllowlist ?? [], out _).Where(d => !d.StartsFlows).Select(d => d.Id));
 
         return set;
     }
@@ -351,7 +345,7 @@ internal sealed partial class CodexLauncher(
 
     /// <summary> D-c: materializes the flow definition's <see cref="LauncherContext.McpAllowlist"/>
     /// as additional dotted overrides, in the same clear-then-whitelist style as
-    /// <see cref="AddFlowResultServer"/>. Each name resolves against the kcap-owned
+    /// <see cref="AddFlowResultServer"/>. The names resolve against the kcap-owned
     /// <see cref="KcapMcpRegistry"/> — never ambient user config — unknown names are skipped,
     /// and any flow-starting server is stripped regardless of listing (the recursion guard).
     /// Allowlist servers get KCAP_URL only — never KCAP_FLOW_AGENT_ID, which is exclusive to
@@ -360,18 +354,13 @@ internal sealed partial class CodexLauncher(
     void AddAllowlistServers(List<string> args, LauncherContext ctx, bool appServer) {
         if (string.IsNullOrWhiteSpace(config.ServerUrl) || string.IsNullOrWhiteSpace(config.CapacitorPath)) return;
 
-        foreach (var name in ctx.McpAllowlist ?? []) {
-            var descriptor = KcapMcpRegistry.Resolve(name);
+        var allowed = KcapMcpRegistry.ResolveAll(ctx.McpAllowlist ?? [], out var unknown);
 
-            if (descriptor is null) {
-                // name may be null here — a wire-deserialized allowlist element — so log it
-                // defensively rather than let a null flow into the formatter unlabeled.
-                LogAllowlistEntryUnknown(name ?? "(null)", ctx.AgentId);
-                continue;
-            }
+        foreach (var name in unknown) LogAllowlistEntryUnknown(name, ctx.AgentId);
 
+        foreach (var descriptor in allowed) {
             if (descriptor.StartsFlows) {
-                LogAllowlistEntryStripped(name, ctx.AgentId);
+                LogAllowlistEntryStripped(descriptor.Id, ctx.AgentId);
                 continue;
             }
 

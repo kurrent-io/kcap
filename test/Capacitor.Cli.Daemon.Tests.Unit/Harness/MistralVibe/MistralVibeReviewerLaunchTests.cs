@@ -114,7 +114,7 @@ public class MistralVibeReviewerLaunchTests {
     public async Task Every_injected_tool_is_enabled_permitted_and_admitted() {
         AcpMcpServerSpec[] servers = [
             new(Identity.ResultChannelWireName, "kcap", [], []),
-            new(Identity.AllowlistWireName("kcap-sessions"), "kcap", [], []),
+            new(Identity.AllowlistWireName("kcap-work"), "kcap", [], []),
         ];
         var env      = MistralVibeReviewerLaunch.Environment(servers, Identity);
         var enabled  = Strings(env["VIBE_ENABLED_TOOLS"]);
@@ -123,7 +123,7 @@ public class MistralVibeReviewerLaunchTests {
 
         (string Server, string Tool)[] expected = [
             .. KcapMcpRegistry.ReservedResultChannelUnattendedSafeTools.Select(t => ("kcap-flow-result-" + ResultId.ToString("N"), t)),
-            .. KcapMcpRegistry.ReviewFlowUnattendedSafeTools["kcap-sessions"].Select(t => ("kcap-sessions-" + AllowId.ToString("N"), t)),
+            .. KcapMcpRegistry.ReviewFlowUnattendedSafeTools["kcap-work"].Select(t => ("kcap-work-" + AllowId.ToString("N"), t)),
         ];
 
         foreach (var (server, tool) in expected) {

@@ -70,7 +70,7 @@ sealed partial record ClaudeTaskListEvent(string SessionId, ClaudeTaskListEvent.
             : "You are keeping a plan ledger; kcap does not see it. ";
 
         return opening +
-            "Mirror it through the kcap-plans MCP tools: `declare_plan_document` (kind `plan`) for the plan file your ledger's first line names, then `set_plan_tasks` with its whole ordered task list and current statuses, " +
+            "Mirror it through kcap's MCP tools: `declare_plan_document` (kind `plan`) for the plan file your ledger's first line names, then `set_plan_tasks` with its whole ordered task list and current statuses, " +
             "then `update_plan_task` in the same turn as every status change you make to your own ledger. " +
             "If this session already continues a kcap plan, use `update_plan_task` on it rather than declaring another. " +
             $"Pass `session_id` (`{SessionId}`) if a tool cannot resolve the session.";

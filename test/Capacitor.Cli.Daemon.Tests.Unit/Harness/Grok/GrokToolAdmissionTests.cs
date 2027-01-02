@@ -8,13 +8,16 @@ namespace Capacitor.Cli.Daemon.Tests.Unit.Harness.Grok;
 
 /// <summary>
 /// Which permission frames a Grok reviewer approves unattended, against <c>toolCall</c> objects shaped as
-/// Grok 1.0.52 sends them (<c>docs/probes/2026-10-13-grok-acp/</c>): only a <c>use_tool</c> call on a server
-/// the launch injected, never an edit or a command.
+/// Grok 1.0.52 sends them (<c>docs/probes/2026-10-13-grok-acp/</c>): only a <c>use_tool</c> call of an
+/// unattended-safe tool on a server the launch injected, never an edit or a command.
 /// </summary>
 public class GrokToolAdmissionTests {
     const string Injected = "kcap-flow-result";
 
-    static readonly IReadOnlySet<string> Admitted = new HashSet<string>(StringComparer.Ordinal) { Injected };
+    static readonly IReadOnlySet<string> Admitted = GrokToolAdmission.AdmittedFor([
+        new(Injected, "/usr/local/bin/kcap", ["mcp", "flow-result"], []),
+        new("kcap-work", "/usr/local/bin/kcap", ["mcp", "--toolsets", "review", "--read-only"], []),
+    ], LaunchIdentity.ForLaunch(false));
 
     static JsonElement UseTool(string toolName, string? title = null, string metaName = "use_tool", string variant = "UseTool") =>
         JsonElement.Parse($$"""
@@ -36,8 +39,14 @@ public class GrokToolAdmissionTests {
         """);
 
     [Test]
-    public async Task A_call_on_an_injected_server_is_admitted() {
+    public async Task A_safe_tool_of_an_injected_server_is_admitted() {
         await Assert.That(GrokToolAdmission.IsAdmitted(UseTool($"{Injected}__submit_review_result"), Admitted)).IsTrue();
+        await Assert.That(GrokToolAdmission.IsAdmitted(UseTool("kcap-work__get_pr_summary"), Admitted)).IsTrue();
+    }
+
+    [Test]
+    public async Task A_tool_that_writes_is_not_admitted_on_an_injected_server() {
+        await Assert.That(GrokToolAdmission.IsAdmitted(UseTool("kcap-work__publish_work"), Admitted)).IsFalse();
     }
 
     [Test]
@@ -68,14 +77,9 @@ public class GrokToolAdmissionTests {
     }
 
     [Test]
-    public async Task The_admitted_set_is_the_injected_servers() {
-        IReadOnlyList<AcpMcpServerSpec> injected = [
-            new(Injected, "/usr/local/bin/kcap", ["mcp", "flow-result"], []),
-            new("kcap-review", "/usr/local/bin/kcap", ["mcp", "review"], []),
-        ];
-
-        await Assert.That(GrokToolAdmission.AdmittedFor(injected, LaunchIdentity.ForLaunch(false)))
-            .IsEquivalentTo(new[] { Injected, "kcap-review" });
+    public async Task A_launch_with_a_server_kcap_has_not_classified_fails() {
+        await Assert.That(() => GrokToolAdmission.AdmittedFor([new("mine", "/usr/local/bin/mine", [], [])], LaunchIdentity.ForLaunch(false)))
+            .Throws<InvalidOperationException>();
     }
 
     /// <summary>Through the bridge with Grok's matcher: the result call is approved and a command is

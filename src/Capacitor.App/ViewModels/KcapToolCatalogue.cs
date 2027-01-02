@@ -89,9 +89,14 @@ public static class KcapToolCatalogue {
         new("continue_session",          ToolCategory.Session,  "Continued session",        "session_id"),
         new("query_analytics",           ToolCategory.Session,  "Ran analytics query",      "sql"),
         new("get_analytics_schema",      ToolCategory.Session,  "Read analytics schema",    null),
-        new("search_context",            ToolCategory.Session,  "Searched session context", "query"),
         new("get_pr_summary",            ToolCategory.Session,  "Read PR summary",          null),
         new("list_pr_files",             ToolCategory.Session,  "Listed PR files",          null),
+        new("list_pr_sessions",          ToolCategory.Session,  "Listed PR sessions",       null),
+        new("search_pr_context",         ToolCategory.Session,  "Searched session context", "query"),
+        new("get_pr_file_context",       ToolCategory.Session,  "Read file context",        "path"),
+        new("get_pr_transcript",         ToolCategory.Session,  "Read transcript",          null),
+        // the names recorded transcripts still carry for three of these; `list_sessions` is too common to claim by bare name
+        new("search_context",            ToolCategory.Session,  "Searched session context", "query"),
         new("get_file_context",          ToolCategory.Session,  "Read file context",        "path"),
         new("get_transcript",            ToolCategory.Session,  "Read transcript",          null),
         // flows and hosted agents
@@ -110,10 +115,13 @@ public static class KcapToolCatalogue {
         new("schedule_wakeup",           ToolCategory.Flow,     "Scheduled wake-up",        "prompt"),
         new("list_wakeups",              ToolCategory.Flow,     "Listed wake-ups",          null),
         new("cancel_wakeup",             ToolCategory.Flow,     "Cancelled wake-up",        null),
-        // passes; `pass` and `message` are too common to claim by bare name, so they take the server's category
+        // passes; recorded transcripts also carry `pass` and `message`, too common to claim by bare name
         new("find_colleague",            ToolCategory.Work,     "Found colleague",          "name"),
+        new("pass_to_colleague",         ToolCategory.Work,     "Passed to a colleague",    null),
+        new("message_colleague",         ToolCategory.Work,     "Messaged a colleague",     null),
         new("pass_status",               ToolCategory.Work,     "Checked a pass",           null),
         new("catch_me_up",               ToolCategory.Work,     "Caught up on passes",      null),
+        new("get_pass_details",          ToolCategory.Work,     "Asked what else to know",  null),
         new("what_else",                 ToolCategory.Work,     "Asked what else to know",  null),
     ];
 

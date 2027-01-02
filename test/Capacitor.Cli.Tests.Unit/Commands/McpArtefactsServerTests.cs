@@ -489,11 +489,11 @@ public class McpArtefactsServerTests {
         yield return () => ("server instructions", McpArtefactsServer.ServerInstructions);
         yield return () => ("publish_page description",
                             McpArtefactsServer.BuildToolsList().Single(t => t.Name == "publish_page").Description);
-        yield return () => ("canonical kcap-pages description",
-                            KcapMcpServers.All.Single(s => s.Name == "kcap-pages").Description!);
+        yield return () => ("canonical kcap-sharing description",
+                            KcapMcpServers.All.Single(s => s.Name == "kcap-sharing").Description!);
         yield return () => ("bundled .mcp.json description",
                             JsonNode.Parse(File.ReadAllText(Path.Combine(RepoTree.KcapDir(), ".mcp.json")))!
-                                ["mcpServers"]!["kcap-pages"]!["description"]!.GetValue<string>());
+                                ["mcpServers"]!["kcap-sharing"]!["description"]!.GetValue<string>());
         yield return () => ("pages skill description",
                             File.ReadAllText(Path.Combine(RepoTree.SkillsSource(), "pages", "SKILL.md")));
     }

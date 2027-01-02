@@ -20,6 +20,7 @@ using Capacitor.Cli.Daemon.Harness.MistralVibe;
 using Capacitor.Cli.Daemon.Harness.Antigravity;
 using Capacitor.Cli.Daemon.Harness.Claude;
 using Capacitor.Cli.Daemon.Harness.Codex;
+using Capacitor.Cli.Daemon.Harness.Grok;
 using Capacitor.Cli.Daemon.Harness.GrokBot;
 using Capacitor.Cli.Daemon.Harness.Kiro;
 using Capacitor.Cli.Daemon.Harness.OpenCode;
@@ -585,6 +586,9 @@ public static partial class DaemonRunner {
                         : null,
                     crewEngineCopies: descriptor.Harness is HarnessId.Kiro && OperatingSystem.IsWindows()
                         ? new KiroCrewEngineCopies(daemonConfig.ConfigRoot.Path("cache", "kiro-crew-engine"))
+                        : null,
+                    findOldKcapServers: descriptor.Harness is HarnessId.Grok
+                        ? () => GrokOldKcapServers.Find(harnesses.Of<Core.Harness.Grok.GrokHarness>().Paths, harnesses.Of<Core.Harness.Cursor.CursorHarness>().Paths)
                         : null
                 );
             });
