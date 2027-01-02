@@ -47,7 +47,7 @@ public class PluginCommandMuseTests {
 
         var root = (JsonObject)JsonNode.Parse(await File.ReadAllTextAsync(settings))!;
         await Assert.That(MuseHooksParser.InstalledEvents(root)).IsEquivalentTo(MuseHooksParser.MuseHookEvents);
-        await Assert.That(root["mcp_servers"]!["kcap-sessions"]).IsNotNull();
+        await Assert.That(root["mcp_servers"]!["kcap-work"]).IsNotNull();
 
         await Assert.That(await Run(env, "plugin", "remove", "--muse")).IsEqualTo(0);
 
@@ -57,7 +57,7 @@ public class PluginCommandMuseTests {
         await Assert.That(after["theme"]!.GetValue<string>()).IsEqualTo("dark");
         await Assert.That(after["hooks"]!["SessionStart"]!.AsArray().Single()!["hooks"]![0]!["command"]!.GetValue<string>()).IsEqualTo("my-hook");
         await Assert.That(after["mcp_servers"]!["my-tool"]).IsNotNull();
-        await Assert.That(after["mcp_servers"]!["kcap-sessions"]).IsNull();
+        await Assert.That(after["mcp_servers"]!["kcap-work"]).IsNull();
     }
 
     [Test]
@@ -111,13 +111,13 @@ public class PluginCommandMuseTests {
         await Run(env, "plugin", "install", "--muse");
         var root = (JsonObject)JsonNode.Parse(await File.ReadAllTextAsync(settings))!;
         root["hooks"]!["Stop"] = "nope";
-        root["mcpServers"]!.AsObject().Remove("kcap-sessions");
+        root["mcpServers"]!.AsObject().Remove("kcap-work");
         await File.WriteAllTextAsync(settings, root.ToJsonString());
 
         await Assert.That(await Run(env, "plugin", "install", "--muse", "--if-installed")).IsEqualTo(0);
 
         await Assert.That(stderr.ToString()).Contains("could not refresh Muse hooks");
-        await Assert.That(((JsonObject)JsonNode.Parse(await File.ReadAllTextAsync(settings))!)["mcpServers"]!["kcap-sessions"]).IsNull();
+        await Assert.That(((JsonObject)JsonNode.Parse(await File.ReadAllTextAsync(settings))!)["mcpServers"]!["kcap-work"]).IsNull();
     }
 
     [Test]

@@ -39,7 +39,7 @@ public class PiReviewerManifestTests {
 
     [Test]
     public async Task The_manifest_tool_set_equals_the_allowlist() {
-        var servers  = new[] { ResultChannel, new AcpMcpServerSpec("kcap-review", "/k", ["mcp", "review"], []) };
+        var servers  = new[] { ResultChannel, new AcpMcpServerSpec("kcap-work", "/k", ["mcp", "--toolsets", "review", "--read-only"], []) };
         var tools    = PiReviewerToolSurface.For(servers);
         var manifest = JsonElement.Parse(PiReviewerManifest.Build("/abs/wt", servers, tools));
 

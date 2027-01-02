@@ -1,5 +1,9 @@
 using System.Text.Json.Nodes;
 using Capacitor.Cli.Commands;
+using Capacitor.Cli.Core.Harness.Codex;
+using Capacitor.Cli.Core.Harness.Grok;
+using Capacitor.Cli.Core.Harness.MistralVibe;
+using Capacitor.Cli.Core.Harness.Muse;
 
 namespace Capacitor.Cli.Tests.Unit.Commands;
 
@@ -45,14 +49,15 @@ public class McpDoctorSectionTests {
             IReadOnlyList<McpDoctorSection.RegistrationFile>? files = null,
             string? codexConfigPath = null, string? nativeBinaryPath = null) {
         await using var writer = new StringWriter();
-        var issues = await McpDoctorSection.RunAsync(writer, clean, f.ClaudeConfig, f.ClaudeSettings,
-                                                     files ?? [], codexConfigPath, nativeBinaryPath);
+        IReadOnlyList<McpDoctorSection.RegistrationFile> codex =
+            codexConfigPath is null ? [] : [new("Codex", codexConfigPath, CodexConfigToml.ReadKcapServers)];
+        var issues = await McpDoctorSection.RunAsync(writer, clean, f.ClaudeConfig, f.ClaudeSettings, [.. files ?? [], .. codex], nativeBinaryPath);
         return (issues, writer.ToString());
     }
 
     const string DuplicateAndConflictConfig = """
         { "mcpServers": {
-            "kcap-flows":    { "command": "kcap", "args": ["mcp","flows"] },
+            "kcap-flows":    { "command": "kcap", "args": ["mcp","--toolsets","flows"] },
             "kcap-sessions": { "command": "kcap", "args": ["mcp","sessions"], "env": { "X": "1" } },
             "other":         { "command": "npx" } },
           "projects": { "/w/repo": { "mcpServers": {
@@ -69,7 +74,8 @@ public class McpDoctorSectionTests {
 
         await Assert.That(issues).IsEqualTo(3);
         await Assert.That(output).Contains("duplicate MCP registration 'kcap-flows' (user)");
-        await Assert.That(output).Contains("duplicate MCP registration 'kcap-review' (projects[/w/repo])");
+        await Assert.That(output).Contains("outdated MCP registration 'kcap-review' (projects[/w/repo])");
+        await Assert.That(output).Contains("it still works, but the kcap plugin has the same tools on 'kcap-work'");
         await Assert.That(output).Contains("same-named MCP registration 'kcap-sessions'");
         // Read-only by default (passive doctor must not mutate).
         await Assert.That(File.ReadAllText(f.ClaudeConfig)).IsEqualTo(DuplicateAndConflictConfig);
@@ -152,10 +158,10 @@ public class McpDoctorSectionTests {
         var cursor = Path.Combine(f.Dir, "cursor-mcp.json");
         File.WriteAllText(cursor, $$"""
             { "mcpServers": {
-                "kcap-review":   { "command": {{JsonValue.Create(missing).ToJsonString()}}, "args": ["mcp","review"] },
-                "kcap-sessions": { "command": {{JsonValue.Create(old).ToJsonString()}}, "args": ["mcp","sessions"] },
-                "kcap-flows":    { "command": {{JsonValue.Create(current).ToJsonString()}}, "args": ["mcp","flows"] },
-                "my-tool":       { "command": "/does/not/exist/anywhere" } } }
+                "kcap-knowledge": { "command": {{JsonValue.Create(missing).ToJsonString()}}, "args": ["mcp","--toolsets","memory,knowledge"] },
+                "kcap-work":      { "command": {{JsonValue.Create(old).ToJsonString()}}, "args": ["mcp","--toolsets","workitems,plans,sessions,review,handoff,analytics"] },
+                "kcap-flows":     { "command": {{JsonValue.Create(current).ToJsonString()}}, "args": ["mcp","--toolsets","flows"] },
+                "my-tool":        { "command": "/does/not/exist/anywhere" } } }
             """);
 
         var (issues, output) = await RunAsync(f,
@@ -163,9 +169,9 @@ public class McpDoctorSectionTests {
             nativeBinaryPath: current);
 
         await Assert.That(issues).IsEqualTo(2);
-        await Assert.That(output).Contains("stale MCP registration 'kcap-review'");     // missing file
+        await Assert.That(output).Contains("stale MCP registration 'kcap-knowledge'");  // missing file
         await Assert.That(output).Contains("re-run `kcap setup`");
-        await Assert.That(output).Contains("outdated MCP registration 'kcap-sessions'"); // differs from current
+        await Assert.That(output).Contains("outdated MCP registration 'kcap-work'");     // differs from current
         await Assert.That(output).DoesNotContain("kcap-flows");                          // current → healthy
         await Assert.That(output).DoesNotContain("my-tool");                             // non-kcap → never inspected
     }
@@ -220,6 +226,81 @@ public class McpDoctorSectionTests {
             .IsEqualTo(UnixFileMode.UserRead | UnixFileMode.UserWrite);
     }
 
+    /// <summary>A refresh leaves an entry the user edited, which then goes on starting an old command beside the new servers.</summary>
+    [Test]
+    public async Task An_entry_still_on_an_old_command_is_reported_with_what_replaces_it() {
+        using var f = Fixture.Create();
+        var cursor = f.Tmp.CreateFile("cursor-mcp.json", """
+            { "mcpServers": {
+                "kcap-plans":   { "command": "kcap", "args": ["mcp","plans"], "env": { "A": "1" } },
+                "kcap-sharing": { "command": "kcap", "args": ["mcp","--toolsets","pages,sharing,pass"] } } }
+            """);
+        var codex = f.Tmp.CreateFile("config.toml", """
+            [mcp_servers.kcap-pages]
+            command = "kcap"
+            args = ["mcp", "pages"]
+            """);
+
+        var (issues, output) = await RunAsync(f, files: [new("Cursor", cursor, "mcpServers")], codexConfigPath: codex);
+
+        await Assert.That(issues).IsEqualTo(2);
+        await Assert.That(output).Contains($"outdated MCP registration 'kcap-plans' (Cursor) in {cursor}: it still works, and its tools are not on today's 'kcap-work' server while it is there.");
+        await Assert.That(output).Contains($"outdated MCP registration 'kcap-pages' (Codex) in {codex}: it still works, and its tools are not on today's 'kcap-sharing' server while it is there.");
+    }
+
+    /// <summary>No setup heals the path of an entry the user changed, and one that is off or has no binary does not work.</summary>
+    [Test]
+    public async Task An_old_command_is_reported_as_one_whatever_state_its_entry_is_in() {
+        using var f = Fixture.Create();
+        var current = f.Tmp.CreateFile("kcap", "bin");
+        var other   = f.Tmp.CreateFile("old/kcap", "bin");
+        var missing = f.Tmp.PathTo("gone/kcap");
+        var gemini  = f.Tmp.CreateFile("gemini.json", new JsonObject { ["mcpServers"] = new JsonObject {
+            ["kcap-plans"]  = Entry(other, "plans"),
+            ["kcap-memory"] = Entry(missing, "memory"),
+            ["kcap-pages"]  = Entry(current, "pages", disabled: true),
+        } }.ToJsonString());
+
+        var (issues, output) = await RunAsync(f, files: [new("Gemini", gemini, "mcpServers")], nativeBinaryPath: current);
+
+        await Assert.That(issues).IsEqualTo(3);
+        await Assert.That(output).Contains($"'kcap-plans' (Gemini) in {gemini}: it still works,");
+        await Assert.That(output).Contains($"'kcap-memory' (Gemini) in {gemini}: {missing} no longer exists,");
+        await Assert.That(output).Contains($"'kcap-pages' (Gemini) in {gemini}: it is turned off,");
+        await Assert.That(output).DoesNotContain("healed by");
+        await Assert.That(output).DoesNotContain("re-run");
+
+        static JsonObject Entry(string command, string toolset, bool disabled = false) {
+            var entry = new JsonObject { ["command"] = command, ["args"] = new JsonArray("mcp", toolset) };
+            if (disabled) entry["disabled"] = true;
+            return entry;
+        }
+    }
+
+    [Test]
+    public async Task Every_agent_kcap_writes_servers_for_is_covered() {
+        using var f    = Fixture.Create();
+        using var home = new TempHome();
+        var harnesses  = TestHarnesses.Under(home);
+        var toml       = "[mcp_servers.kcap-plans]\ncommand = \"kcap\"\nargs = [\"mcp\", \"plans\"]\n";
+        Write(harnesses.Of<GrokHarness>().Paths.ConfigToml, "disabled_mcp_servers = [\"kcap-memory\"]\n" + toml + toml.Replace("kcap-plans", "kcap-memory"));
+        Write(harnesses.Of<MistralVibeHarness>().Paths.ConfigToml, toml.Replace("[mcp_servers.kcap-plans]", "[[mcp_servers]]\nname = \"kcap-plans\""));
+        Write(harnesses.Of<MuseHarness>().Paths.SettingsJson, """{ "mcp_servers": { "kcap-plans": { "command": "kcap", "args": ["mcp","plans"] } } }""");
+
+        var (issues, output) = await RunAsync(f, files: McpDoctorSection.DefaultRegistrations(harnesses));
+
+        await Assert.That(issues).IsEqualTo(4);
+        await Assert.That(output).Contains("'kcap-plans' (Grok Build)");
+        await Assert.That(output).Contains($"'kcap-memory' (Grok Build) in {harnesses.Of<GrokHarness>().Paths.ConfigToml}: it is turned off");
+        await Assert.That(output).Contains("'kcap-plans' (Mistral Vibe)");
+        await Assert.That(output).Contains("'kcap-plans' (Muse)");
+
+        static void Write(string path, string content) {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, content);
+        }
+    }
+
     [Test]
     public async Task Stale_scan_covers_codex_toml_kcap_entries_only() {
         using var f = Fixture.Create();
@@ -227,14 +308,14 @@ public class McpDoctorSectionTests {
         var codex = Path.Combine(f.Dir, "config.toml");
         // LITERAL (single-quoted) TOML strings: `\` is an escape introducer in a basic
         // (double-quoted) string, so interpolating a Windows temp path into one produced
-        // invalid TOML — Tomlyn threw, the never-throws ReadMcpServerCommands returned [],
+        // invalid TOML — Tomlyn threw, the never-throws reader returned [],
         // and this test reported 0 issues on the Windows CI leg. Production is unaffected
         // (the writer emits properly-escaped TOML via TomlSerializer); a literal string is
         // the canonical hand-written form for Windows paths and parses on every platform.
         File.WriteAllText(codex, $"""
-            [mcp_servers.kcap-review]
+            [mcp_servers.kcap-work]
             command = '{missing}'
-            args = ["mcp", "review"]
+            args = ["mcp", "--toolsets", "plans,review"]
 
             [mcp_servers.my-tool]
             command = '/also/gone/my-tool'
@@ -243,7 +324,7 @@ public class McpDoctorSectionTests {
         var (issues, output) = await RunAsync(f, codexConfigPath: codex);
 
         await Assert.That(issues).IsEqualTo(1);
-        await Assert.That(output).Contains("stale MCP registration 'kcap-review' (Codex)");
+        await Assert.That(output).Contains("stale MCP registration 'kcap-work' (Codex)");
         await Assert.That(output).DoesNotContain("my-tool");
     }
 }

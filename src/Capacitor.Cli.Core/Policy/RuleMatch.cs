@@ -1,9 +1,13 @@
+using Capacitor.Cli.Core.Mcp;
+
 namespace Capacitor.Cli.Core.Policy;
 
 /// <summary>
 /// Matches one rule against one action component. The binder guarantees a matcher only
 /// carries fields legal for its kind, so per-kind arms need not re-check foreign fields.
 /// An absent field list matches anything; a present one must hit.
+/// A rule that denies or asks also hits by the names a kcap tool and its server had before they changed, because a policy
+/// written then would otherwise stop applying without a sign. One that allows does not, so none grants more than it says.
 /// </summary>
 internal static class RuleMatch {
     internal static bool Restrictive(PolicyRule rule, CanonicalAction action, ActionComponent component) {
@@ -14,7 +18,8 @@ internal static class RuleMatch {
             RawShellComponent raw => MatchesRaw(m, raw.Command),
             PathComponent p => AnyOrEmpty(m.Path, p.Path),
             HostComponent h => AnyOrEmpty(m.Host, h.Host) && (m.Port is null || m.Port == h.Port),
-            McpToolComponent t => AnyOrEmpty(m.Server, t.Server) && AnyOrEmpty(m.Tool, t.Tool),
+            McpToolComponent t => KcapMcpReplacements.NamesOf(t.Server, t.Tool) is var (servers, tools)
+                               && servers.Any(s => AnyOrEmpty(m.Server, s)) && tools.Any(n => AnyOrEmpty(m.Tool, n)),
             OtherToolComponent o => AnyOrEmpty(m.Tool, o.ToolName),
             SentinelComponent => HasNoFieldConstraints(m),
             _ => false,

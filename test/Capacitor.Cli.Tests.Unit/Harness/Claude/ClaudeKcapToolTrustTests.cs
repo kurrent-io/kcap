@@ -63,6 +63,7 @@ public class ClaudeKcapToolTrustTests {
     [Arguments("my-kcap", "get_plan")]
     [Arguments("kcapfoo", "get_plan")]
     [Arguments("kcap-judge", "get_transcript")]
+    [Arguments("kcap-judge", "list_turns")]
     [Arguments("kcap-flow-result", "get_plan")]
     public async Task Anything_else_is_not_trusted(string server, string tool) => await Assert.That(Trusted(server, tool)).IsFalse();
 

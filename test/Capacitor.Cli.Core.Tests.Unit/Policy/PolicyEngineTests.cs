@@ -219,4 +219,27 @@ public class PolicyEngineTests {
         var eval = PolicyEngine.Evaluate(PolicySnapshot.Empty, Bash("anything"), EvaluationMode.Full);
         await Assert.That(eval.Outcome).IsEqualTo(PolicyOutcome.None);
     }
+
+    static PolicyOutcome Mcp(string match, string outcome, string server, string tool) => PolicyEngine.Evaluate(
+        Snap((PolicyScope.User, $"version: 1\nrules:\n  - match: {{ kind: mcp_tool, {match} }}\n    outcome: {outcome}\n")),
+        new CanonicalAction { Kind = ActionKind.McpTool, Vendor = "v", Server = server, Tool = tool }, EvaluationMode.Full).Outcome;
+
+    /// A policy written while each toolset had a server of its own still restricts the same tools.
+    [Test]
+    [Arguments("server: kcap-workitems", "kcap-work", "publish_work", true)]
+    [Arguments("server: plugin_kcap_kcap-workitems", "plugin_kcap_kcap-work", "publish_work", true)]
+    [Arguments("server: kcap-memory", "kcap-knowledge", "save_memory", true)]
+    [Arguments("server: kcap-memory", "kcap", "save_memory", true)]                      // any name the entry was given
+    [Arguments("server: kcap-pass, tool: message", "kcap-sharing", "message_colleague", true)]
+    [Arguments("tool: get_transcript", "kcap-review", "get_pr_transcript", true)]
+    [Arguments("server: kcap-workitems", "kcap-work", "get_plan", false)]                // another toolset's tool
+    [Arguments("server: kcap-workitems, tool: start_work", "kcap-work", "publish_work", false)]
+    [Arguments("server: kcap-workitems", "plugin_kcap_kcap-work", "publish_work", false)] // the two spellings were never one
+    [Arguments("server: kcap-workitems", "other", "publish_work", false)]
+    [Arguments("tool: message", "other", "message_colleague", false)]
+    public async Task A_restriction_by_an_old_kcap_name_still_hits(string match, string server, string tool, bool hits) {
+        await Assert.That(Mcp(match, "deny", server, tool)).IsEqualTo(hits ? PolicyOutcome.Deny : PolicyOutcome.None);
+        await Assert.That(Mcp(match, "ask", server, tool)).IsEqualTo(hits ? PolicyOutcome.Ask : PolicyOutcome.None);
+        await Assert.That(Mcp(match, "allow", server, tool)).IsEqualTo(PolicyOutcome.None);
+    }
 }

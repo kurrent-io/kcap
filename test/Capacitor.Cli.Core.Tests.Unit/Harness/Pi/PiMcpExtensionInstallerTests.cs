@@ -34,7 +34,9 @@ public class PiMcpExtensionInstallerTests {
 
         // Async factory (pi awaits it before session_start → tools ready turn 1).
         await Assert.That(content).Contains("export default async function");
-        await Assert.That(content).Contains("const KCAP_MCP_SERVERS = [\"review\", \"sessions\", \"flows\", \"memory\", \"workitems\", \"plans\", \"handoff\", \"pages\", \"sharing\", \"analytics\", \"knowledge\", \"pass\"];");
+        await Assert.That(content).Contains("""
+            const KCAP_MCP_SERVERS: Record<string, string[]> = {"work": ["mcp", "--toolsets", "workitems,plans,sessions,review,handoff,analytics"], "knowledge": ["mcp", "--toolsets", "memory,knowledge"], "sharing": ["mcp", "--toolsets", "pages,sharing,pass"], "flows": ["mcp", "--toolsets", "flows"]};
+            """);
         // MCP handshake incl. the mandatory notifications/initialized.
         await Assert.That(content).Contains("initialize");
         await Assert.That(content).Contains("notifications/initialized");
@@ -61,7 +63,7 @@ public class PiMcpExtensionInstallerTests {
         await Assert.That(content).Contains("throw new Error");
         // Dependency-free spawn of the stdio servers.
         await Assert.That(content).Contains("node:child_process");
-        await Assert.That(content).Contains("new McpStdioClient(server, \"kcap\", [\"mcp\", server], {})");
+        await Assert.That(content).Contains("new McpStdioClient(args.slice(1).join(\" \"), \"kcap\", args, {})");
     }
 
     /// <summary>Pins the on-demand surface: only memory search and get are declared up front, the rest wait for
@@ -70,13 +72,13 @@ public class PiMcpExtensionInstallerTests {
     public async Task bridge_defers_all_but_the_memory_lookup_tools() {
         var content = PiMcpExtensionInstaller.ExtensionContent;
 
-        await Assert.That(content).Contains("const KCAP_DIRECT_TOOLS = new Set([\"kcap_memory_search_memories\", \"kcap_memory_get_memory\"]);");
+        await Assert.That(content).Contains("const KCAP_DIRECT_TOOLS = new Set([\"kcap_knowledge_search_memories\", \"kcap_knowledge_get_memory\"]);");
         await Assert.That(content).Contains("exposure: direct ? \"direct\" : \"deferred\",");
         await Assert.That(content).Contains("t.name === \"tool_search\" && t.exposure !== \"hidden\"");
         await Assert.That(content).Contains("if (active.includes(\"tool_search\")) return;");
         await Assert.That(content).Contains("pi.setActiveTools([...active, ...missing]);");
         // Tool search ranks a tool by its namespace too, so each carries its server's description.
-        await Assert.That(content).Contains("\"memory\": \"Team memory — search, read, and save durable learnings.\"");
+        await Assert.That(content).Contains("\"knowledge\": \"What the team knows, kept in kcap: ");
     }
 
     [Test]

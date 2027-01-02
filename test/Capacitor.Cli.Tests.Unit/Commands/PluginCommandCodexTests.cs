@@ -597,9 +597,9 @@ public class PluginCommandCodexInstallIntegrationTests {
 
         var configPath = fakeHome.PathTo(".codex", "config.toml");
         var toml       = await File.ReadAllTextAsync(configPath);
-        await Assert.That(toml).Contains("[mcp_servers.kcap-review]");
-        await Assert.That(toml).Contains("[mcp_servers.kcap-sessions]");
-        await Assert.That(toml).Contains("[mcp_servers.kcap-memory]");
+        await Assert.That(toml).Contains("[mcp_servers.kcap-work]");
+        await Assert.That(toml).Contains("[mcp_servers.kcap-sharing]");
+        await Assert.That(toml).Contains("[mcp_servers.kcap-knowledge]");
     }
 
     /// <summary>A refresh with current hooks still adds the kcap servers the last full install
@@ -619,8 +619,8 @@ public class PluginCommandCodexInstallIntegrationTests {
 
         var toml = await File.ReadAllTextAsync(configPath);
         await Assert.That(toml).Contains("[mcp_servers.kcap-flows]");
-        await Assert.That(toml).Contains("[mcp_servers.kcap-workitems]");
-        await Assert.That(toml).Contains("[mcp_servers.kcap-analytics]");
+        await Assert.That(toml).Contains("[mcp_servers.kcap-work]");
+        await Assert.That(toml).Contains("[mcp_servers.kcap-sharing]");
         await Assert.That(toml).Contains("[mcp_servers.my-tool]");
         // Both sides normalized: a Windows checkout gives the literal CRLF, the TOML writer emits LF.
         await Assert.That(toml.ReplaceLineEndings("\n")).Contains("""

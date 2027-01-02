@@ -3,7 +3,6 @@ using System.Text.Json.Nodes;
 using Capacitor.Cli.Commands;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Mcp;
-using TUnit.Assertions.Enums;
 
 namespace Capacitor.Cli.Tests.Unit.Commands;
 
@@ -39,10 +38,9 @@ public class McpHandoffServerTests {
 
     [Test]
     public async Task Is_registered_auto_approved_and_kept_away_from_reviewers() {
-        var server = KcapMcpServers.All.Single(s => s.Name == "kcap-handoff");
+        var server = KcapMcpServers.All.Single(s => s.Toolsets.Contains("handoff"));
         await Assert.That(server.AutoApprove).IsTrue();
-        await Assert.That(server.Args).IsEquivalentTo(new[] { "mcp", "handoff" }, CollectionOrdering.Matching);
-        await Assert.That(KcapMcpRegistry.ReviewFlowAutoApprovableServers.Contains("kcap-handoff")).IsFalse();
+        await Assert.That(KcapMcpRegistry.ReviewFlowUnattendedSafeTools.Values.Any(tools => tools.Contains("continue_session"))).IsFalse();
     }
 
     [Test]

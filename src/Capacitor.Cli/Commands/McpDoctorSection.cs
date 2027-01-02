@@ -6,7 +6,10 @@ using Capacitor.Cli.Core.Harness.Codex;
 using Capacitor.Cli.Core.Harness.Copilot;
 using Capacitor.Cli.Core.Harness.Cursor;
 using Capacitor.Cli.Core.Harness.Gemini;
+using Capacitor.Cli.Core.Harness.Grok;
 using Capacitor.Cli.Core.Harness.Kiro;
+using Capacitor.Cli.Core.Harness.MistralVibe;
+using Capacitor.Cli.Core.Harness.Muse;
 using Capacitor.Cli.Core.Harness.OpenCode;
 using Capacitor.Cli.Core.Mcp;
 
@@ -15,7 +18,7 @@ namespace Capacitor.Cli.Commands;
 /// <summary>
 /// The MCP-registrations section of <c>kcap daemon doctor</c>. Deliberately runs BEFORE the
 /// daemon-file early return — a machine with no daemon state still has registrations worth
-/// auditing. Two checks:
+/// auditing. Three checks:
 ///
 /// <list type="number">
 /// <item><b>Duplicate Claude registrations</b> — user/project-scope copies of plugin-shipped
@@ -29,36 +32,46 @@ namespace Capacitor.Cli.Commands;
 /// exists (broken — re-run <c>kcap setup</c>) vs. it differs from the current resolution
 /// (outdated — healed by the next <c>kcap setup</c>/<c>kcap update</c>). Only kcap-named
 /// entries are inspected.</item>
+/// <item><b>Old commands</b> — an entry that still starts a command serving a single toolset. A refresh
+/// replaces the ones kcap owns, so one that stays was edited or written by hand. Claude's own config is left out:
+/// kcap never writes it, and with the plugin in effect the first check covers it.</item>
 /// </list>
 ///
 /// All paths are injected so tests run against fixture files in temp dirs, never the real
 /// <c>~/.claude.json</c> or harness configs.
 /// </summary>
 static class McpDoctorSection {
-    /// <summary>One JSON registration file to scan: a display label, its path, and the MCP
-    /// block key its harness uses ("mcpServers" for most, "mcp" for OpenCode).</summary>
-    internal sealed record RegistrationFile(string Label, string Path, string BlockKey);
+    /// <summary>One registration file to scan: a display label, its path, and how its kcap entries are read.</summary>
+    internal sealed record RegistrationFile(string Label, string Path, Func<string, IReadOnlyList<ConfiguredKcapServer>> Read) {
+        /// <param name="blockKey">The JSON block its harness uses ("mcpServers" for most, "mcp" for OpenCode).</param>
+        public RegistrationFile(string label, string path, string blockKey)
+            : this(label, path, p => McpRegistrationAudit.ReadKcapServers(File.ReadAllTextShared(p), blockKey)) { }
+    }
 
     /// <summary>The user-scope registration files kcap writes (Claude's own config is handled
     /// separately — it carries the duplicate audit too, not just the stale-path scan).</summary>
-    internal static IReadOnlyList<RegistrationFile> DefaultJsonRegistrations(HarnessRegistry harnesses) => [
+    internal static IReadOnlyList<RegistrationFile> DefaultRegistrations(HarnessRegistry harnesses) => [
         new(CursorHarness.Name, harnesses.Of<CursorHarness>().Paths.UserMcpJson, "mcpServers"),
         new("Copilot",     harnesses.Of<CopilotHarness>().Paths.McpConfigJson, "mcpServers"),
         new("Kiro",        harnesses.Of<KiroHarness>().Paths.SettingsMcpJson, "mcpServers"),
         new("Gemini",      harnesses.Of<GeminiHarness>().Paths.SettingsJson, "mcpServers"),
         new("OpenCode",    harnesses.Of<OpenCodeHarness>().Paths.McpConfigJson, "mcp"),
         new("Antigravity", harnesses.Of<AntigravityHarness>().Paths.McpConfigJson, "mcpServers"),
+        new("Muse",        harnesses.Of<MuseHarness>().Paths.SettingsJson, "mcpServers"),
+        new("Muse",        harnesses.Of<MuseHarness>().Paths.SettingsJson, "mcp_servers"),
+        new("Codex",       harnesses.Of<CodexHarness>().Paths.ConfigToml, CodexConfigToml.ReadKcapServers),
+        new("Grok Build",  harnesses.Of<GrokHarness>().Paths.ConfigToml, _ => GrokConfigToml.ReadKcapServers(harnesses.Of<GrokHarness>().Paths)),
+        new("Mistral Vibe", harnesses.Of<MistralVibeHarness>().Paths.ConfigToml, MistralVibeConfigToml.ReadKcapServers),
     ];
 
     /// <summary>Returns the number of issues found (0 = healthy).</summary>
     public static async Task<int> RunAsync(TextWriter output, bool clean,
                                            string claudeConfigPath, string claudeSettingsPath,
-                                           IReadOnlyList<RegistrationFile> jsonRegistrations,
-                                           string? codexConfigPath,
+                                           IReadOnlyList<RegistrationFile> registrations,
                                            string? nativeBinaryPath) {
         var issues = 0;
         issues += await AuditClaudeDuplicatesAsync(output, clean, claudeConfigPath, claudeSettingsPath, nativeBinaryPath);
-        issues += await AuditStalePathsAsync(output, claudeConfigPath, jsonRegistrations, codexConfigPath, nativeBinaryPath);
+        issues += await AuditEntriesAsync(output, claudeConfigPath, registrations, nativeBinaryPath);
 
         if (issues == 0) await output.WriteLineAsync("MCP registrations: no issues found.");
         return issues;
@@ -81,7 +94,13 @@ static class McpDoctorSection {
 
         var duplicates = 0;
         foreach (var f in findings) {
-            if (f.Issue == McpRegistrationIssue.CanonicalDuplicate) {
+            if (f.Issue == McpRegistrationIssue.OldRegistration) {
+                duplicates++;
+                await output.WriteLineAsync(
+                    $"  outdated MCP registration '{f.Name}' ({f.Scope}) in {claudeConfigPath}: it still works, but the kcap plugin " +
+                    $"has the same tools on '{KcapMcpReplacements.ByOldName.GetValueOrDefault(f.Name, f.Name)}'" +
+                    (clean ? "" : " — run `kcap daemon doctor --clean` to remove it"));
+            } else if (f.Issue == McpRegistrationIssue.CanonicalDuplicate) {
                 duplicates++;
                 await output.WriteLineAsync(
                     $"  duplicate MCP registration '{f.Name}' ({f.Scope}) in {claudeConfigPath} shadows the " +
@@ -188,43 +207,50 @@ static class McpDoctorSection {
         }
     }
 
-    static async Task<int> AuditStalePathsAsync(TextWriter output, string claudeConfigPath,
-                                                IReadOnlyList<RegistrationFile> jsonRegistrations,
-                                                string? codexConfigPath,
-                                                string? nativeBinaryPath) {
+    static async Task<int> AuditEntriesAsync(TextWriter output, string claudeConfigPath, IReadOnlyList<RegistrationFile> registrations, string? nativeBinaryPath) {
         var issues = 0;
 
         // Claude's own config participates in the stale scan too (top-level scope).
-        IEnumerable<RegistrationFile> jsonFiles =
-            [.. jsonRegistrations, new("Claude", claudeConfigPath, "mcpServers")];
-
-        foreach (var file in jsonFiles) {
+        foreach (var file in registrations.Append(new("Claude", claudeConfigPath, "mcpServers"))) {
             if (!File.Exists(file.Path)) continue;
 
-            string json;
-            try { json = await File.ReadAllTextAsync(file.Path); } catch { continue; }
+            IReadOnlyList<ConfiguredKcapServer> servers;
+            try { servers = file.Read(file.Path); } catch { continue; }
 
-            foreach (var (name, command) in McpRegistrationAudit.FindAbsoluteKcapCommands(json, file.BlockKey))
-                issues += await ReportStaleAsync(output, file.Label, file.Path, name, command, nativeBinaryPath);
-        }
-
-        if (codexConfigPath is not null) {
-            foreach (var (name, command) in CodexConfigToml.ReadMcpServerCommands(codexConfigPath)) {
-                if (!KcapMcpServers.All.Any(s => string.Equals(s.Name, name, StringComparison.OrdinalIgnoreCase))) continue;
-                if (!McpRegistrationAudit.IsAbsoluteKcapBinaryPath(command)) continue;
-                issues += await ReportStaleAsync(output, "Codex", codexConfigPath, name, command, nativeBinaryPath);
+            foreach (var server in servers) {
+                // First: no setup or update heals the path of an entry the user changed, which an old command may be.
+                if (server.OldToolset is not null && file.Path != claudeConfigPath) {
+                    await ReportOldCommandAsync(output, file.Label, file.Path, server);
+                    issues++;
+                } else if (McpRegistrationAudit.IsAbsoluteKcapBinaryPath(server.Command)
+                        && await ReportStaleAsync(output, file.Label, file.Path, server.Name, server.Command, nativeBinaryPath)) {
+                    issues++;
+                }
             }
         }
 
         return issues;
     }
 
-    static async Task<int> ReportStaleAsync(TextWriter output, string label, string configPath,
+    static Task ReportOldCommandAsync(TextWriter output, string label, string configPath, ConfiguredKcapServer server) {
+        var current = KcapMcpReplacements.ByOldName.GetValueOrDefault(server.Name, server.Name);
+        var state =
+            !server.Enabled                                                   ? "it is turned off"
+            : Path.IsPathRooted(server.Command) && !File.Exists(server.Command) ? $"{server.Command} no longer exists"
+            :                                                                     "it still works";
+
+        return output.WriteLineAsync(
+            $"  outdated MCP registration '{server.Name}' ({label}) in {configPath}: {state}, and its tools are not on today's '{current}' " +
+            "server while it is there. `kcap refresh` moves them if kcap can tell the entry is its own; to move them yourself, delete the entry and run `kcap refresh`");
+    }
+
+    /// <returns>Whether there was anything to report.</returns>
+    static async Task<bool> ReportStaleAsync(TextWriter output, string label, string configPath,
                                             string name, string command, string? nativeBinaryPath) {
         if (!File.Exists(command)) {
             await output.WriteLineAsync(
                 $"  stale MCP registration '{name}' ({label}) in {configPath}: {command} no longer exists — re-run `kcap setup`");
-            return 1;
+            return true;
         }
 
         if (nativeBinaryPath is not null &&
@@ -232,9 +258,9 @@ static class McpDoctorSection {
             await output.WriteLineAsync(
                 $"  outdated MCP registration '{name}' ({label}) in {configPath}: points at {command}, " +
                 $"current binary is {nativeBinaryPath} (healed by the next `kcap setup` or `kcap update`)");
-            return 1;
+            return true;
         }
 
-        return 0;
+        return false;
     }
 }

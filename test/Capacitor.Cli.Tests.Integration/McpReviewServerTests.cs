@@ -124,14 +124,14 @@ public class McpReviewServerTests : IDisposable {
 
             var names = tools!.Select(t => t?["name"]?.GetValue<string>()).ToHashSet();
             await Assert.That(names.Contains("get_pr_summary")).IsTrue();
-            await Assert.That(names.Contains("get_transcript")).IsTrue();
+            await Assert.That(names.Contains("get_pr_transcript")).IsTrue();
 
             // Hard gate: the entrypoint tools carry the comparative routing cue so a future
             // edit can't silently drop it.
             string Desc(string tool) => tools!.First(t => t?["name"]?.GetValue<string>() == tool)!["description"]!.GetValue<string>();
             await Assert.That(Desc("get_pr_summary")).Contains("before git blame or git log");
-            await Assert.That(Desc("get_file_context")).Contains("before git blame or git log");
-            await Assert.That(Desc("search_context")).Contains("before git blame or git log");
+            await Assert.That(Desc("get_pr_file_context")).Contains("before git blame or git log");
+            await Assert.That(Desc("search_pr_context")).Contains("before git blame or git log");
         } finally {
             await ShutdownAsync(proc);
         }

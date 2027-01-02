@@ -15,13 +15,13 @@ public class MuseSettingsJsonTests {
         await Assert.That(MuseSettingsJson.RegisterKcapMcpServers(path, home, () => "/opt/kcap")).IsEqualTo(JsonMcpConfigWriter.Change.Updated);
 
         var root  = (JsonObject)JsonNode.Parse(File.ReadAllText(path))!;
-        var entry = (JsonObject)root["mcpServers"]!["kcap-sessions"]!;
+        var entry = (JsonObject)root["mcpServers"]!["kcap-work"]!;
         await Assert.That(root["schema_version"]!.GetValue<int>()).IsEqualTo(1);
         await Assert.That(root["model"]!.GetValue<string>()).IsEqualTo("muse-spark-1.3");
         await Assert.That(entry["transport"]!.GetValue<string>()).IsEqualTo("stdio");
         await Assert.That(entry["mode"]!.GetValue<string>()).IsEqualTo("optional");
         await Assert.That(entry["command"]!.GetValue<string>()).IsEqualTo("/opt/kcap");
-        await Assert.That(entry["args"]!.AsArray().Select(a => a!.GetValue<string>())).IsEquivalentTo(new[] { "mcp", "sessions" });
+        await Assert.That(entry["args"]!.AsArray().Select(a => a!.GetValue<string>())).IsEquivalentTo(new[] { "mcp", "--toolsets", "workitems,plans,sessions,review,handoff,analytics" });
         await Assert.That(entry["cwd"]).IsNull();
         await Assert.That(root["mcpServers"]!["kcap-flows"]!["args"]!.AsArray().Select(a => a!.GetValue<string>())).Contains("muse");
         await Assert.That(root.ContainsKey("mcp_servers")).IsFalse();
@@ -40,7 +40,7 @@ public class MuseSettingsJsonTests {
         var root = (JsonObject)JsonNode.Parse(File.ReadAllText(path))!;
         await Assert.That(root.ContainsKey(absent)).IsFalse();
         await Assert.That(root[present]!["mine"]).IsNotNull();
-        await Assert.That(root[present]!["kcap-sessions"]).IsNotNull();
+        await Assert.That(root[present]!["kcap-work"]).IsNotNull();
     }
 
     [Test]
@@ -49,7 +49,7 @@ public class MuseSettingsJsonTests {
         var path = Tmp.CreateFile("settings.json", """
             {"schema_version":1,
              "mcpServers":{"camel":{"command":"a"},"shared":{"command":"from-camel"}},
-             "mcp_servers":{"snake":{"command":"b"},"shared":{"command":"from-camel"},"kcap-sessions":{"transport":"stdio","command":"/gone/kcap","args":["mcp","sessions"],"mode":"optional"}}}
+             "mcp_servers":{"snake":{"command":"b"},"shared":{"command":"from-camel"},"kcap-knowledge":{"transport":"stdio","command":"/gone/kcap","args":["mcp","knowledge"],"mode":"optional"}}}
             """);
 
         await Assert.That(MuseSettingsJson.RegisterKcapMcpServers(path, home, () => "/opt/kcap")).IsEqualTo(JsonMcpConfigWriter.Change.Updated);
@@ -60,7 +60,7 @@ public class MuseSettingsJsonTests {
         await Assert.That(servers["camel"]!["command"]!.GetValue<string>()).IsEqualTo("a");
         await Assert.That(servers["snake"]!["command"]!.GetValue<string>()).IsEqualTo("b");
         await Assert.That(servers["shared"]!["command"]!.GetValue<string>()).IsEqualTo("from-camel");
-        await Assert.That(servers["kcap-sessions"]!["command"]!.GetValue<string>()).IsEqualTo("/opt/kcap");
+        await Assert.That(servers["kcap-knowledge"]!["command"]!.GetValue<string>()).IsEqualTo("/opt/kcap");
     }
 
     /// <summary>Muse loads neither spelling of a file holding both, so one name defined differently in each is left for
@@ -103,7 +103,7 @@ public class MuseSettingsJsonTests {
         await Assert.That(root["schema_version"]!.GetValue<int>()).IsEqualTo(1);
         await Assert.That(root["model"]!.GetValue<string>()).IsEqualTo("muse-spark-1.3");
         await Assert.That(root["theme"]!.GetValue<string>()).IsEqualTo("dark");
-        await Assert.That(root["mcpServers"]!["kcap-sessions"]).IsNotNull();
+        await Assert.That(root["mcpServers"]!["kcap-work"]).IsNotNull();
     }
 
     [Test]

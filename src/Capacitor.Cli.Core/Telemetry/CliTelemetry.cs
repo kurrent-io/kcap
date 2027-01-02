@@ -743,7 +743,7 @@ public sealed class CliTelemetry {
     ///
     /// <para>"mcp-server" is the pseudo-command long-lived MCP servers start under, on top of the
     /// denylisted "mcp" (see <see cref="McpTelemetry"/>) — an agent-spawned, non-interactive process
-    /// whose stderr no human is watching. kcap-memory/-sessions/-flows/-review auto-register and
+    /// whose stderr no human is watching. kcap's servers auto-register and
     /// spawn on every agent session, so on a fresh machine one of them is plausibly the very first
     /// kcap-family process ever run. Letting the notice fire there would print the disclosure into a
     /// void AND consume the once-per-device marker, so no human-invoked command would ever show it —

@@ -57,7 +57,6 @@ static class McpServerNudgeAvailability {
                 // OpenCode's block key is `mcp`, not `mcpServers`.
                 HarnessId.OpenCode    => JsonBlockServes(harnesses.Of<OpenCodeHarness>().Paths.McpConfigJson, "mcp", toolset),
                 HarnessId.Antigravity => JsonBlockServes(harnesses.Of<AntigravityHarness>().Paths.McpConfigJson, "mcpServers", toolset),
-                // The Pi bridge lists the toolsets it runs, as `kcap mcp <toolset>`.
                 HarnessId.Pi          => PiHas(harnesses, toolset),
                 HarnessId.Muse        => MuseHas(harnesses.Of<MuseHarness>().Paths.SettingsJson, toolset),
                 _ => false
@@ -90,34 +89,31 @@ static class McpServerNudgeAvailability {
         };
     }
 
-    static bool PiHas(HarnessRegistry harnesses, string token) {
-        try {
-            var path = harnesses.Of<PiHarness>().Paths.KcapMcpExtension;
-            if (!File.Exists(path)) return false;
-            // Strip JS comments FIRST so a commented-out `KCAP_MCP_SERVERS = [...]` before the real
-            // declaration can't be matched, then find the real `KCAP_MCP_SERVERS = [ … ]` array and
-            // require the token as an exact array ELEMENT — not a substring, so a token inside an
-            // unrelated string doesn't count either.
-            var content = StripJsComments(File.ReadAllText(path));
-            for (var k = content.IndexOf("KCAP_MCP_SERVERS", StringComparison.Ordinal);
-                 k >= 0;
-                 k = content.IndexOf("KCAP_MCP_SERVERS", k + 1, StringComparison.Ordinal)) {
-                var eq = content.IndexOf('=', k);
-                if (eq < 0) continue;
-                var open = content.IndexOf('[', eq);
-                if (open < 0) continue;
-                var close = content.IndexOf(']', open);
-                if (close < 0) return false;
-                var elements = content.Substring(open + 1, close - open - 1)
-                    .Split(',')
-                    .Select(e => e.Trim());
-                return elements.Any(e => e == $"\"{token}\"" || e == $"'{token}'");
-            }
-            return false;
-        } catch {
-            return false;
-        }
+    /// <summary>The bridge lists its servers as <c>KCAP_MCP_SERVERS</c>: an object of each one's arguments, or, when an older
+    /// kcap wrote it, an array of toolsets each run as <c>kcap mcp &lt;toolset&gt;</c>.</summary>
+    static bool PiHas(HarnessRegistry harnesses, string toolset) {
+        var path = harnesses.Of<PiHarness>().Paths.KcapMcpExtension;
+        if (!File.Exists(path)) return false;
+
+        // A commented-out declaration before the real one must not be taken for it.
+        var content = StripJsComments(File.ReadAllText(path));
+        var name    = content.IndexOf("KCAP_MCP_SERVERS", StringComparison.Ordinal);
+        if (name < 0 || content.IndexOf('=', name) is not (>= 0 and var equals)) return false;
+
+        var list = content[(equals + 1)..].TrimStart();
+
+        return list switch {
+            ['{', ..] => JsonUpTo(list, '}') is JsonObject servers && servers.Any(s => s.Value is JsonArray args
+                      && args.All(a => a is JsonValue v && v.TryGetValue<string>(out _))
+                      && Serves($"kcap-{s.Key}", [KcapMcpServers.Command, .. args.Select(a => (string)a!)], toolset)),
+            // Split rather than parsed: an edited file may use single quotes or a trailing comma.
+            ['[', ..] when list.IndexOf(']') is > 0 and var close =>
+                list[1..close].Split(',').Select(e => e.Trim()).Any(e => e == $"\"{toolset}\"" || e == $"'{toolset}'"),
+            _ => false,
+        };
     }
+
+    static JsonNode? JsonUpTo(string text, char end) => JsonNode.Parse(text[..(text.IndexOf(end) + 1)]);
 
     /// <summary>Removes JS line (<c>//…</c>) and block (<c>/* … */</c>) comments so a commented-out
     /// server list can't be mistaken for the real declaration. Not string-literal-aware, which is

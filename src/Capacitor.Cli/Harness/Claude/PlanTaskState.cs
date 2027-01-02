@@ -2,7 +2,7 @@ using System.Text.Json.Nodes;
 
 namespace Capacitor.Cli.Harness.Claude;
 
-/// <summary>One plan task as a <c>kcap-plans</c> write last reported it — the session's local view of
+/// <summary>One plan task as a plan tool's write last reported it — the session's local view of
 /// the plan, read back to tell whether a ledger line or dispatch has been mirrored yet.</summary>
 sealed record PlanTaskState(string TaskId, int Ordinal, string? Title, string Status) {
     public const string InProgress = "in_progress";

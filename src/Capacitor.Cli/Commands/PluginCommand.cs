@@ -632,7 +632,7 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
 
         switch (CodexConfigToml.RegisterKcapMcpServers(codex.ConfigToml, env.ResolveMcpBinaryPath)) {
             case CodexConfigToml.Change.Updated:
-                await env.Stdout.WriteLineAsync($"Codex MCP servers registered: {string.Join(", ", KcapMcpServers.ForCodex.Select(s => s.Name))} ({codex.ConfigToml}).");
+                await env.Stdout.WriteLineAsync($"Codex MCP servers registered ({codex.ConfigToml}).");
                 break;
             case CodexConfigToml.Change.Unchanged:
                 await env.Stdout.WriteLineAsync("Codex MCP servers already registered — no change needed.");

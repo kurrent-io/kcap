@@ -1,196 +1,72 @@
+using Capacitor.Cli.Core.Mcp;
+
 namespace Capacitor.Cli.Core.Tests.Unit;
 
 public class KcapMcpRegistryTests {
-    [Test]
-    public async Task Resolve_KnownId_ReturnsDescriptor() {
-        var result = KcapMcpRegistry.Resolve("kcap-review");
+    const string ReadOnlyWork = "mcp --toolsets workitems,plans,sessions,review,handoff,analytics --read-only";
 
-        await Assert.That(result).IsNotNull();
+    /// <summary>Each launch as its server and its arguments.</summary>
+    static string[] Launches(params string?[] allowlist) =>
+        [.. KcapMcpRegistry.ResolveAll(allowlist, out _).Select(d => $"{d.Id}: {string.Join(' ', d.Args)}")];
+
+    /// <summary>A name gives the tools it gave while it was a server of its own, except that the work server never comes
+    /// with a tool that writes. A stored definition must not gain a write from the servers being merged.</summary>
+    [Test]
+    [Arguments("kcap-work",      "kcap-work: " + ReadOnlyWork)]
+    [Arguments("kcap-workitems", "kcap-work: " + ReadOnlyWork)]
+    [Arguments("kcap-plans",     "kcap-work: " + ReadOnlyWork)]
+    [Arguments("kcap-sessions",  "kcap-work: " + ReadOnlyWork)]
+    [Arguments("kcap-review",    "kcap-work: " + ReadOnlyWork)]
+    [Arguments("kcap-handoff",   "kcap-work: " + ReadOnlyWork)]
+    [Arguments("kcap-analytics", "kcap-work: " + ReadOnlyWork)]
+    [Arguments("kcap-memory",    "kcap-knowledge: mcp --toolsets memory")]
+    [Arguments("kcap-knowledge", "kcap-knowledge: mcp --toolsets knowledge")]
+    [Arguments("kcap-pages",     "kcap-sharing: mcp --toolsets pages")]
+    [Arguments("kcap-artefacts", "kcap-sharing: mcp --toolsets pages")]
+    [Arguments("kcap-sharing",   "kcap-sharing: mcp --toolsets sharing")]
+    [Arguments("kcap-pass",      "kcap-sharing: mcp --toolsets pass")]
+    [Arguments("kcap-flows",     "kcap-flows: mcp --toolsets flows")]
+    [Arguments(" KCAP-Review ",  "kcap-work: " + ReadOnlyWork)]
+    public async Task A_name_launches_its_own_toolset_and_work_only_to_read(string name, string launch) =>
+        await Assert.That(Launches(name)).IsEquivalentTo([launch]);
+
+    [Test]
+    public async Task Names_for_one_server_join_into_one_launch() {
+        await Assert.That(Launches("kcap-review", "kcap-sessions", "kcap-work", "kcap-review")).IsEquivalentTo([$"kcap-work: {ReadOnlyWork}"]);
+        await Assert.That(Launches("kcap-sharing", "kcap-pages", "kcap-artefacts")).IsEquivalentTo(["kcap-sharing: mcp --toolsets pages,sharing"]);
+        await Assert.That(Launches("kcap-knowledge", "kcap-pages", "kcap-memory"))
+            .IsEquivalentTo(["kcap-knowledge: mcp --toolsets memory,knowledge", "kcap-sharing: mcp --toolsets pages"]);
     }
 
     [Test]
-    public async Task Resolve_KnownId_CanonicalLowercaseId() {
-        var result = KcapMcpRegistry.Resolve("kcap-review");
+    public async Task Only_flows_starts_flows() {
+        foreach (var descriptor in KcapMcpRegistry.ResolveAll(KcapMcpRegistry.AllNames, out _))
+            await Assert.That(descriptor.StartsFlows).IsEqualTo(descriptor.Id == "kcap-flows").Because(descriptor.Id);
 
-        await Assert.That(result!.Id).IsEqualTo("kcap-review");
+        foreach (var name in KcapMcpRegistry.AllNames)
+            await Assert.That(KcapMcpRegistry.Resolve(name)!.StartsFlows).IsEqualTo(name == "kcap-flows").Because(name);
     }
 
     [Test]
-    public async Task Resolve_KnownId_CorrectArgs() {
-        var result = KcapMcpRegistry.Resolve("kcap-review");
+    public async Task The_servers_a_harness_registers_and_every_name_they_replaced_can_be_allowed() =>
+        await Assert.That(KcapMcpRegistry.AllNames)
+            .IsEquivalentTo([.. KcapMcpServers.All.Select(s => s.Name), .. KcapMcpReplacements.ByOldName.Keys]);
 
-        await Assert.That(result!.Args).IsEquivalentTo(new[] { "mcp", "review" });
+    /// <summary>The result channel is injected by the launcher and never allowlisted.</summary>
+    [Test]
+    public async Task An_unknown_name_is_reported_and_not_launched() {
+        var launches = KcapMcpRegistry.ResolveAll(["unknown", null, " ", "kcap-flow-result", "kcap-judge", "kcap-pages"], out var unknown);
+
+        await Assert.That(launches.Select(d => d.Id)).IsEquivalentTo(["kcap-sharing"]);
+        await Assert.That(unknown).IsEquivalentTo(["unknown", "(null)", " ", "kcap-flow-result", "kcap-judge"]);
     }
 
     [Test]
-    public async Task Resolve_KcapReview_StartsFlowsFalse() {
-        var result = KcapMcpRegistry.Resolve("kcap-review");
-
-        await Assert.That(result!.StartsFlows).IsFalse();
-    }
-
-    [Test]
-    public async Task Resolve_KcapSessions_ReturnsDescriptor() {
-        var result = KcapMcpRegistry.Resolve("kcap-sessions");
-
-        await Assert.That(result).IsNotNull();
-    }
-
-    [Test]
-    public async Task Resolve_KcapSessions_CorrectArgs() {
-        var result = KcapMcpRegistry.Resolve("kcap-sessions");
-
-        await Assert.That(result!.Args).IsEquivalentTo(new[] { "mcp", "sessions" });
-    }
-
-    [Test]
-    public async Task Resolve_KcapSessions_StartsFlowsFalse() {
-        var result = KcapMcpRegistry.Resolve("kcap-sessions");
-
-        await Assert.That(result!.StartsFlows).IsFalse();
-    }
-
-    [Test]
-    public async Task Resolve_KcapMemory_ReturnsDescriptor() {
-        var result = KcapMcpRegistry.Resolve("kcap-memory");
-
-        await Assert.That(result).IsNotNull();
-    }
-
-    [Test]
-    public async Task Resolve_KcapMemory_CorrectArgs() {
-        var result = KcapMcpRegistry.Resolve("kcap-memory");
-
-        await Assert.That(result!.Args).IsEquivalentTo(new[] { "mcp", "memory" });
-    }
-
-    [Test]
-    public async Task Resolve_KcapMemory_StartsFlowsFalse() {
-        var result = KcapMcpRegistry.Resolve("kcap-memory");
-
-        await Assert.That(result!.StartsFlows).IsFalse();
-    }
-
-    [Test]
-    public async Task Resolve_KcapWorkItems_ReturnsDescriptor() {
-        var result = KcapMcpRegistry.Resolve("kcap-workitems");
-
-        await Assert.That(result).IsNotNull();
-    }
-
-    [Test]
-    public async Task Resolve_KcapWorkItems_CorrectArgs() {
-        var result = KcapMcpRegistry.Resolve("kcap-workitems");
-
-        await Assert.That(result!.Args).IsEquivalentTo(new[] { "mcp", "workitems" });
-    }
-
-    [Test]
-    public async Task Resolve_KcapWorkItems_StartsFlowsFalse() {
-        var result = KcapMcpRegistry.Resolve("kcap-workitems");
-
-        await Assert.That(result!.StartsFlows).IsFalse();
-    }
-
-    [Test]
-    public async Task Resolve_KcapFlows_ReturnsDescriptor() {
-        var result = KcapMcpRegistry.Resolve("kcap-flows");
-
-        await Assert.That(result).IsNotNull();
-    }
-
-    [Test]
-    public async Task Resolve_KcapFlows_CorrectArgs() {
-        var result = KcapMcpRegistry.Resolve("kcap-flows");
-
-        await Assert.That(result!.Args).IsEquivalentTo(new[] { "mcp", "flows" });
-    }
-
-    [Test]
-    public async Task Resolve_KcapFlows_StartsFlowsTrue() {
-        var result = KcapMcpRegistry.Resolve("kcap-flows");
-
-        await Assert.That(result!.StartsFlows).IsTrue();
-    }
-
-    [Test]
-    public async Task Resolve_CaseInsensitive_UpperCase() {
-        var result = KcapMcpRegistry.Resolve("KCAP-REVIEW");
-
-        await Assert.That(result).IsNotNull();
-        await Assert.That(result!.Id).IsEqualTo("kcap-review");
-    }
-
-    [Test]
-    public async Task Resolve_CaseInsensitive_MixedCase() {
-        var result = KcapMcpRegistry.Resolve("KcAp-ReViEw");
-
-        await Assert.That(result).IsNotNull();
-        await Assert.That(result!.Id).IsEqualTo("kcap-review");
-    }
-
-    [Test]
-    public async Task Resolve_Trimmed_WithLeadingWhitespace() {
-        var result = KcapMcpRegistry.Resolve("  kcap-review");
-
-        await Assert.That(result).IsNotNull();
-    }
-
-    [Test]
-    public async Task Resolve_Trimmed_WithTrailingWhitespace() {
-        var result = KcapMcpRegistry.Resolve("kcap-review  ");
-
-        await Assert.That(result).IsNotNull();
-    }
-
-    [Test]
-    public async Task Resolve_Unknown_ReturnsNull() {
-        var result = KcapMcpRegistry.Resolve("unknown-server");
-
-        await Assert.That(result).IsNull();
-    }
-
-    [Test]
-    public async Task Resolve_KcapFlowResult_ReturnsNull() {
-        var result = KcapMcpRegistry.Resolve("kcap-flow-result");
-
-        await Assert.That(result).IsNull();
-    }
-
-    [Test]
-    public async Task Resolve_KcapFlowResult_InjectionOnly() {
-        // kcap-flow-result is deliberately NOT in the registry
-        // It is injection-only, never allowlistable
-        var result = KcapMcpRegistry.Resolve("kcap-flow-result");
-
-        await Assert.That(result).IsNull();
-    }
-
-    [Test]
-    public async Task Resolve_EmptyString_ReturnsNull() {
-        var result = KcapMcpRegistry.Resolve("");
-
-        await Assert.That(result).IsNull();
-    }
-
-    [Test]
-    public async Task Resolve_Whitespace_ReturnsNull() {
-        var result = KcapMcpRegistry.Resolve("   ");
-
-        await Assert.That(result).IsNull();
-    }
-
-    [Test]
-    public async Task Resolve_Null_ReturnsNull() {
-        var result = KcapMcpRegistry.Resolve(null);
-
-        await Assert.That(result).IsNull();
-    }
-
-    [Test]
-    public async Task Resolve_TwoSpaceWhitespace_ReturnsNull() {
-        var result = KcapMcpRegistry.Resolve("  ");
-
-        await Assert.That(result).IsNull();
-    }
+    [Arguments("unknown-server")]
+    [Arguments("kcap-flow-result")]
+    [Arguments("")]
+    [Arguments("   ")]
+    [Arguments(null)]
+    public async Task Resolve_gives_null_for_a_name_that_is_no_server(string? name) =>
+        await Assert.That(KcapMcpRegistry.Resolve(name)).IsNull();
 }

@@ -234,7 +234,7 @@ public class LocalPermissionBridgeJudgeTests {
         await using var h = new Harness(approvalsReviewer: "auto_review");
         h.Answer("uncertain");
         await h.StartAsync();
-        var reviewerUrl = h.Bridge.RegisterReviewerToken(["kcap-review"],
+        var reviewerUrl = h.Bridge.RegisterReviewerToken(["kcap-work"],
             agent: new AttributedAgent("reviewer-1", ApprovalsReviewer: "auto_review", Unattended: true));
 
         using var refused = await h.Client.PostAsync($"{reviewerUrl}/codex/permission-request",
@@ -256,7 +256,7 @@ public class LocalPermissionBridgeJudgeTests {
         await using var h = new Harness();
         h.Answer("deny");
         await h.StartAsync();
-        var reviewerUrl = h.Bridge.RegisterReviewerToken(["kcap-review"],
+        var reviewerUrl = h.Bridge.RegisterReviewerToken(["kcap-work"],
             agent: new AttributedAgent("reviewer-1", allowRule ? AllowingRelease : Governed, "auto_review", Unattended: true));
 
         using var response = await h.Client.PostAsync($"{reviewerUrl}/codex/permission-request",
@@ -330,7 +330,7 @@ public class LocalPermissionBridgeJudgeTests {
         h.Answer("uncertain");
         await h.StartAsync();
 
-        var reviewerUrl = h.Bridge.RegisterReviewerToken(["kcap-review"]);
+        var reviewerUrl = h.Bridge.RegisterReviewerToken(["kcap-work"]);
         var rejected    = await h.Client.PostAsync($"{reviewerUrl}/codex/permission-request", new StringContent("{"));
         await Assert.That((int)rejected.StatusCode).IsEqualTo(400);
 

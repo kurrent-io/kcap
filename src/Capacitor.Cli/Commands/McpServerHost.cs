@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json.Nodes;
 using Capacitor.Cli.Core;
+using Capacitor.Cli.Core.Mcp;
 using Capacitor.Cli.Core.Telemetry;
 
 namespace Capacitor.Cli.Commands;
@@ -58,7 +59,8 @@ static class McpServerHost {
         var declared = toolsets.SelectMany(set => set.Tools, (set, tool) => (Set: set, Tool: tool)).ToDictionary(d => d.Tool.Name);
         var offers   = toolsets.ToDictionary(t => t.Name, t => new Lazy<Task<bool>>(() => IsOfferedAsync(t)));
 
-        var instructions = string.Join(' ', toolsets.Select(t => t.Instructions).OfType<string>());
+        // Instructions tell an agent to use the tools that write, so a toolset that has any goes without them when read-only.
+        var instructions = string.Join(' ', toolsets.Where(t => t.Tools.All(Serves)).Select(t => t.Instructions).OfType<string>());
         McpTool[] served = [.. declared.Values.Select(d => d.Tool).Where(Serves)];
 
         try {
@@ -83,6 +85,9 @@ static class McpServerHost {
 
             if (name is not null && declared.TryGetValue(name, out var d) && !Serves(d.Tool))
                 return McpResponses.ToolResult(id, $"`{name}` is not available: this server is read-only.", isError: true);
+
+            if (name is not null && KcapMcpReplacements.RenamedTools.TryGetValue(name, out var renamed) && !declared.ContainsKey(name) && declared.ContainsKey(renamed))
+                return McpResponses.ToolResult(id, $"`{name}` is now `{renamed}`.", isError: true);
 
             if (OwnerOf(name) is { } owner && await offers[owner.Name].Value) return await owner.Call(id, request);
 

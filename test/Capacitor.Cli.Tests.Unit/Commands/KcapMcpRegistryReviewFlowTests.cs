@@ -5,24 +5,35 @@ namespace Capacitor.Cli.Tests.Unit.Commands;
 
 public class KcapMcpRegistryReviewFlowTests {
     [Test]
-    public async Task Resolve_accepts_read_only_servers_case_insensitively() {
-        var ok = KcapMcpRegistry.TryResolveReviewFlowAllowlist(["kcap-Review"], out var servers, out var rejected);
+    [Arguments("kcap-Work")]
+    [Arguments("kcap-Review")]
+    [Arguments("kcap-sessions")]
+    [Arguments("kcap-workitems")]
+    [Arguments("kcap-plans")]
+    [Arguments("kcap-handoff")]
+    [Arguments("kcap-analytics")]
+    public async Task Resolve_gives_the_work_server_for_every_name_that_leads_to_it(string name) {
+        var ok = KcapMcpRegistry.TryResolveReviewFlowAllowlist([name], out var servers, out var rejected);
 
         await Assert.That(ok).IsTrue();
         await Assert.That(rejected).IsNull();
-        await Assert.That(servers.Length).IsEqualTo(1);
-        await Assert.That(servers[0]).IsEqualTo("kcap-review");   // canonical id
+        await Assert.That(servers).IsEquivalentTo(["kcap-work"]);
+    }
+
+    /// <summary>What lets those names through: whatever a reviewer launches with offers no tool that writes.</summary>
+    [Test]
+    public async Task A_resolved_server_is_launched_to_read_only() {
+        foreach (var server in KcapMcpRegistry.ReviewFlowAutoApprovableServers)
+            await Assert.That(KcapMcpRegistry.Resolve(server)!.Args).Contains("--read-only").Because(server);
     }
 
     [Test]
-    public async Task Resolve_dedupes_and_keeps_multiple_read_servers() {
+    public async Task Resolve_dedupes_the_names_of_one_server() {
         var ok = KcapMcpRegistry.TryResolveReviewFlowAllowlist(
-            ["kcap-review", "kcap-sessions", "kcap-review"], out var servers, out _);
+            ["kcap-review", "kcap-sessions", "kcap-work"], out var servers, out _);
 
         await Assert.That(ok).IsTrue();
-        await Assert.That(servers.Length).IsEqualTo(2);
-        await Assert.That(servers).Contains("kcap-review");
-        await Assert.That(servers).Contains("kcap-sessions");
+        await Assert.That(servers).IsEquivalentTo(["kcap-work"]);
     }
 
     [Test]
@@ -35,52 +46,18 @@ public class KcapMcpRegistryReviewFlowTests {
     }
 
     [Test]
-    public async Task Resolve_rejects_write_server_kcap_memory() {
-        var ok = KcapMcpRegistry.TryResolveReviewFlowAllowlist(["kcap-memory"], out _, out var rejected);
+    [Arguments("kcap-memory")]
+    [Arguments("kcap-knowledge")]
+    [Arguments("kcap-pages")]
+    [Arguments("kcap-artefacts")]
+    [Arguments("kcap-sharing")]
+    [Arguments("kcap-pass")]
+    public async Task Resolve_rejects_a_server_launched_with_tools_that_write(string name) {
+        var ok = KcapMcpRegistry.TryResolveReviewFlowAllowlist(["kcap-work", name], out var servers, out var rejected);
 
         await Assert.That(ok).IsFalse();
-        await Assert.That(rejected).IsEqualTo("kcap-memory");
-    }
-
-    [Test]
-    public async Task Resolve_rejects_write_server_kcap_workitems() {
-        // kcap-workitems is registered on every harness, but it is a writer: it must never be
-        // auto-approved for an unattended review-flow reviewer (only kcap-review/kcap-sessions are).
-        var ok = KcapMcpRegistry.TryResolveReviewFlowAllowlist(["kcap-workitems"], out _, out var rejected);
-
-        await Assert.That(ok).IsFalse();
-        await Assert.That(rejected).IsEqualTo("kcap-workitems");
-    }
-
-    [Test]
-    public async Task Resolve_rejects_write_server_kcap_plans() {
-        var ok = KcapMcpRegistry.TryResolveReviewFlowAllowlist(["kcap-plans"], out _, out var rejected);
-
-        await Assert.That(ok).IsFalse();
-        await Assert.That(rejected).IsEqualTo("kcap-plans");
-    }
-
-    /// <summary>Stored flow definitions may still name the server <c>kcap-artefacts</c>.</summary>
-    [Test]
-    public async Task The_old_artefacts_id_resolves_to_the_pages_server() {
-        await Assert.That(KcapMcpRegistry.Resolve("kcap-artefacts")!.Id).IsEqualTo("kcap-pages");
-        await Assert.That(KcapMcpRegistry.AllIds.Count(id => id == "kcap-pages")).IsEqualTo(1);
-    }
-
-    [Test]
-    public async Task Resolve_rejects_write_server_kcap_pages() {
-        var ok = KcapMcpRegistry.TryResolveReviewFlowAllowlist(["kcap-pages"], out _, out var rejected);
-
-        await Assert.That(ok).IsFalse();
-        await Assert.That(rejected).IsEqualTo("kcap-pages");
-    }
-
-    [Test]
-    public async Task Resolve_rejects_write_server_kcap_knowledge() {
-        var ok = KcapMcpRegistry.TryResolveReviewFlowAllowlist(["kcap-knowledge"], out _, out var rejected);
-
-        await Assert.That(ok).IsFalse();
-        await Assert.That(rejected).IsEqualTo("kcap-knowledge");
+        await Assert.That(rejected).IsEqualTo(name);
+        await Assert.That(servers).IsEmpty();
     }
 
     [Test]
@@ -101,7 +78,7 @@ public class KcapMcpRegistryReviewFlowTests {
 
         await Assert.That(ok).IsTrue();
         await Assert.That(rejected).IsNull();
-        await Assert.That(servers).IsEquivalentTo(["kcap-review"]);
+        await Assert.That(servers).IsEquivalentTo(["kcap-work"]);
     }
 
     [Test]
@@ -149,12 +126,8 @@ public class KcapMcpRegistryReviewFlowTests {
     }
 
     [Test]
-    public async Task Sessions_server_advertises_exactly_its_unattended_safe_tool_set() {
-        var advertised = McpSessionsServer.BuildToolsList().Select(t => t.Name).ToHashSet(StringComparer.Ordinal);
-        var classified = KcapMcpRegistry.ReviewFlowUnattendedSafeTools["kcap-sessions"];
-
-        await Assert.That(advertised.SetEquals(classified)).IsTrue();
-    }
+    public async Task The_review_tools_are_exactly_those_of_the_review_toolset() =>
+        await Assert.That(KcapMcpRegistry.PrReviewTools).IsEquivalentTo(McpToolsetTools.ByToolset["review"].Select(t => t.Name));
 
     [Test]
     public async Task Unattended_safe_set_is_exactly_the_catalogs_safe_names() {

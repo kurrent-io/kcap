@@ -50,7 +50,7 @@ public class LocalPermissionBridgePolicyTests {
 
         /// A reviewer token for an unattended Codex reviewer on auto-review, governed by its launch's policy.
         public string RegisterAutoReviewer(PolicySnapshot? snapshot, bool policyUnavailable = false) =>
-            Bridge.RegisterReviewerToken(["kcap-review"],
+            Bridge.RegisterReviewerToken(["kcap-work"],
                 agent: new AttributedAgent("agent-1", snapshot, "auto_review", PolicyUnavailable: policyUnavailable, Unattended: true));
 
         /// Posts a hook payload for one Bash command; the returned task completes when the hook is

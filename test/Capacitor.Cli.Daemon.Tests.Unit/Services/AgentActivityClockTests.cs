@@ -603,7 +603,7 @@ public class LocalPermissionBridgeActivityWiringTests {
 
         try {
             await bridge.StartAsync(CancellationToken.None);
-            var reviewerUrl = bridge.RegisterReviewerToken(["kcap-review"], activityClock: clock);
+            var reviewerUrl = bridge.RegisterReviewerToken(["kcap-work"], activityClock: clock);
 
             using var client  = CreateClient();
             var       payload = new { session_id = "abc", tool_name = "mcp__kcap-review__whatever" };

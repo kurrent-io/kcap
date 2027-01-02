@@ -53,11 +53,13 @@ public static class PluginMcpConfigPatcher {
         if (obj["mcpServers"] is not JsonObject servers) throw new InvalidDataException("mcpServers is not an object");
 
         var changed = false;
-        foreach (var server in KcapMcpServers.All) {
-            if (servers[server.Name] is not JsonObject entry) continue;
-            if (entry["args"] is not JsonArray args || args.Count != server.Args.Length
-             || !args.Select((a, i) => a is JsonValue v && v.TryGetValue<string>(out var s) && s == server.Args[i]).All(static m => m))
-                continue;
+        foreach (var name in KcapMcpRegistrationPlan.Names) {
+            if (servers[name] is not JsonObject entry) continue;
+            if (entry["args"] is not JsonArray given) continue;
+            string[] args = [.. given.Select(a => a is JsonValue v && v.TryGetValue<string>(out var s) ? s : "")];
+            // The plugin an older kcap left beside this one still has the old entries.
+            if (KcapMcpServers.All.FirstOrDefault(s => s.Name == name)?.Args.SequenceEqual(args) is not true
+             && KcapMcpReplacements.OldRegistration(name)?.Args.SequenceEqual(args) is not true) continue;
             if (entry["command"] is not JsonValue c || !c.TryGetValue<string>(out var command) || !IsPatchable(command)) continue;
             if (command == binaryPath) continue;
 

@@ -115,6 +115,28 @@ public class McpToolsetServerTests {
         }
     }
 
+    /// <summary>A reviewer's calls are approved by this table with nobody watching, so it may hold nothing the server it is
+    /// launched with does not list, and a tool it lacks ends the round.</summary>
+    [Test]
+    public async Task A_reviewers_approved_tools_are_exactly_what_its_server_lists() {
+        var launch = McpToolsetOptions.Parse([.. KcapMcpRegistry.Resolve("kcap-work")!.Args.Skip(1)], out _)!;
+        await using var output = await AnswersAsync(await Server().ToolsetsAsync(launch), launch.ReadOnly, Request(1, "tools/list"));
+
+        await Assert.That(Listed(output.To(1))).IsEquivalentTo(KcapMcpRegistry.ReviewFlowUnattendedSafeTools["kcap-work"]);
+    }
+
+    [Test]
+    public async Task A_read_only_servers_instructions_name_no_tool_it_refuses() {
+        await using var output = await AnswersAsync(await ToolsetsAsync(Server(), "kcap-work"), readOnly: true, Request(1, "initialize"));
+
+        var instructions = output.To(1)["result"]!["instructions"]!.GetValue<string>();
+        var refused = Combinations["kcap-work"].SelectMany(t => McpToolsetTools.ByToolset[t])
+            .Where(t => t.Annotations.ReadOnlyHint is not true).Select(t => t.Name).Where(name => instructions.Contains(name, StringComparison.Ordinal));
+
+        await Assert.That(refused).IsEmpty();
+        await Assert.That(instructions).Contains("list_repo_plans");
+    }
+
     [Test]
     public async Task All_toolsets_fit_in_one_process() {
         var toolsets = await Server().ToolsetsAsync(Options([.. KcapMcpToolsets.Names]));
@@ -133,6 +155,32 @@ public class McpToolsetServerTests {
         await Assert.That(IsError(output.To(1))).IsTrue();
         await Assert.That(Text(output.To(1))).IsEqualTo("`start_work` is not available: this server is read-only.");
         await Assert.That(_paths).IsEmpty();
+    }
+
+    /// <summary>An agent whose notes or rules still say the old name is told the new one, and the call does not run.</summary>
+    [Test]
+    [MethodDataSource(nameof(RenamedTools))]
+    public async Task A_call_to_a_renamed_tool_is_told_the_new_name(string old, string current) {
+        var toolset = McpToolsetTools.ByToolset.Single(t => t.Value.Any(tool => tool.Name == current)).Key;
+
+        foreach (var (served, readOnly) in ((string[], bool)[])[([.. KcapMcpToolsets.Names], false), ([toolset], false), ([toolset], true)]) {
+            await using var output = await AnswersAsync(await Server().ToolsetsAsync(Options(served)), readOnly, Call(1, old), Request(2, "tools/list"));
+
+            await Assert.That(Text(output.To(1))).IsEqualTo($"`{old}` is now `{current}`.");
+            await Assert.That(IsError(output.To(1))).IsTrue();
+            await Assert.That(Listed(output.To(2))).DoesNotContain(old);
+        }
+        await Assert.That(_paths).IsEmpty();
+    }
+
+    public static IEnumerable<Func<(string, string)>> RenamedTools() =>
+        KcapMcpReplacements.RenamedTools.Select(r => (Func<(string, string)>)(() => (r.Key, r.Value)));
+
+    [Test]
+    public async Task A_renamed_tool_of_a_toolset_the_server_has_not_is_unknown() {
+        await using var output = await AnswersAsync(await ToolsetsAsync(Server(), "kcap-knowledge"), readOnly: false, Call(1, "what_else"));
+
+        await Assert.That(Text(output.To(1))).IsEqualTo("Error: Unknown tool: what_else");
     }
 
     [Test]
@@ -165,7 +213,7 @@ public class McpToolsetServerTests {
 
         await Assert.That(counted.Count).IsEqualTo(KcapMcpToolsets.Names.Count);
         foreach (var (server, tools) in counted)
-            await Assert.That(tools).IsEquivalentTo(McpServerTools.ByServer[server]).Because(server);
+            await Assert.That(tools.Except(McpServerTools.ByServer[server])).IsEmpty().Because(server);
     }
 
     void PendingInKiro(Guid session, string server, string tool) {

@@ -11,22 +11,28 @@ public static class GrokConfigToml {
     const string ServersKey = "mcp_servers";
     const string OwnerKey = "KCAP_GROK_MCP_REGISTRATION";
 
-    static readonly IReadOnlyList<KcapMcpServer> Servers = KcapMcpServers.ForHarness("grok");
+    const string Vendor = "grok";
+
+    static readonly IReadOnlyList<KcapMcpServer> Servers = KcapMcpServers.ForHarness(Vendor);
 
     public static TomlConfigFile.Outcome RegisterKcapMcpServers(GrokPaths paths, Func<string?>? resolveBinaryPath = null) {
         var command = KcapBinaryCommand.Resolve(resolveBinaryPath);
+        // First, so that a server kcap itself turned off does not read as turned off by the user.
+        var restored = GrokKcapMcp.Restore(paths);
         var result = TomlConfigFile.Edit(paths.ConfigToml, root => {
             if (root.TryGetValue(ServersKey, out var value) && value is not TomlTable)
                 throw new FormatException("Expected a Grok MCP server table.");
 
             var servers = TomlConfigFile.GetOrAddTable(root, ServersKey);
+            var plan = KcapMcpRegistrationPlan.For(Servers, [
+                .. KcapMcpRegistrationPlan.Names.Where(servers.ContainsKey).Select(name => Entry(name, servers[name], IsDisabled(root, name)))]);
             var changed = false;
-            foreach (var server in Servers) {
+            foreach (var name in plan.Removed) changed |= servers.Remove(name);
+
+            foreach (var server in plan.Servers) {
                 var timeout = TimeoutSeconds(server);
                 var marker = Fingerprint(command, server.Args, timeout);
-                if (servers.TryGetValue(server.Name, out var existing)
-                    && (OwnedMarker(existing, server) is not { } owned || owned == marker))
-                    continue;
+                if (servers.TryGetValue(server.Name, out var existing) && OwnedMarker(existing, server.Name) == marker) continue;
 
                 var entry = new TomlTable {
                     ["command"] = command,
@@ -37,29 +43,46 @@ public static class GrokConfigToml {
                 servers[server.Name] = entry;
                 changed = true;
             }
+
             return changed;
         });
-        if (result == TomlConfigFile.Outcome.Failed) return result;
 
-        var restored = GrokKcapMcp.Restore(paths);
-        return restored == TomlConfigFile.Outcome.Unchanged ? result : restored;
+        return result == TomlConfigFile.Outcome.Failed || restored == TomlConfigFile.Outcome.Unchanged ? result : restored;
     }
+
+    /// <summary>Grok turns a server off in a list beside the entries. Off, one of the old servers counts as changed by the user,
+    /// or its tools would be back on the server that replaces it.</summary>
+    static KcapMcpEntry Entry(string name, object value, bool disabled) {
+        var args  = value is TomlTable table ? TomlConfigFile.Strings(table, "args") : [];
+        var owned = OwnedMarker(value, name) is not null && !(disabled && KcapMcpReplacements.OldToolset(name, args) is not null);
+
+        return new(name, args, owned ? KcapMcpEntry.Writer.Kcap : KcapMcpEntry.Writer.User);
+    }
+
+    static bool IsDisabled(TomlTable root, string name) =>
+        root.TryGetValue("disabled_mcp_servers", out var names) && names is TomlArray disabled && disabled.Contains(name);
 
     public static bool OwnsAnything(GrokPaths paths) =>
         TomlConfigFile.Read(paths.ConfigToml) is { } root
         && root.TryGetValue(ServersKey, out var value) && value is TomlTable servers
-        && Servers.Any(server => servers.TryGetValue(server.Name, out var entry) && OwnedMarker(entry, server) is not null);
+        && KcapMcpRegistrationPlan.Names.Any(name => servers.TryGetValue(name, out var entry) && OwnedMarker(entry, name) is not null);
 
+    /// <summary>Whether Grok runs every toolset, whichever of kcap's servers each is on.</summary>
     public static bool HasEnabledKcapMcpServers(GrokPaths paths) {
-        if (TomlConfigFile.Read(paths.ConfigToml) is not { } root
-            || !root.TryGetValue(ServersKey, out var value) || value is not TomlTable servers) return false;
+        var running = ReadKcapServers(paths).Where(s => s.Enabled && KcapBinaryCommand.IsKcap(s.Command))
+            .SelectMany(s => KcapMcpServers.ToolsetsIn([.. s.CommandLine.Skip(1)])).ToHashSet();
 
-        var disabled = root.TryGetValue("disabled_mcp_servers", out var names) ? names as TomlArray : null;
-        return Servers.All(server => disabled?.Contains(server.Name) != true
-            && servers.TryGetValue(server.Name, out var entry) && entry is TomlTable table
-            && (!table.TryGetValue("enabled", out var enabled) || enabled is true)
-            && table.TryGetValue("command", out var command) && command is string exe && KcapBinaryCommand.IsKcap(exe)
-            && table.TryGetValue("args", out var args) && args is TomlArray array && array.SequenceEqual(server.Args));
+        return KcapMcpToolsets.Names.All(running.Contains);
+    }
+
+    public static IReadOnlyList<ConfiguredKcapServer> ReadKcapServers(GrokPaths paths) {
+        if (TomlConfigFile.Read(paths.ConfigToml) is not { } root || !root.TryGetValue(ServersKey, out var value) || value is not TomlTable servers) return [];
+
+        return [.. KcapMcpRegistrationPlan.Names
+            .Where(servers.ContainsKey).Select(name => (Name: name, Entry: servers[name] as TomlTable))
+            .Where(s => s.Entry?.TryGetValue("command", out var command) is true && command is string)
+            .Select(s => new ConfiguredKcapServer(s.Name, [(string)s.Entry!["command"], .. TomlConfigFile.Strings(s.Entry, "args")],
+                !IsDisabled(root, s.Name) && !(s.Entry.TryGetValue("enabled", out var enabled) && enabled is not true)))];
     }
 
     public static TomlConfigFile.Outcome UnregisterKcapMcpServers(GrokPaths paths) {
@@ -68,16 +91,16 @@ public static class GrokConfigToml {
         return TomlConfigFile.Edit(paths.ConfigToml, root => {
             if (!root.TryGetValue(ServersKey, out var value) || value is not TomlTable servers) return false;
             var changed = false;
-            foreach (var server in Servers) {
-                if (servers.TryGetValue(server.Name, out var entry) && OwnedMarker(entry, server) is not null)
-                    changed |= servers.Remove(server.Name);
+            foreach (var name in KcapMcpRegistrationPlan.Names) {
+                if (servers.TryGetValue(name, out var entry) && OwnedMarker(entry, name) is not null)
+                    changed |= servers.Remove(name);
             }
             if (changed && servers.Count == 0) root.Remove(ServersKey);
             return changed;
         });
     }
 
-    static string? OwnedMarker(object? value, KcapMcpServer server) {
+    static string? OwnedMarker(object? value, string name) {
         if (value is not TomlTable table
             || !table.TryGetValue("env", out var environment) || environment is not TomlTable { Count: 1 } env
             || !env.TryGetValue(OwnerKey, out var owner) || owner is not string marker
@@ -90,7 +113,9 @@ public static class GrokConfigToml {
         var seconds = (long?)timeout;
         if (marker == Fingerprint(exe, array.Cast<string>(), seconds)) return marker;
 
-        return marker == "1" && seconds == TimeoutSeconds(server) && array.SequenceEqual(server.Args) ? marker : null;
+        // A kcap that marked its entries "1" had only the old servers.
+        return marker == "1" && KcapMcpReplacements.OldRegistration(name, Vendor) is { } old
+            && seconds == TimeoutSeconds(old) && array.SequenceEqual(old.Args) ? marker : null;
     }
 
     static long? TimeoutSeconds(KcapMcpServer server) =>

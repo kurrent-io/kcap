@@ -387,15 +387,15 @@ public class FlowsDriverSchemaConformanceTests {
 
         await Assert.That(p.Command).IsEqualTo(InjectedBinaryPath)
             .Because($"{p.Harness} must launch the same executable as every other driver");
-        // Every driver reaches the SAME `mcp flows` subcommand (hence the same tool schema). The six
+        // Every driver reaches the SAME `mcp --toolsets flows` command (hence the same tool schema). The six
         // JSON harnesses additionally stamp `--driver <their own vendor>`, the only per-process signal
         // of who is driving; Codex installs unstamped and infers its vendor from env. The stamp does
-        // not change the subcommand or the schema — it must be the harness's OWN vendor, never another.
-        // ORDERED: argv order is semantic. An unordered comparison passes ["flows","mcp"], which
+        // not change the command or the schema — it must be the harness's OWN vendor, never another.
+        // ORDERED: argv order is semantic. An unordered comparison passes ["flows","--toolsets","mcp"], which
         // launches nothing.
         var expectedArgs = arm.BareInstall
-            ? new[] { "mcp", "flows" }
-            : new[] { "mcp", "flows", "--driver", arm.Flag.TrimStart('-') };
+            ? new[] { "mcp", "--toolsets", "flows" }
+            : new[] { "mcp", "--toolsets", "flows", "--driver", arm.Flag.TrimStart('-') };
         await Assert.That(p.Args).IsEquivalentTo(expectedArgs, CollectionOrdering.Matching)
             .Because($"{p.Harness} must reach the same subcommand and stamp its own driver vendor");
     }
@@ -422,7 +422,7 @@ public class FlowsDriverSchemaConformanceTests {
         var p = Json(harness, "mcpServers")(Path.Combine(RepoKcapDir(), file));
 
         await Assert.That(p.Command).IsEqualTo(KcapMcpServers.Command);
-        await Assert.That(p.Args).IsEquivalentTo(new[] { "mcp", "flows" }, CollectionOrdering.Matching);
+        await Assert.That(p.Args).IsEquivalentTo(new[] { "mcp", "--toolsets", "flows" }, CollectionOrdering.Matching);
     }
 
     // Pi is the outlier worth its own assertion: it does not write an MCP config at all. It emits a
@@ -466,7 +466,7 @@ public class FlowsDriverSchemaConformanceTests {
             .Because($"{projection.Harness} would silently lose the ability to start a flow");
         // Each JSON projection stamps its OWN vendor — the harness string is the driver vendor.
         await Assert.That(flows!.Args)
-            .IsEquivalentTo(new[] { "mcp", "flows", "--driver", projection.Harness }, CollectionOrdering.Matching);
+            .IsEquivalentTo(new[] { "mcp", "--toolsets", "flows", "--driver", projection.Harness }, CollectionOrdering.Matching);
         // Flows launches a PAID hosted reviewer, so it must never be auto-approved on registration.
         await Assert.That(flows.AutoApprove).IsFalse();
     }
@@ -621,42 +621,26 @@ public class FlowsDriverSchemaConformanceTests {
 
     // ── drift tripwires ───────────────────────────────────────────────────────────────────────
 
-    // Two independent copies of the kcap server list exist: KcapMcpServers.All (what gets registered
-    // with harnesses) and KcapMcpRegistry (what a flow definition's mcp: allowlist resolves against,
-    // and the recursion guard's authority). Nothing keeps them in sync. A server added to one and not
-    // the other is either unregistered-but-allowlistable or registered-but-unresolvable, and both
-    // fail far from the edit.
     [Test]
-    public async Task The_two_server_lists_agree_on_flows_arguments() {
+    public async Task A_flow_cannot_get_the_flows_server_past_the_guard() {
         var canonical = KcapMcpServers.All.Single(s => s.Name == "kcap-flows");
         var registry  = KcapMcpRegistry.Resolve("kcap-flows");
 
         await Assert.That(registry).IsNotNull();
-        // ORDERED -- ["flows","mcp"] is not the same command as ["mcp","flows"].
+        // ORDERED -- ["--toolsets","mcp","flows"] is not the same command.
         await Assert.That(registry!.Args).IsEquivalentTo(canonical.Args, CollectionOrdering.Matching);
-        // And the recursion guard still knows flows starts flows — a hosted reviewer must never
-        // receive it.
         await Assert.That(registry.StartsFlows).IsTrue();
     }
 
-    // BOTH directions. Canonical-only leaves a server registered with every harness but unresolvable
-    // as an allowlist entry; registry-only leaves one allowlistable but never registered anywhere.
-    // Checking one direction catches half the drift and reads like it catches all of it.
+    /// <summary>A name an allowlist can hold gives no tool outside its server's own, and the names together reach them all,
+    /// so none is registered with the harnesses and unresolvable for a flow.</summary>
     [Test]
-    public async Task The_two_server_lists_contain_exactly_the_same_servers() {
-        var canonical = KcapMcpServers.All.Select(s => s.Name).ToArray();
-        var registry  = KcapMcpRegistry.AllIds.ToArray();
+    public async Task Allowlist_names_cover_each_servers_toolsets_and_no_more() {
+        foreach (var server in KcapMcpServers.All) {
+            var launches = KcapMcpRegistry.AllNames.Select(name => KcapMcpRegistry.Resolve(name)!).Where(d => d.Id == server.Name).ToArray();
 
-        await Assert.That(registry).IsEquivalentTo(canonical);
-    }
-
-    [Test]
-    public async Task Every_server_agrees_on_its_arguments_across_both_lists() {
-        foreach (var s in KcapMcpServers.All) {
-            var d = KcapMcpRegistry.Resolve(s.Name);
-            await Assert.That(d).IsNotNull().Because($"{s.Name} is unresolvable as an allowlist entry");
-            await Assert.That(d!.Args).IsEquivalentTo(s.Args, CollectionOrdering.Matching)
-                .Because($"{s.Name} launches different arguments depending on which list you read");
+            await Assert.That(launches.SelectMany(d => McpToolsetOptions.Parse([.. d.Args.Skip(1)], out _)!.Toolsets).Distinct())
+                .IsEquivalentTo(server.Toolsets).Because(server.Name);
         }
     }
 

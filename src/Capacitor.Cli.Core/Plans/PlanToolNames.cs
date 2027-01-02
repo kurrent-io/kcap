@@ -1,6 +1,6 @@
 namespace Capacitor.Cli.Core.Plans;
 
-/// The `kcap-plans` MCP tools, by the names the server registers them under.
+/// The plan MCP tools, by the names the server registers them under.
 public static class PlanToolNames {
     public const string DeclareDocument = "declare_plan_document";
     public const string SetTasks        = "set_plan_tasks";

@@ -47,9 +47,9 @@ public class PluginMcpConfigPatcherTests {
     public async Task Customized_entries_and_foreign_servers_are_kept() {
         var cfg = new JsonObject {
             ["mcpServers"] = new JsonObject {
-                ["kcap-review"]   = new JsonObject { ["command"] = "/old/bin/kcap.exe", ["args"] = new JsonArray("mcp", "review") },
-                ["kcap-sessions"] = new JsonObject { ["command"] = "npx", ["args"] = new JsonArray("mcp", "sessions") },
-                ["kcap-memory"]   = new JsonObject { ["command"] = "kcap", ["args"] = new JsonArray("mcp", "memory", "--x") },
+                ["kcap-work"]      = new JsonObject { ["command"] = "/old/bin/kcap.exe", ["args"] = new JsonArray("mcp", "--toolsets", "workitems,plans,sessions,review,handoff,analytics") },
+                ["kcap-sharing"]   = new JsonObject { ["command"] = "npx", ["args"] = new JsonArray("mcp", "--toolsets", "pages,sharing,pass") },
+                ["kcap-knowledge"] = new JsonObject { ["command"] = "kcap", ["args"] = new JsonArray("mcp", "--toolsets", "memory,knowledge", "--x") },
                 ["other"]         = new JsonObject { ["command"] = "kcap", ["args"] = new JsonArray("mcp", "review") },
             },
         };
@@ -58,10 +58,23 @@ public class PluginMcpConfigPatcherTests {
 
         await Assert.That(changed).IsTrue();
         var servers = cfg["mcpServers"]!;
-        await Assert.That(servers["kcap-review"]!["command"]!.GetValue<string>()).IsEqualTo(Binary);
-        await Assert.That(servers["kcap-sessions"]!["command"]!.GetValue<string>()).IsEqualTo("npx");
-        await Assert.That(servers["kcap-memory"]!["command"]!.GetValue<string>()).IsEqualTo("kcap");
+        await Assert.That(servers["kcap-work"]!["command"]!.GetValue<string>()).IsEqualTo(Binary);
+        await Assert.That(servers["kcap-sharing"]!["command"]!.GetValue<string>()).IsEqualTo("npx");
+        await Assert.That(servers["kcap-knowledge"]!["command"]!.GetValue<string>()).IsEqualTo("kcap");
         await Assert.That(servers["other"]!["command"]!.GetValue<string>()).IsEqualTo("kcap");
+    }
+
+    /// <summary>An older plugin beside a newer kcap still holds an entry for each toolset.</summary>
+    [Test]
+    public async Task The_old_entries_are_pointed_at_the_binary_too() {
+        string[] old = [.. KcapMcpToolsets.Names.Select(t => $"kcap-{t}"), "kcap-artefacts"];
+        var servers  = new JsonObject();
+        foreach (var name in old)
+            servers[name] = new JsonObject { ["command"] = "/gone/bin/kcap", ["args"] = new JsonArray([.. KcapMcpReplacements.OldRegistration(name)!.Args.Select(a => (JsonNode)a)]) };
+
+        await Assert.That(PluginMcpConfigPatcher.PatchServers(new JsonObject { ["mcpServers"] = servers }, Binary)).IsTrue();
+
+        await Assert.That(servers.Where(s => (string?)s.Value!["command"] == Binary).Select(s => s.Key)).IsEquivalentTo(old);
     }
 
     [Test]

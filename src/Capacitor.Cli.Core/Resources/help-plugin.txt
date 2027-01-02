@@ -313,8 +313,8 @@ Notes:
   hooks, only an in-process extension API. The live-ingest extension
   (~/.pi/agent/extensions/kcap.ts) shells out to `kcap hook --pi` on session
   start/end. Because Pi also ships no built-in MCP, a second MCP-bridge extension
-  (~/.pi/agent/extensions/kcap-mcp.ts, see --skip-pi-mcp) spawns the `kcap mcp
-  <name>` servers as subprocesses and registers their tools as native Pi tools
+  (~/.pi/agent/extensions/kcap-mcp.ts, see --skip-pi-mcp) spawns the kcap MCP
+  servers as subprocesses and registers their tools as native Pi tools
   (kcap_<server>_<tool>), and a kcap-owned steering block is written to
   ~/.pi/agent/AGENTS.md (see --skip-pi-instructions). All are non-destructive and
   idempotent; kcap must be on PATH. Pi loads extensions at startup, so restart

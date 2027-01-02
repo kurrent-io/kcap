@@ -28,10 +28,10 @@ public class PiReviewerToolSurfaceTests {
 
     [Test]
     public async Task Allowlisted_server_tools_are_prefixed_and_sorted() {
-        var names = PiReviewerToolSurface.For([ResultChannel, Server("kcap-review")])
-            .Where(t => t.ServerName == "kcap-review").Select(t => t.PiName).ToArray();
+        var names = PiReviewerToolSurface.For([ResultChannel, Server("kcap-work")])
+            .Where(t => t.ServerName == "kcap-work").Select(t => t.PiName).ToArray();
 
-        await Assert.That(names).Contains("kcap_review_get_pr_summary");
+        await Assert.That(names).Contains("kcap_work_get_pr_summary");
         await Assert.That(names).IsEquivalentTo(names.OrderBy(n => n, StringComparer.Ordinal),
             TUnit.Assertions.Enums.CollectionOrdering.Matching);
     }
@@ -56,15 +56,15 @@ public class PiReviewerToolSurfaceTests {
 
     [Test]
     public async Task A_launch_without_the_result_channel_throws() {
-        await Assert.That(() => PiReviewerToolSurface.For([Server("kcap-review")]))
+        await Assert.That(() => PiReviewerToolSurface.For([Server("kcap-work")]))
             .Throws<InvalidOperationException>()
             .WithMessageContaining("pi_reviewer_launch_context_incomplete");
     }
 
     [Test]
     public async Task Result_channel_ordering_does_not_depend_on_input_position() {
-        var reordered = PiReviewerToolSurface.For([Server("kcap-review"), ResultChannel]);
-        var canonical  = PiReviewerToolSurface.For([ResultChannel, Server("kcap-review")]);
+        var reordered = PiReviewerToolSurface.For([Server("kcap-work"), ResultChannel]);
+        var canonical  = PiReviewerToolSurface.For([ResultChannel, Server("kcap-work")]);
 
         await Assert.That(reordered.Select(t => t.PiName)).IsEquivalentTo(
             canonical.Select(t => t.PiName), TUnit.Assertions.Enums.CollectionOrdering.Matching);
@@ -72,7 +72,7 @@ public class PiReviewerToolSurfaceTests {
 
     [Test]
     public async Task No_tool_is_or_shadows_a_Pi_built_in() {
-        var names = PiReviewerToolSurface.For([ResultChannel, Server("kcap-review"), Server("kcap-sessions")])
+        var names = PiReviewerToolSurface.For([ResultChannel, Server("kcap-work")])
             .Select(t => t.PiName).ToArray();
 
         await Assert.That(names.Intersect(PiReviewerToolSurface.PiBuiltInNames)).IsEmpty();

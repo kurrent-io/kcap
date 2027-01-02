@@ -28,6 +28,8 @@ public class HandoffPromptTests {
         await Assert.That(prompt).StartsWith("This session continues an earlier session, which has ended;");
         await Assert.That(prompt.IndexOf("get_session_transcript", StringComparison.Ordinal))
             .IsLessThan(prompt.IndexOf("<previous-session-data>", StringComparison.Ordinal));
+        // The agent's server for these tools can have an old name or today's.
+        await Assert.That(prompt).DoesNotContain("kcap-");
         await Assert.That(prompt).EndsWith("Continue where the previous session left off.");
     }
 

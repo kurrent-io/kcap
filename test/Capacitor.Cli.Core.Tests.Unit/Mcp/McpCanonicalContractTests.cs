@@ -61,40 +61,22 @@ public class McpCanonicalContractTests {
         }
     }
 
+    /// <summary>Installing the plugin points an entry at the kcap binary only while its args are the canonical ones.</summary>
     [Test]
-    public async Task Codex_subset_keeps_flows_and_memory() {
-        var names = KcapMcpServers.ForCodex.Select(s => s.Name).ToArray();
-        await Assert.That(names).Contains("kcap-flows");
-        await Assert.That(names).Contains("kcap-memory");
+    [Arguments(".mcp.json")]
+    [Arguments(".codex-mcp.json")]
+    [Arguments(".cursor-mcp.json")]
+    public async Task Every_bundled_entry_starts_its_server_with_the_canonical_args(string file) {
+        var servers = (JsonObject)JsonNode.Parse(File.ReadAllText(Path.Combine(RepoTree.KcapDir(), file)))!["mcpServers"]!;
+
+        foreach (var server in KcapMcpServers.All)
+            await Assert.That(string.Join(' ', servers[server.Name]!["args"]!.AsArray().Select(a => (string)a!)))
+                .IsEqualTo(string.Join(' ', server.Args)).Because(server.Name);
     }
 
     [Test]
-    public async Task Codex_subset_includes_workitems() {
-        // kcap-workitems is now registered for Codex (and every harness).
-        var names = KcapMcpServers.ForCodex.Select(s => s.Name).ToArray();
-        await Assert.That(names).Contains("kcap-workitems");
-    }
-
-    [Test]
-    public async Task Codex_subset_includes_analytics() {
-        var names = KcapMcpServers.ForCodex.Select(s => s.Name).ToArray();
-        await Assert.That(names).Contains("kcap-analytics");
-    }
-
-    [Test]
-    public async Task Cursor_subset_includes_workitems_flows_and_memory() {
-        // kcap-workitems now rides the same writer path as every other non-Claude harness.
-        var names = KcapMcpServers.ForCursor.Select(s => s.Name).ToArray();
-        await Assert.That(names).Contains("kcap-workitems");
-        await Assert.That(names).Contains("kcap-flows");
-        await Assert.That(names).Contains("kcap-memory");
-    }
-
-    [Test]
-    public async Task Cursor_subset_includes_analytics() {
-        // kcap-analytics resolves repo context from the process CWD, so it rides the same
-        // writer path as kcap-sessions and is registered for every non-Claude JSON harness.
-        var names = KcapMcpServers.ForCursor.Select(s => s.Name).ToArray();
-        await Assert.That(names).Contains("kcap-analytics");
+    public async Task Codex_and_cursor_get_every_toolset() {
+        foreach (var servers in new[] { KcapMcpServers.ForCodex, KcapMcpServers.ForCursor })
+            await Assert.That(servers.SelectMany(s => s.Toolsets)).IsEquivalentTo(KcapMcpToolsets.Names);
     }
 }

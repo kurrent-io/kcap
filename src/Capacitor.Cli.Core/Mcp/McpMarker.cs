@@ -49,7 +49,11 @@ public sealed class McpMarker(string harness, UserHome home, Func<string, string
         if (fingerprint is not null)
             return string.Equals(McpFingerprint.Compute(obj), fingerprint, StringComparison.Ordinal);
 
-        // v1 marker (no fingerprint recorded): legacy command == "kcap" check.
+        // v1 marker (no fingerprint recorded): legacy command == "kcap" check, over an entry of only the fields a kcap
+        // with v1 markers wrote. Another one, or a server turned off, is the user's change.
+        if (obj.Any(e => e.Key is not ("command" or "args" or "type" or "cwd" or "enabled"))) return false;
+        if (obj["enabled"] is { } enabled && !(enabled is JsonValue e && e.TryGetValue<bool>(out var on) && on)) return false;
+
         var cmd = obj["command"];
         return cmd is JsonValue v && v.TryGetValue(out string? s) && s == KcapMcpServers.Command
             || cmd is JsonArray { Count: > 0 } a && a[0] is JsonValue fv && fv.TryGetValue(out string? fs) && fs == KcapMcpServers.Command;

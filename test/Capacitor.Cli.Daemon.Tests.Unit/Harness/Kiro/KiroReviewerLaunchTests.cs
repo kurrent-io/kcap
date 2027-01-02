@@ -75,17 +75,17 @@ public class KiroReviewerLaunchTests {
         var psi   = Psi(isReviewFlow: true, EnabledConfig(Daemons.Store), mcpAllowlist: ["kcap-review"]);
         var value = TrustValue(psi);
 
-        // Assert the exact @server/tool PAIRS. Checking "kcap-review" and "/{tool}" separately would
+        // Assert the exact @server/tool PAIRS. Checking "kcap-work" and "/{tool}" separately would
         // pass a mutation that emitted the server name once and namespaced every tool under the WRONG
         // server — the two substrings would both be present and the reviewer still could not call it.
         var entries = value.Split(',');
         var reviewWire = entries
-            .Where(e => e.StartsWith('@') && e.Contains("kcap-review", StringComparison.Ordinal))
+            .Where(e => e.StartsWith('@') && e.Contains("kcap-work", StringComparison.Ordinal))
             .Select(e => e[1..e.IndexOf('/', StringComparison.Ordinal)])
             .Distinct()
             .Single();
 
-        foreach (var tool in KcapMcpRegistry.ReviewFlowUnattendedSafeTools["kcap-review"])
+        foreach (var tool in KcapMcpRegistry.ReviewFlowUnattendedSafeTools["kcap-work"])
             await Assert.That(entries).Contains($"@{reviewWire}/{tool}");
 
         // And the result channel is still there alongside it — widening the gate must not move it.

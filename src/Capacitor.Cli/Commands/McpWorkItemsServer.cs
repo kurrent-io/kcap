@@ -45,7 +45,7 @@ sealed class McpWorkItemsServer(ConfigRoot config, ProfileContext profiles, Toke
     internal const string ServerInstructions = NextWorkEmitter.CompletionInstruction + " " + WorkLoopInstructions + WorkInstructions;
 
     const string WorkLoopInstructions =
-        "Work loop: find it with list_session_work (this session's) or list_work (an item and its parts, with " +
+        "kcap work items: find one with list_session_work (this session's) or list_work (an item and its parts, with " +
         "statuses); start_work puts this session on it and answers the job, what to read first and " +
         "what it waits on; do it; publish_work hands in its PRs and issues and what is left unfinished; fix what a " +
         "rejection names. leave_work undoes a wrong start_work. Only when the user asks: create_work_item (then start_work), " +
@@ -968,7 +968,7 @@ sealed class McpWorkItemsServer(ConfigRoot config, ProfileContext profiles, Toke
             "Start work: put the session on a work item or part, and answer its status, its job (title and goal), what to "
           + "read first (Pages and issues, each with an id, name and url), the parts it waits on and your open loose ends "
           + "under it. A blocked item still starts, and its status says so. Refused when a person put the session on "
-          + "other work, naming it. Read a Page with the kcap-pages tool get_page and its id.",
+          + "other work, naming it. Read a Page with get_page and its id.",
             new("object", new() {
                 ["work_item_id"] = new("string", "The work item or part to start on."),
                 ["session_id"]   = new("string", "The session to put on it. Defaults to the session this server runs in.")

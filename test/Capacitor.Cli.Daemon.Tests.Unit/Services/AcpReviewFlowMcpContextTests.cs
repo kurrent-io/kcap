@@ -1,3 +1,4 @@
+using Capacitor.Cli.Core;
 using Capacitor.Cli.Daemon.Services;
 
 namespace Capacitor.Cli.Daemon.Tests.Unit.Services;
@@ -136,6 +137,21 @@ public class AcpReviewFlowMcpContextTests {
                     "http://127.0.0.1:1234/0123456789abcdef0123456789abcdef"
             }, []));
         await Assert.That(ex.Message).Contains("missing capability URL");
+    }
+
+    /// <summary>Every unattended reviewer's servers come from here, and its tools run without a prompt.</summary>
+    [Test]
+    [Arguments("kcap-review", "kcap-sessions")]
+    [Arguments("kcap-workitems", "kcap-plans")]
+    [Arguments("kcap-handoff", "kcap-analytics")]
+    [Arguments("kcap-work", "kcap-review")]
+    public async Task Names_of_the_work_server_give_one_that_only_reads(string first, string second) {
+        await Assert.That(KcapMcpRegistry.TryResolveReviewFlowAllowlist([first, second], out var servers, out _)).IsTrue();
+
+        var work = AcpReviewFlowMcp.Build(Context(), servers).Single(s => s.Name != "kcap-flow-result");
+
+        await Assert.That(work.Name).IsEqualTo("kcap-work");
+        await Assert.That(work.Args).IsEquivalentTo(["mcp", "--toolsets", "workitems,plans,sessions,review,handoff,analytics", "--read-only"]);
     }
 
     static RuntimeStartContext Context() => new(

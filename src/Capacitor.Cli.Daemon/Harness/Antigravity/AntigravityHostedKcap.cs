@@ -13,7 +13,7 @@ internal static class AntigravityHostedKcap {
     internal static IReadOnlyList<AcpMcpServerSpec> McpServers(RuntimeStartContext ctx) =>
         string.IsNullOrWhiteSpace(ctx.CapacitorPath)
             ? ctx.McpServers ?? []
-            : AcpPrReviewMcp.AddTo([.. AcpInteractiveKcapMcp.Build(ctx, HarnessId.Antigravity.VendorId), .. ctx.McpServers ?? []],
+            : AcpPrReviewMcp.AddTo([.. AcpInteractiveKcapMcp.Build(ctx, HarnessId.Antigravity.VendorId, old: []), .. ctx.McpServers ?? []],
                 ctx, ctx.LaunchIdentity ?? LaunchIdentity.ForLaunch(aliasResultChannel: false));
 
     /// <summary>

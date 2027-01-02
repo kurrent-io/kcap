@@ -1,7 +1,7 @@
 kcap mcp — MCP server commands
 
-Usage: kcap mcp <subcommand>
-       kcap mcp --toolsets <names> [options]
+Usage: kcap mcp --toolsets <names> [options]
+       kcap mcp <subcommand>
 
 One server for several toolsets:
   --toolsets <names>      Serve these from one process, separated by commas:
@@ -18,6 +18,12 @@ One server for several toolsets:
   than 4,096 characters, which a large combination can exceed.
 
 Subcommands:
+  Each of these but judge serves one toolset by itself, as --toolsets with its
+  name does. An agent config written by an older kcap starts them, and they
+  keep working; `kcap refresh` moves the entries kcap wrote to the four servers
+  listed under INSTALL. An entry you changed stays, and the new server goes
+  without its toolset until you delete the entry and run `kcap refresh` again.
+
   review                  Start the MCP review server (stdio) — implementation
                           context for PR review.
   judge                   Start the MCP judge server (stdio) — bind to a session
@@ -51,12 +57,12 @@ Options for review:
   --pr <number>           PR number (session default)
 
 Per-tool PR override: each PR-scoped tool (`get_pr_summary`,
-`list_pr_files`, `get_file_context`, `search_context`, `list_sessions`)
-accepts an optional `pr` argument (`"owner/repo#123"` or a GitHub/GitLab
-URL), so a single MCP server can answer about any PR from any branch.
+`list_pr_files`, `get_pr_file_context`, `search_pr_context`,
+`list_pr_sessions`) accepts an optional `pr` argument (`"owner/repo#123"` or a
+GitHub/GitLab URL), so a single MCP server can answer about any PR from any branch.
 
 Resolution order per tool call: tool `pr` arg → startup `--owner/--repo/--pr`
-→ git auto-detect from current branch. `get_transcript` keys off
+→ git auto-detect from current branch. `get_pr_transcript` keys off
 `session_id` and doesn't need `pr`.
 
 Options for judge:
@@ -167,20 +173,6 @@ mcp memory:
   logs saves `form: "log"` as an ordinary memory, and the entry tools say it
   does not support logs.
 
-  `kcap setup` auto-registers `kcap-memory` for both Claude Code (plugin
-  `.mcp.json`) and Codex CLI (`~/.codex/config.toml`), same as sessions/review,
-  so no manual step is needed. To add it by hand instead:
-
-    Claude Code:
-      claude mcp add kcap-memory -- kcap mcp memory
-
-    Codex (CLI or desktop app) — add to ~/.codex/config.toml:
-      [mcp_servers.kcap-memory]
-      command = "kcap"
-      args    = ["mcp", "memory"]
-      # desktop app launches with no shell PATH, so command
-      # needs an absolute path (e.g. /opt/homebrew/bin/kcap)
-
 mcp workitems:
   Exposes twenty-one tools for agents to work through an SDLC work item and
   its parts, to record the loose ends a session leaves unfinished and claim
@@ -264,9 +256,6 @@ mcp workitems:
       cancel_work_item_eval    Cancel your own still-queued run
                                 (work_item_id, run_id).
 
-  Registered for every supported harness by `kcap setup` / `kcap plugin
-  install` (Claude Code reads it from the plugin's `.mcp.json`).
-
 mcp plans:
   Exposes four tools for agents to keep kcap's record of the plan a
   session executes — the document it works from, its ordered task list and
@@ -292,8 +281,7 @@ mcp plans:
                                 status and source, progress.
 
   Without plan_id each tool acts on the session's current plan; session_id
-  defaults to the session the server runs in. Registered for every supported
-  harness by `kcap setup` / `kcap plugin install`, like `kcap-workitems`.
+  defaults to the session the server runs in.
 
 mcp analytics:
   Exposes two read-only tools — get_analytics_schema, query_analytics — for
@@ -303,21 +291,6 @@ mcp analytics:
   server's rejection reasons. Queries default to the current repo; pass
   scope 'global' for org-wide. Requires `kcap login` and a kcap-server with
   the /api/analytics endpoints.
-
-  `kcap setup` auto-registers `kcap-analytics` for every supported harness
-  (Claude Code, Codex, Cursor, Copilot, Gemini, OpenCode, Antigravity, Kiro),
-  same as `kcap-sessions` — it resolves its repo scope from cwd, not a
-  harness-passed arg. To add it by hand instead:
-
-    Claude Code:
-      claude mcp add kcap-analytics -- kcap mcp analytics
-
-    Codex (CLI or desktop app) — add to ~/.codex/config.toml:
-      [mcp_servers.kcap-analytics]
-      command = "kcap"
-      args    = ["mcp", "analytics"]
-      # desktop app launches with no shell PATH, so command
-      # needs an absolute path (e.g. /opt/homebrew/bin/kcap)
 
 mcp pages:
   Exposes eight tools for an agent to publish a self-contained HTML page (a plan,
@@ -350,7 +323,7 @@ mcp pages:
   The page is served under a sandbox with no network access, so every style,
   script and image has to be inlined as a data URI; an external URL renders as
   nothing. A page is private to its owner until it is shared with the
-  kcap-sharing tools, by the object_key its record carries.
+  kcap sharing tools, by the object_key its record carries.
 
   A declared response_schema turns the page into a form the server validates and
   tallies — fields of type choice, multi, score or text — plus a results_mode
@@ -383,9 +356,9 @@ mcp pass:
 
     find_colleague        Colleagues matching a name. Several matches mean
                           the agent asks which one.
-    pass                  Pass a work item, session, page or hosted agent
+    pass_to_colleague     Pass a work item, session, page or hosted agent
                           with a brief the user approved.
-    message               A reply to a colleague's pass or message: a short
+    message_colleague     A reply to a colleague's pass or message: a short
                           note, optionally about an item. The agent offers
                           one only as such a reply.
     approve_pass          Approve the one share a pass needs, after the
@@ -393,12 +366,12 @@ mcp pass:
     pass_status           Where a pass or message stands.
     catch_me_up           The passes the user received: who sent each, its
                           item, and the sender's words as labelled text.
-    what_else             What the stored sessions hold that a pass's brief
+    get_pass_details      What the stored sessions hold that a pass's brief
                           leaves out, each point citing a turn.
 
-  When the colleague cannot see the item, pass returns at once with a question
-  naming exactly what will be shared. The agent asks it with its own question
-  tool and calls approve_pass only on the user's yes; the user can also answer
+  When the colleague cannot see the item, pass_to_colleague returns at once with a
+  question naming exactly what will be shared. The agent asks it with its own
+  question tool and calls approve_pass only on the user's yes; the user can also answer
   in kcap. The approval waits until they do.
 
 mcp knowledge:
@@ -422,15 +395,31 @@ mcp knowledge:
 
 INSTALL
 
-  `kcap setup` registers `kcap-sessions`, `kcap-review`, `kcap-memory`,
-  `kcap-flows`, `kcap-workitems`, `kcap-plans`, `kcap-analytics`,
-  `kcap-pages`, `kcap-sharing`, `kcap-knowledge`, and `kcap-pass`
-  for both Claude Code (via the plugin's `.mcp.json`) and Codex CLI (`kcap setup`
-  / `kcap plugin install --codex` write them into `~/.codex/config.toml`),
-  so no manual `claude mcp add` or TOML edit is needed. Enabling the kcap
-  plugin through Codex's native `codex plugin add` also provides them via
-  the plugin's `.codex-mcp.json` descriptor. Existing manual Codex entries are
-  preserved and never claimed; uninstall removes only unchanged kcap-owned entries.
+  `kcap setup` registers four servers for every agent it sets up:
+
+    kcap-work        kcap mcp --toolsets workitems,plans,sessions,review,handoff,analytics
+    kcap-knowledge   kcap mcp --toolsets memory,knowledge
+    kcap-sharing     kcap mcp --toolsets pages,sharing,pass
+    kcap-flows       kcap mcp --toolsets flows
+
+  Claude Code reads them from the plugin's `.mcp.json`. `kcap setup` /
+  `kcap plugin install --codex` write them into `~/.codex/config.toml`, and
+  enabling the kcap plugin through Codex's native `codex plugin add` also
+  provides them via the plugin's `.codex-mcp.json` descriptor. Existing manual
+  Codex entries are preserved and never claimed; uninstall removes only
+  unchanged kcap-owned entries.
+
+  No manual step is needed. To add one by hand instead:
+
+    Claude Code:
+      claude mcp add kcap-knowledge -- kcap mcp --toolsets memory,knowledge
+
+    Codex (CLI or desktop app) — add to ~/.codex/config.toml:
+      [mcp_servers.kcap-knowledge]
+      command = "kcap"
+      args    = ["mcp", "--toolsets", "memory,knowledge"]
+      # desktop app launches with no shell PATH, so command
+      # needs an absolute path (e.g. /opt/homebrew/bin/kcap)
 
   `kcap-judge` is not auto-registered. Add it explicitly if you
   want it:

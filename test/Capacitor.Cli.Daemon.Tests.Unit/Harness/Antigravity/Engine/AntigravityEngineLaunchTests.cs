@@ -155,7 +155,7 @@ public class AntigravityEngineLaunchTests {
 
         var config = await File.ReadAllTextAsync(Path.Combine(rig.Starts.Single().Home, ".gemini", "config", "mcp_config.json"));
 
-        await Assert.That(config).Contains("\"kcap-sessions\"");
+        await Assert.That(config).Contains("\"kcap-work\"");
     }
 
     [Test]

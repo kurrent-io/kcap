@@ -9,7 +9,7 @@ description: >-
   about to offer one listed under "Flows you may offer" in your session
   context because its when-to-use applies. Before starting a flow, call
   get_flow_definition and follow its guide. Do NOT use this skill (and do NOT
-  call the flows MCP tools) for an ordinary request such as "review my PR",
+  call the kcap flows MCP tools) for an ordinary request such as "review my PR",
   "do X for me", or "check this over" where the user wants you to do the work
   yourself — do it directly instead. To start a hosted agent that works on its
   own, use `start-agents`.
@@ -17,7 +17,7 @@ description: >-
 
 # Agent Flows
 
-Use the `kcap mcp flows` MCP tools (`list_flow_definitions`, `get_flow_definition`, `start_flow`, `send_to_participant`, `get_flow_status`, `close_flow`) to run a structured agent **flow**: your work is handed to a **separate, hosted participant agent** driven by a flow definition from the server's catalog, which returns a result (kind `findings` with the participant's result text, or `clean`); you address a `findings` result and keep iterating until the clean signal. This is a deliberate, heavier workflow — use it when the user asks for a flow or accepts one you offered, never on your own initiative.
+Use the kcap flows MCP tools (`list_flow_definitions`, `get_flow_definition`, `start_flow`, `send_to_participant`, `get_flow_status`, `close_flow`) to run a structured agent **flow**: your work is handed to a **separate, hosted participant agent** driven by a flow definition from the server's catalog, which returns a result (kind `findings` with the participant's result text, or `clean`); you address a `findings` result and keep iterating until the clean signal. This is a deliberate, heavier workflow — use it when the user asks for a flow or accepts one you offered, never on your own initiative.
 
 ## Long rounds are normal
 
@@ -65,8 +65,8 @@ automatic retry against your saved `flows.reviewer_vendor` preference, or a
 `reviewer_vendor_required` response if none is saved; none of these is guaranteed to be the vendor
 the user named. Nothing server-side can catch this for you: an omitted `vendor` is indistinguishable
 from a caller who deliberately wants that resolved vendor, so the request carries no trace of the
-name the user asked for. Tell the user to restart the harness session (or reconnect the
-`kcap-flows` MCP server) and start a fresh task; start without `vendor` only if they then
+name the user asked for. Tell the user to restart the harness session (or reconnect
+the kcap flows MCP server) and start a fresh task; start without `vendor` only if they then
 explicitly ask you to proceed with whatever vendor the definition or saved preference resolves to.
 
 Canonical reviewer aliases for reserved review flows: Claude / Claude Code → `claude`; Codex /
@@ -131,11 +131,11 @@ mcp:
 
 **Error handling:** a coded `Error (<code>): <message>` is an actionable server rejection — fix the YAML per the message and retry. An uncoded error whose text mentions "may not support dynamic flows" means the server predates this feature — fall back to a catalog `definition_id` instead of retrying the same YAML. Other coded rejections you may see: `dynamic_run_limit` (you already have the maximum number of active dynamic runs — close one with `close_flow` first), `dynamic_flows_disabled` (the admin turned dynamic flows off — use a catalog definition or ask an admin), and `budget_unverifiable` on a later send (retryable — the server can't read the run's cost data yet; wait briefly and resend, or close the run).
 
-## If the flows MCP tools are not loaded
+## If the kcap flows MCP tools are not loaded
 
 After applying the role-surface safety gate, if `start_flow` / `send_to_participant` are not among the tools available in this session, do NOT try to obtain them:
 
-- Do NOT run `kcap mcp flows` from a shell, do NOT handshake it over stdio/JSON-RPC, and do NOT edit any MCP configuration.
+- Do NOT run `kcap mcp` from a shell, do NOT handshake it over stdio/JSON-RPC, and do NOT edit any MCP configuration.
 - Only treat the session as a hosted participant when `submit_review_result` is present and the prompt carries the round-token/result contract. Tool absence alone is not proof.
 - If neither the flow-driver tools nor that reviewer contract is present, tell the user to run `kcap setup` or reinstall/update the plugin and restart the harness. Do not hand-roll JSON-RPC or edit MCP configuration from the session.
 

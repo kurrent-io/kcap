@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Capacitor.Cli.Core.Skills;
 
 namespace Capacitor.Cli.Core.Mcp;
 
@@ -16,66 +17,63 @@ public static class JsonMcpConfigWriter {
     public static Change Register(string configPath, IReadOnlyList<KcapMcpServer> servers,
                                   McpConfigShape shape, string? cwd, IMcpMarker marker,
                                   Func<string?>? resolveBinaryPath = null) {
-        var command = KcapBinaryCommand.Resolve(resolveBinaryPath);
-        var written = new List<KeyValuePair<string, JsonNode?>>();
-        var adopted = false;
+        var command   = KcapBinaryCommand.Resolve(resolveBinaryPath);
+        var written   = new List<KeyValuePair<string, JsonNode?>>();
+        var unclaimed = false;
+        var gone      = new List<string>();
 
         var change = Update(configPath, root => {
             var changed = UseOneBlock(root, shape, out var blockKey);
             var block   = GetOrAddObject(root, blockKey); // throws on wrong-type → Failed
             written.Clear(); // Update may retry the mutate in principle — never double-record
-            adopted = false;
+            unclaimed = false;
 
-            foreach (var s in servers) {
+            var plan = KcapMcpRegistrationPlan.For(servers, EntriesOf(block));
+
+            foreach (var name in plan.Removed) changed |= block.Remove(name);
+
+            foreach (var s in plan.Servers) {
                 var rendered = RenderEntry(s, shape, cwd, command);
-                if (block[s.Name] is { } existing) {
-                    var owned     = marker.Owns(configPath, s.Name, existing);
-                    var identical = JsonNode.DeepEquals(existing, rendered);
-                    // An entry the marker does not vouch for is adopted only when it is a kcap registration
-                    // at another kcap command, or the harness would go on spawning a binary that is gone.
-                    // Anything else under kcap's name is the user's.
-                    if (!owned && !identical && !IsKcapRegistration(existing, rendered, s, shape)) continue;
-
-                    written.Add(new(s.Name, rendered));
-                    adopted |= !owned;
-                    if (identical) continue;
-                    block[s.Name] = rendered;
-                    changed = true;
-                    continue;
-                }
-                block[s.Name] = rendered;                                       // missing → add
                 written.Add(new(s.Name, rendered));
+                if (block[s.Name] is { } existing) unclaimed |= !marker.Owns(configPath, s.Name, existing);
+                if (JsonNode.DeepEquals(block[s.Name], rendered)) continue;
+                block[s.Name] = rendered;
                 changed = true;
             }
 
-            foreach (var name in KcapMcpServers.Retired) {
-                if (block[name] is { } retired && marker.Owns(configPath, name, retired) && block.Remove(name))
-                    changed = true;
-            }
-
+            gone = [.. KcapMcpRegistrationPlan.Names.Where(n => block[n] is null || KcapMcpReplacements.ByOldName.ContainsKey(n)).Except(plan.Servers.Select(s => s.Name))];
             return changed;
         });
+
+        IReadOnlyList<KcapMcpEntry> EntriesOf(JsonObject block) => [
+            .. KcapMcpRegistrationPlan.Names.Union(servers.Select(s => s.Name)).Where(n => block[n] is not null)
+                .Select(n => new KcapMcpEntry(n, ArgsOf(block[n]!, shape), OwnerOf(n, block[n]!)))];
+
+        KcapMcpEntry.Writer OwnerOf(string name, JsonNode entry) =>
+            marker.Owns(configPath, name, entry) ? KcapMcpEntry.Writer.Kcap
+            : ((KcapMcpServer?[])[servers.FirstOrDefault(s => s.Name == name), KcapMcpReplacements.OldRegistration(name)])
+                .Any(s => s is not null && IsKcapRegistration(entry, RenderEntry(s, shape, cwd, command), shape, command)) ? KcapMcpEntry.Writer.LooksLikeKcap
+            : KcapMcpEntry.Writer.User;
 
         // Record ownership only AFTER the config write commits (config first, claim second —
         // the CodexConfigToml crash ordering): a crash between the two leaks an unowned entry,
         // which registration and uninstall deliberately preserve, whereas the reverse order
         // could claim (fingerprint) a shape that never reached disk and strand healing.
         // Adoption records even on an Unchanged config (that IS the marker-only repair).
-        if ((change == Change.Updated || (change == Change.Unchanged && adopted)) && written.Count > 0) {
+        if ((change == Change.Updated || (change == Change.Unchanged && unclaimed)) && written.Count > 0) {
             // A marker failure must never fail the caller: the config — the user-visible
             // artifact — already committed, and setup/plugin install must not report a
             // registration that IS in place as a hard failure (never-fails-install contract).
-            // Degraded ownership self-heals: the adoption lane above re-records it on the
-            // next register/refresh pass, because the committed entries still match the
-            // canonical shape it renders.
+            // Degraded ownership self-heals: the committed entries still match the canonical
+            // shape, so the next register/refresh pass takes them for kcap's and re-records it.
             try { marker.Record(configPath, written); }
-            catch { /* degraded: ownership heals via adoption on the next pass */ }
+            catch { /* degraded: ownership heals on the next pass */ }
         }
 
-        // A retired name is never written again, so a claim left on it would only let a later
-        // hand-added entry under that name read as kcap's and be deleted.
+        // A claim on an entry that is gone would only let a later hand-added one under that name read as kcap's and be
+        // deleted. One the user changed keeps its claim where kcap still uses the name, so undoing the change returns it.
         if (change != Change.Failed) {
-            try { marker.Forget(configPath, KcapMcpServers.Retired); }
+            try { marker.Forget(configPath, gone); }
             catch { /* best-effort, like Record */ }
         }
         return change;
@@ -103,10 +101,10 @@ public static class JsonMcpConfigWriter {
     }
 
     /// <summary>Whether <paramref name="existing"/> differs from <paramref name="rendered"/> only by a kcap
-    /// command and by the args: the server's own, stamped or not. The keys must be exactly those this
+    /// command and by the args, which <see cref="KcapMcpRegistrationPlan"/> looks at. The keys must be exactly those this
     /// shape writes, every other one with the value it writes, so a disabled server, an added env or a
     /// pinned cwd stays, and so does a removed <c>trust</c> or <c>cwd</c>.</summary>
-    static bool IsKcapRegistration(JsonNode existing, JsonObject rendered, KcapMcpServer s, McpConfigShape shape) {
+    static bool IsKcapRegistration(JsonNode existing, JsonObject rendered, McpConfigShape shape, string kcap) {
         if (existing is not JsonObject entry) return false;
         if (rendered.Any(field => !entry.ContainsKey(field.Key))) return false;
 
@@ -114,10 +112,8 @@ public static class JsonMcpConfigWriter {
             if (!rendered.ContainsKey(key)) return false;
 
             var matches = key switch {
-                "command" when shape.CommandAsArgvArray =>
-                    value is JsonArray { Count: > 0 } argv && IsKcapCommand(argv[0]) && IsServerArgs(argv.Skip(1), s),
-                "command" => IsKcapCommand(value),
-                "args" when !shape.CommandAsArgvArray => value is JsonArray args && IsServerArgs(args, s),
+                "command" => IsKcapCommand(shape.CommandAsArgvArray ? (value as JsonArray)?.FirstOrDefault() : value, kcap),
+                "args" when !shape.CommandAsArgvArray => value is JsonArray,
                 _ => JsonNode.DeepEquals(value, rendered[key]),
             };
             if (!matches) return false;
@@ -126,21 +122,19 @@ public static class JsonMcpConfigWriter {
         return true;
     }
 
-    /// <summary>A kcap command kcap may take over: the bare <c>kcap</c>, or an absolute one whose binary is gone.
-    /// A kcap binary that is still there may be the user's own build.</summary>
-    static bool IsKcapCommand(JsonNode? node) =>
-        node is JsonValue v && v.TryGetValue<string>(out var command) && KcapBinaryCommand.IsKcap(command)
-     && (command == KcapMcpServers.Command || !File.Exists(command));
+    /// <summary>A kcap command kcap may take over: the bare <c>kcap</c>, the one it writes now, or an absolute one whose
+    /// binary is gone. Any other kcap binary that is still there may be the user's own build.</summary>
+    static bool IsKcapCommand(JsonNode? node, string kcap) =>
+        node is JsonValue v && v.TryGetValue<string>(out var command)
+     && (command == kcap || KcapBinaryCommand.IsKcap(command) && (command == KcapMcpServers.Command || !File.Exists(command)));
 
-    static bool IsServerArgs(IEnumerable<JsonNode?> args, KcapMcpServer s) {
-        var given = new List<string>();
-        foreach (var a in args) {
-            if (a is not JsonValue v || !v.TryGetValue<string>(out var text)) return false;
-            given.Add(text);
-        }
+    /// <summary>What an entry starts its command with. An argument that is no string can be none of kcap's, and reads as empty.</summary>
+    static IReadOnlyList<string> ArgsOf(JsonNode entry, McpConfigShape shape) {
+        if (entry is not JsonObject o) return [];
 
-        return given.SequenceEqual(s.Args)
-            || given.SequenceEqual(s.Args.TakeWhile(a => a != KcapMcpServers.DriverArg));
+        var args = (shape.CommandAsArgvArray ? (o["command"] as JsonArray)?.Skip(1) : o["args"] as JsonArray) ?? [];
+
+        return [.. args.Select(a => a is JsonValue v && v.TryGetValue<string>(out var text) ? text : "")];
     }
 
     static JsonObject RenderEntry(KcapMcpServer s, McpConfigShape shape, string? cwd, string command) {
@@ -207,7 +201,7 @@ public static class JsonMcpConfigWriter {
             try {
                 var dir = Path.GetDirectoryName(configPath);
                 if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-                WriteAtomic(configPath, style.Serialize(root));
+                AtomicFile.Replace(configPath, style.Serialize(root));
                 return Change.Updated;
             } catch { return Change.Failed; }
         }
@@ -247,12 +241,5 @@ public static class JsonMcpConfigWriter {
         var created = new JsonObject();
         parent[key] = created;
         return created;
-    }
-
-    static void WriteAtomic(string path, byte[] content) {
-        var tmp = path + ".tmp-" + Environment.ProcessId + "-" + Guid.NewGuid().ToString("N");
-        File.WriteAllBytes(tmp, content);
-        try { File.Move(tmp, path, overwrite: true); }
-        catch { try { File.Delete(tmp); } catch { /* best-effort */ } throw; }
     }
 }

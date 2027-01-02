@@ -13,7 +13,7 @@ public class McpRegistrationAuditTests {
     [Test]
     public async Task Detects_user_scope_canonical_duplicate_of_a_plugin_server() {
         const string json = """
-        { "mcpServers": { "kcap-flows": { "type": "stdio", "command": "kcap", "args": ["mcp","flows"] } } }
+        { "mcpServers": { "kcap-flows": { "type": "stdio", "command": "kcap", "args": ["mcp","--toolsets","flows"] } } }
         """;
 
         var findings = McpRegistrationAudit.FindClaudeDuplicates(json);
@@ -28,7 +28,7 @@ public class McpRegistrationAuditTests {
     public async Task Detects_project_scope_canonical_duplicate() {
         const string json = """
         { "projects": { "/w/repo": { "mcpServers": {
-            "kcap-sessions": { "command": "kcap", "args": ["mcp","sessions"], "cwd": "/w/repo" } } } } }
+            "kcap-work": { "command": "kcap", "args": ["mcp","--toolsets","workitems,plans,sessions,review,handoff,analytics"], "cwd": "/w/repo" } } } } }
         """;
 
         var findings = McpRegistrationAudit.FindClaudeDuplicates(json);
@@ -42,8 +42,8 @@ public class McpRegistrationAuditTests {
     public async Task Cosmetic_fields_do_not_break_canonical_classification() {
         // description + empty env are what the shipped plugin/older registrations carry.
         const string json = """
-        { "mcpServers": { "kcap-review": {
-            "command": "kcap", "args": ["mcp","review"], "description": "anything", "env": {} } } }
+        { "mcpServers": { "kcap-work": {
+            "command": "kcap", "args": ["mcp","--toolsets","workitems,plans,sessions,review,handoff,analytics"], "description": "anything", "env": {} } } }
         """;
 
         var findings = McpRegistrationAudit.FindClaudeDuplicates(json);
@@ -80,10 +80,10 @@ public class McpRegistrationAuditTests {
     /// </summary>
     [Test]
     public async Task Cwd_is_canonical_only_as_the_placeholder_or_the_projects_own_path() {
-        // User scope: placeholder OK (the shipped plugin shape); kcap-review takes no cwd at all.
+        // User scope: placeholder OK (the shipped plugin shape); kcap registered kcap-review without one.
         const string json = """
         { "mcpServers": {
-            "kcap-flows":  { "command": "kcap", "args": ["mcp","flows"], "cwd": "${CLAUDE_PROJECT_DIR}" },
+            "kcap-flows":  { "command": "kcap", "args": ["mcp","--toolsets","flows"], "cwd": "${CLAUDE_PROJECT_DIR}" },
             "kcap-review": { "command": "kcap", "args": ["mcp","review"], "cwd": "${CLAUDE_PROJECT_DIR}" } },
           "projects": { "/w/repo": { "mcpServers": {
             "kcap-sessions": { "command": "kcap", "args": ["mcp","sessions"], "cwd": "/w/repo" },
@@ -94,7 +94,7 @@ public class McpRegistrationAuditTests {
 
         await Assert.That(findings.Single(f => f.Name == "kcap-flows").Issue).IsEqualTo(McpRegistrationIssue.CanonicalDuplicate);
         await Assert.That(findings.Single(f => f.Name == "kcap-review").Issue).IsEqualTo(McpRegistrationIssue.Conflict);   // no-cwd server
-        await Assert.That(findings.Single(f => f.Name == "kcap-sessions").Issue).IsEqualTo(McpRegistrationIssue.CanonicalDuplicate); // == project key
+        await Assert.That(findings.Single(f => f.Name == "kcap-sessions").Issue).IsEqualTo(McpRegistrationIssue.OldRegistration); // == project key
         await Assert.That(findings.Single(f => f.Name == "kcap-memory").Issue).IsEqualTo(McpRegistrationIssue.Conflict);   // != project key
 
         // And removal honors the same split.
@@ -105,6 +105,52 @@ public class McpRegistrationAuditTests {
         var project = (JsonObject)root["projects"]!["/w/repo"]!["mcpServers"]!;
         await Assert.That(project.ContainsKey("kcap-sessions")).IsFalse();
         await Assert.That(project.ContainsKey("kcap-memory")).IsTrue();
+    }
+
+    /// <summary>What kcap wrote when each toolset had a server of its own adds a second copy of tools the plugin's servers
+    /// have, so it goes like a duplicate. One the user changed is theirs.</summary>
+    [Test]
+    [Arguments("kcap-plans",     """{ "command": "kcap", "args": ["mcp","plans"] }""",                                   McpRegistrationIssue.OldRegistration)]
+    [Arguments("kcap-artefacts", """{ "command": "kcap", "args": ["mcp","artefacts"] }""",                               McpRegistrationIssue.OldRegistration)]
+    [Arguments("kcap-sharing",   """{ "command": "kcap", "args": ["mcp","sharing"] }""",                                 McpRegistrationIssue.OldRegistration)]
+    [Arguments("kcap-plans",     """{ "command": "kcap", "args": ["mcp","plans"], "env": { "KCAP_URL": "https://x" } }""", McpRegistrationIssue.Conflict)]
+    [Arguments("kcap-plans",     """{ "command": "kcap", "args": ["mcp","--toolsets","plans"] }""",                      McpRegistrationIssue.Conflict)]
+    public async Task An_old_registration_is_removable_and_an_edited_one_is_not(string name, string entry, McpRegistrationIssue issue) {
+        var json = $$"""{ "mcpServers": { "{{name}}": {{entry}} } }""";
+
+        await Assert.That(McpRegistrationAudit.FindClaudeDuplicates(json).Single().Issue).IsEqualTo(issue);
+        await Assert.That(((JsonObject)JsonNode.Parse(McpRegistrationAudit.RemoveClaudeDuplicates(json))!).ToJsonString().Contains(name))
+            .IsEqualTo(issue is McpRegistrationIssue.Conflict);
+    }
+
+    /// <summary>A server that left toolsets to entries of the user's is still kcap's, and the plugin's has all it has.</summary>
+    [Test]
+    [Arguments("""["mcp","--toolsets","workitems,sessions,review,handoff,analytics"]""", McpRegistrationIssue.CanonicalDuplicate)]
+    [Arguments("""["mcp","--toolsets","workitems,memory"]""", McpRegistrationIssue.Conflict)]
+    [Arguments("""["mcp","--toolsets","workitems","--read-only"]""", McpRegistrationIssue.Conflict)]
+    public async Task A_server_with_fewer_toolsets_is_a_duplicate(string args, McpRegistrationIssue issue) =>
+        await Assert.That(McpRegistrationAudit.FindClaudeDuplicates($$"""{ "mcpServers": { "kcap-work": { "command": "kcap", "args": {{args}} } } }""").Single().Issue)
+            .IsEqualTo(issue);
+
+    [Test]
+    public async Task Kcap_entries_are_read_however_the_harness_spells_them_and_whoever_wrote_them() {
+        var servers = McpRegistrationAudit.ReadKcapServers("""
+            { "mcpServers": {
+                "kcap-plans":   { "command": "/opt/kcap", "args": ["mcp","plans"], "env": { "A": "1" } },
+                "kcap-flows":   { "command": "kcap", "args": ["mcp","flows","--driver","cursor"], "disabled": true },
+                "kcap-sharing": { "command": "kcap", "args": ["mcp","--toolsets","pages,sharing,pass"] },
+                "kcap-review":  { "command": "npx", "args": ["mcp","review"] },
+                "kcap-memory":  { "url": "https://x" },
+                "mine":         { "command": "kcap", "args": ["mcp","plans"] } } }
+            """);
+
+        await Assert.That(servers.Select(s => $"{s.Name} {s.Command} {s.OldToolset ?? "-"} {s.Enabled}")).IsEquivalentTo([
+            "kcap-plans /opt/kcap plans True", "kcap-flows kcap flows False", "kcap-sharing kcap - True", "kcap-review npx - True"]);
+
+        // OpenCode keeps the whole command in one array, and turns a server off its own way.
+        var opencode = McpRegistrationAudit.ReadKcapServers("""{ "mcp": { "kcap-memory": { "command": ["kcap","mcp","memory"], "enabled": false } } }""", "mcp").Single();
+        await Assert.That((opencode.OldToolset, opencode.Enabled)).IsEqualTo(("memory", false));
+        await Assert.That(McpRegistrationAudit.ReadKcapServers("not json")).IsEmpty();
     }
 
     [Test]
@@ -119,16 +165,16 @@ public class McpRegistrationAuditTests {
     public async Task Resolved_native_path_command_is_canonical_only_when_it_matches_exactly() {
         const string json = """
         { "mcpServers": {
-            "kcap-review":   { "command": "/opt/kcap/bin/kcap", "args": ["mcp","review"] },
-            "kcap-sessions": { "command": "/somewhere/else/kcap", "args": ["mcp","sessions"] } } }
+            "kcap-work":      { "command": "/opt/kcap/bin/kcap", "args": ["mcp","--toolsets","workitems,plans,sessions,review,handoff,analytics"] },
+            "kcap-knowledge": { "command": "/somewhere/else/kcap", "args": ["mcp","--toolsets","memory,knowledge"] } } }
         """;
 
         var findings = McpRegistrationAudit.FindClaudeDuplicates(json, nativeBinaryPath: "/opt/kcap/bin/kcap");
 
-        var review   = findings.Single(f => f.Name == "kcap-review");
-        var sessions = findings.Single(f => f.Name == "kcap-sessions");
-        await Assert.That(review.Issue).IsEqualTo(McpRegistrationIssue.CanonicalDuplicate);
-        await Assert.That(sessions.Issue).IsEqualTo(McpRegistrationIssue.Conflict); // different path → preserved
+        var work      = findings.Single(f => f.Name == "kcap-work");
+        var knowledge = findings.Single(f => f.Name == "kcap-knowledge");
+        await Assert.That(work.Issue).IsEqualTo(McpRegistrationIssue.CanonicalDuplicate);
+        await Assert.That(knowledge.Issue).IsEqualTo(McpRegistrationIssue.Conflict); // different path → preserved
     }
 
     [Test]
@@ -171,26 +217,5 @@ public class McpRegistrationAuditTests {
         await Assert.That(McpRegistrationAudit.IsCanonicalKcapEntry("kcap-flows", JsonNode.Parse("\"str\""), null)).IsFalse();
         await Assert.That(McpRegistrationAudit.IsCanonicalKcapEntry("kcap-flows", null, null)).IsFalse();
         await Assert.That(McpRegistrationAudit.IsCanonicalKcapEntry(null, canonical, null)).IsFalse();
-    }
-
-    [Test]
-    public async Task FindAbsoluteKcapCommands_extracts_string_and_argv_shapes_only_for_kcap_names() {
-        const string json = """
-        { "mcpServers": {
-            "kcap-review":   { "command": "/opt/kcap/bin/kcap", "args": ["mcp","review"] },
-            "kcap-sessions": { "command": "kcap", "args": ["mcp","sessions"] },
-            "other":         { "command": "/opt/kcap/bin/kcap" } } }
-        """;
-
-        var abs = McpRegistrationAudit.FindAbsoluteKcapCommands(json);
-        await Assert.That(abs.Count).IsEqualTo(1);
-        await Assert.That(abs[0].Name).IsEqualTo("kcap-review");
-        await Assert.That(abs[0].Command).IsEqualTo("/opt/kcap/bin/kcap");
-
-        // OpenCode's argv-array shape under its "mcp" block.
-        const string opencode = """{ "mcp": { "kcap-review": { "command": ["/opt/kcap/bin/kcap", "mcp", "review"] } } }""";
-        var absArgv = McpRegistrationAudit.FindAbsoluteKcapCommands(opencode, blockKey: "mcp");
-        await Assert.That(absArgv.Count).IsEqualTo(1);
-        await Assert.That(absArgv[0].Command).IsEqualTo("/opt/kcap/bin/kcap");
     }
 }

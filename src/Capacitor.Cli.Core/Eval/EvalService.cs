@@ -75,8 +75,8 @@ public static partial class EvalService {
     // The inline judge MCP server is registered under this key in the
     // --mcp-config we pass to claude; the key becomes the `mcp__<key>__<tool>`
     // prefix claude uses. Named after `kcap mcp judge`'s own serverInfo so it
-    // never collides with the plugin-registered `kcap-review` (`kcap mcp
-    // review`) server when both load.
+    // never collides with the servers the plugin registers
+    // when both load.
     internal const string JudgeMcpServerName = "kcap-judge";
 
     /// <summary>Equal to the server's <c>EvalCoveragePolicy.Version</c> — the policy version stamped

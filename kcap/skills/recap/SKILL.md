@@ -17,7 +17,7 @@ description: >-
   last session working through".
 ---
 
-> **For agents:** When the `kcap-sessions` MCP server is available, prefer its tools (`search_sessions`, `list_repo_sessions`, `get_session_summary`, `list_turns`, `get_turn`, `get_session_transcript`, `list_repo_plans`, `get_declared_plans`) for retrieving past sessions and the plans they declared. This CLI-wrapped skill remains a fallback for shell use and when MCP isn't installed. These reads are safe to run unattended: the server checks each one against the signed-in user's session permissions, so they return only sessions the user may already see and cannot expose another user's private session.
+> **For agents:** When the kcap sessions MCP tools are available, prefer them (`search_sessions`, `list_repo_sessions`, `get_session_summary`, `list_turns`, `get_turn`, `get_session_transcript`, `list_repo_plans`, `get_declared_plans`) for retrieving past sessions and the plans they declared. This CLI-wrapped skill remains a fallback for shell use and when MCP isn't installed. These reads are safe to run unattended: the server checks each one against the signed-in user's session permissions, so they return only sessions the user may already see and cannot expose another user's private session.
 
 # Session Recap
 
@@ -31,7 +31,7 @@ When the user asks you to recap a session **and carry on with it** ("recap sessi
 kcap recap <X> --continue
 ```
 
-It attaches this session to X's work items and unfinished plans, asks the server to adopt X's loose-end claims, prints the outcomes, then prints the recap. `continue_session(session_id: X)` in the `kcap-handoff` MCP server does the same takeover without the recap. Claim adoption runs independently of work-item availability, including on Free.
+It attaches this session to X's work items and unfinished plans, asks the server to adopt X's loose-end claims, prints the outcomes, then prints the recap. `continue_session(session_id: X)`, the kcap handoff MCP tool, does the same takeover without the recap. Claim adoption runs independently of work-item availability, including on Free.
 
 - **Exit 2 means it refused** — X may still be running, was not found, is this session itself, is not a session id, or no current session could be identified. Read the message and tell the user. Only when it says X may still be running, ask whether X is gone, and retry with `--force` (`force: true`) only when they confirm. Never pass it on your own judgement. When `continue_session` says there is no current session and you know this session's id, pass it as `current_session_id`.
 - **Exit 1 means nothing, or not everything, was linked** — a server read or write failed (the report names which). Tell the user; do not carry on as if the work was taken over. When it also says the server rejected the login, ask the user to run `kcap login`, then retry.
@@ -144,7 +144,7 @@ To read what a session did last, never walk the turns from 0:
 
 ## Plans
 
-A session that works from a plan declares it to kcap: the documents, an ordered task list, and each task's status. That record outlives the session, so it is how you tell where earlier work stopped. It is reachable only through the `kcap-sessions` MCP tools — `kcap recap` does not print it, and the `## Plan` block above is the plan *text* a session captured, not its task list.
+A session that works from a plan declares it to kcap: the documents, an ordered task list, and each task's status. That record outlives the session, so it is how you tell where earlier work stopped. It is reachable only through the kcap sessions MCP tools — `kcap recap` does not print it, and the `## Plan` block above is the plan *text* a session captured, not its task list.
 
 **Finding one.**
 - `list_repo_plans` — the unfinished plans in this repository, most recently touched first. Start here when you have no session id: "what was left unfinished", "is there a plan to continue". The default `state: "open"` lists plans with a visible unfinished task; a plan whose visible tasks are done but whose withheld tasks are not is absent from it. When the plan you expect is missing, call `list_repo_plans(state: "all")` and look for rows with `is_complete: false`.

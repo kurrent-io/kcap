@@ -73,6 +73,13 @@ public class KcapToolCatalogueTests {
     [Arguments("mcp__plugin_kcap_kcap-flows__list_wakeups", ToolCategory.Flow, "Listed wake-ups", null, ToolCardKind.None)]
     [Arguments("cancel_wakeup", ToolCategory.Flow, "Cancelled wake-up", null, ToolCardKind.None)]
     [Arguments("mcp__plugin_kcap_kcap-sharing__set_sharing_grant", ToolCategory.Sharing, "Set a sharing grant", "relation", ToolCardKind.None)]
+    [Arguments("get_transcript", ToolCategory.Session, "Read transcript", null, ToolCardKind.None)]
+    [Arguments("get_pr_transcript", ToolCategory.Session, "Read transcript", null, ToolCardKind.None)]
+    [Arguments("search_pr_context", ToolCategory.Session, "Searched session context", "query", ToolCardKind.None)]
+    [Arguments("pass_to_colleague", ToolCategory.Work, "Passed to a colleague", null, ToolCardKind.None)]
+    [Arguments("message_colleague", ToolCategory.Work, "Messaged a colleague", null, ToolCardKind.None)]
+    [Arguments("what_else", ToolCategory.Work, "Asked what else to know", null, ToolCardKind.None)]
+    [Arguments("get_pass_details", ToolCategory.Work, "Asked what else to know", null, ToolCardKind.None)]
     public async Task Entries_carry_category_label_detail_key_and_card_kind(string tool, ToolCategory category, string label, string? detailKey, ToolCardKind card) {
         var entry = KcapToolCatalogue.Match(tool)!;
         await Assert.That(entry.Category).IsEqualTo(category);
@@ -109,6 +116,16 @@ public class KcapToolCatalogueTests {
     [Arguments("kcap-review", "retired_tool", ToolCategory.Session)]
     public async Task A_retired_tool_keeps_the_category_of_the_server_it_was_recorded_on(string server, string tool, ToolCategory category) =>
         await Assert.That(KcapToolCatalogue.Match($"mcp__{server}__{tool}")!.Category).IsEqualTo(category);
+
+    /// Too common to be kcap's by themselves, so a recording has to name the server.
+    [Test]
+    [Arguments("pass")]
+    [Arguments("message")]
+    [Arguments("list_sessions")]
+    public async Task An_old_name_any_server_could_use_is_claimed_only_beside_a_kcap_server(string tool) {
+        await Assert.That(KcapToolCatalogue.Match(tool)).IsNull();
+        await Assert.That(KcapToolCatalogue.Match($"mcp__plugin_kcap_kcap-work__{tool}")).IsNotNull();
+    }
 
     /// The judge has tools of its own under names the toolsets use too.
     [Test]

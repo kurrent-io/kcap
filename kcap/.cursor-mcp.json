@@ -1,52 +1,20 @@
 {
   "mcpServers": {
-    "kcap-review": {
+    "kcap-work": {
       "command": "kcap",
-      "args": ["mcp", "review"]
-    },
-    "kcap-sessions": {
-      "command": "kcap",
-      "args": ["mcp", "sessions"]
-    },
-    "kcap-flows": {
-      "command": "kcap",
-      "args": ["mcp", "flows"]
-    },
-    "kcap-memory": {
-      "command": "kcap",
-      "args": ["mcp", "memory"]
-    },
-    "kcap-analytics": {
-      "command": "kcap",
-      "args": ["mcp", "analytics"]
-    },
-    "kcap-workitems": {
-      "command": "kcap",
-      "args": ["mcp", "workitems"]
-    },
-    "kcap-plans": {
-      "command": "kcap",
-      "args": ["mcp", "plans"]
-    },
-    "kcap-handoff": {
-      "command": "kcap",
-      "args": ["mcp", "handoff"]
-    },
-    "kcap-pages": {
-      "command": "kcap",
-      "args": ["mcp", "pages"]
-    },
-    "kcap-sharing": {
-      "command": "kcap",
-      "args": ["mcp", "sharing"]
+      "args": ["mcp", "--toolsets", "workitems,plans,sessions,review,handoff,analytics"]
     },
     "kcap-knowledge": {
       "command": "kcap",
-      "args": ["mcp", "knowledge"]
+      "args": ["mcp", "--toolsets", "memory,knowledge"]
     },
-    "kcap-pass": {
+    "kcap-sharing": {
       "command": "kcap",
-      "args": ["mcp", "pass"]
+      "args": ["mcp", "--toolsets", "pages,sharing,pass"]
+    },
+    "kcap-flows": {
+      "command": "kcap",
+      "args": ["mcp", "--toolsets", "flows"]
     }
   }
 }

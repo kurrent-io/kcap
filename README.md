@@ -118,7 +118,7 @@ Full guides and reference documentation live at **[kurrent.io/docs/kcap](https:/
 
 - Unattended / CI setup, profiles, and machine credentials
 - Local edition setup, embeddings, and lifecycle management
-- MCP servers (`sessions`, `review`, `flows`, `memory`, `workitems`, `plans`, `knowledge`, `pages`, `sharing`, `analytics`, `handoff`, `pass`)
+- MCP servers (`kcap-work`, `kcap-knowledge`, `kcap-sharing`, `kcap-flows`)
 - Hosted agents, daemon services, approval policies, and skills sync
 - Troubleshooting and agent-specific notes
 

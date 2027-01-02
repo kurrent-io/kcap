@@ -131,10 +131,7 @@ public class PluginCommandCursorTests {
         var root    = JsonNode.Parse(await File.ReadAllTextAsync(mcpPath))!.AsObject();
         var servers = root["mcpServers"]!.AsObject();
         var keys    = servers.Select(kv => kv.Key).ToArray();
-        await Assert.That(keys).DoesNotContain("kcap-review");
-        await Assert.That(keys).DoesNotContain("kcap-sessions");
-        await Assert.That(keys).DoesNotContain("kcap-flows");
-        await Assert.That(keys).DoesNotContain("kcap-memory");
+        await Assert.That(keys.Where(k => k.StartsWith("kcap-", StringComparison.Ordinal))).IsEmpty();
         await Assert.That(servers["my-tool"]).IsNotNull(); // user server preserved
     }
 
@@ -165,7 +162,7 @@ public class PluginCommandCursorTests {
         var root    = JsonNode.Parse(await File.ReadAllTextAsync(mcpPath))!.AsObject();
         var servers = root["mcpServers"] as JsonObject;
         var keys    = servers?.Select(kv => kv.Key).ToArray() ?? [];
-        await Assert.That(keys).DoesNotContain("kcap-review");
+        await Assert.That(keys.Where(k => k.StartsWith("kcap-", StringComparison.Ordinal))).IsEmpty();
         await Assert.That(new McpMarker("cursor", fakeHome.Home).Owned(mcpPath).ToArray()).IsEmpty();     // marker cleared after clean removal
     }
 

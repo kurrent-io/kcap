@@ -104,7 +104,7 @@ public class PiHostedLaunchTests {
         await Assert.That(psi.Environment[PiLaunchEnvironment.PureVariable]).IsEqualTo("1");
     }
 
-    /// <summary>kcap's Pi bridge runs the user's own kcap-review, which takes its PR from this variable; any other launch
+    /// <summary>kcap's Pi bridge runs the user's own kcap-work, whose review tools take their PR from this variable; any other launch
     /// drops one it would inherit.</summary>
     [Test, NotInParallel]
     public async Task BuildPsi_binds_a_pr_review_to_its_pr_and_nothing_else() {

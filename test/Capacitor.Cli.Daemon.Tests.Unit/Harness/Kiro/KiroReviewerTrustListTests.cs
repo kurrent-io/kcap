@@ -60,11 +60,11 @@ public class KiroReviewerTrustListTests {
     [Test]
     public async Task IncludesEveryToolOfEveryInjectedAllowlistServer() {
         var identity   = Aliasing();
-        var reviewWire = identity.AllowlistWireName("kcap-review");
+        var reviewWire = identity.AllowlistWireName("kcap-work");
         var entries    = KiroReviewerTrustList
             .Build([Spec(identity.ResultChannelWireName), Spec(reviewWire)], identity).Split(',');
 
-        foreach (var tool in KcapMcpRegistry.ReviewFlowUnattendedSafeTools["kcap-review"])
+        foreach (var tool in KcapMcpRegistry.ReviewFlowUnattendedSafeTools["kcap-work"])
             await Assert.That(entries).Contains($"@{reviewWire}/{tool}");
     }
 
@@ -85,7 +85,7 @@ public class KiroReviewerTrustListTests {
     [Test]
     public async Task RejectsAServerNameFromADifferentIdentity() {
         var identity = Aliasing();
-        var stranger = Aliasing().AllowlistWireName("kcap-review");
+        var stranger = Aliasing().AllowlistWireName("kcap-work");
 
         await Assert.That(() => KiroReviewerTrustList
                 .Build([Spec(identity.ResultChannelWireName), Spec(stranger)], identity))

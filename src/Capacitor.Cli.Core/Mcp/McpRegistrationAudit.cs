@@ -9,6 +9,10 @@ public enum McpRegistrationIssue {
     /// shadows it and it is safe to remove.</summary>
     CanonicalDuplicate,
 
+    /// <summary>The entry is exactly what kcap registered under this name while each toolset had a server of
+    /// its own. The plugin's servers have those tools, so it is safe to remove.</summary>
+    OldRegistration,
+
     /// <summary>Same name as a kcap server but structurally divergent (custom command, args,
     /// env, or extra fields). Reported so the user can decide; never removed — same name does
     /// not imply ownership.</summary>
@@ -25,8 +29,8 @@ public sealed record McpRegistrationFinding(string Scope, string Name, McpRegist
 /// Each duplicate costs one extra resident server process per open Claude session.
 ///
 /// Classification is STRUCTURAL, never name-only: an entry is a removable duplicate only when
-/// it is semantically canonical (a recognized kcap command, the exact canonical
-/// <c>["mcp", "&lt;name&gt;"]</c> args, and no custom env/extra fields). A divergent same-name
+/// it is semantically canonical (a recognized kcap command, the exact args kcap registers or used to
+/// register for that name, and no custom env/extra fields). A divergent same-name
 /// entry is reported as a <see cref="McpRegistrationIssue.Conflict"/> and preserved — this
 /// repo's standing policy is that same name does not imply ownership (see
 /// <c>JsonMcpConfigWriter</c> / <c>CodexConfigToml</c>).
@@ -66,8 +70,8 @@ public static class McpRegistrationAudit {
     }
 
     /// <summary>
-    /// Returns the config with every <see cref="McpRegistrationIssue.CanonicalDuplicate"/>
-    /// entry removed from both scopes; conflicts and everything else are preserved verbatim.
+    /// Returns the config with every <see cref="McpRegistrationIssue.CanonicalDuplicate"/> and
+    /// <see cref="McpRegistrationIssue.OldRegistration"/> entry removed from both scopes; conflicts and everything else are preserved verbatim.
     /// Returns the input unchanged when it cannot be parsed (never clobber).
     /// </summary>
     public static string RemoveClaudeDuplicates(string claudeUserConfigJson, string? nativeBinaryPath = null) {
@@ -94,9 +98,9 @@ public static class McpRegistrationAudit {
 
     /// <summary>
     /// True when <paramref name="entry"/> is semantically the canonical registration of the
-    /// kcap server named <paramref name="name"/>: a recognized kcap command (the literal
+    /// kcap server named <paramref name="name"/>, today's or the old one: a recognized kcap command (the literal
     /// <c>kcap</c>, or exactly <paramref name="nativeBinaryPath"/> when provided), the exact
-    /// canonical args, and only cosmetic extra fields (<c>type: "stdio"</c>,
+    /// canonical args, or those for some of its toolsets, and only cosmetic extra fields (<c>type: "stdio"</c>,
     /// <c>description</c>, an EMPTY <c>env</c>). Anything else — including a same-named entry
     /// pointing at a different binary — is not canonical and must be preserved.
     ///
@@ -108,16 +112,17 @@ public static class McpRegistrationAudit {
     /// the placeholder would expand to anyway.</para>
     /// </summary>
     public static bool IsCanonicalKcapEntry(string? name, JsonNode? entry, string? nativeBinaryPath,
-                                            string? projectPath = null) {
-        if (name is null || FindDescriptor(name) is not { } descriptor || entry is not JsonObject obj) return false;
+                                            string? projectPath = null) =>
+        name is not null && entry is JsonObject obj
+     && (Registers(obj, Current(name), nativeBinaryPath, projectPath)
+      || Registers(obj, KcapMcpReplacements.OldRegistration(name), nativeBinaryPath, projectPath));
+
+    static bool Registers(JsonObject obj, KcapMcpServer? descriptor, string? nativeBinaryPath, string? projectPath) {
+        if (descriptor is null) return false;
 
         if (!IsRecognizedKcapCommand(StringValue(obj["command"]), nativeBinaryPath)) return false;
 
-        if (obj["args"] is not JsonArray args || args.Count != descriptor.Args.Length) return false;
-        for (var i = 0; i < descriptor.Args.Length; i++) {
-            if (!string.Equals(StringValue(args[i]), descriptor.Args[i], StringComparison.Ordinal))
-                return false;
-        }
+        if (obj["args"] is not JsonArray args || !descriptor.IsStartedBy([.. args.Select(a => StringValue(a) ?? "")])) return false;
 
         foreach (var (key, value) in obj) {
             switch (key) {
@@ -148,36 +153,30 @@ public static class McpRegistrationAudit {
         return true;
     }
 
-    /// <summary>
-    /// Extracts kcap-named entries under <paramref name="blockKey"/> whose command is an
-    /// absolute path to a kcap binary (string command, or argv-array first element — the
-    /// OpenCode shape). Pure: the caller decides what "stale" means (typically the file no
-    /// longer existing after an npm re-layout) and owns the filesystem check.
-    /// </summary>
-    public static IReadOnlyList<(string Name, string Command)> FindAbsoluteKcapCommands(
-        string configJson, string blockKey = "mcpServers") {
-        var results = new List<(string, string)>();
-
+    /// <summary>The entries under <paramref name="blockKey"/> that have a command. Empty for a config that cannot be read.</summary>
+    public static IReadOnlyList<ConfiguredKcapServer> ReadKcapServers(string configJson, string blockKey = "mcpServers") {
         try {
-            if (JsonNode.Parse(configJson) is not JsonObject root ||
-                root[blockKey] is not JsonObject block)
-                return results;
-
-            foreach (var (name, entry) in block) {
-                if (FindDescriptor(name) is null || entry is not JsonObject obj) continue;
-
-                var command = StringValue(obj["command"])
-                    ?? (obj["command"] is JsonArray { Count: > 0 } argv ? StringValue(argv[0]) : null);
-
-                if (command is not null && IsAbsoluteKcapBinaryPath(command))
-                    results.Add((name, command));
-            }
+            return JsonNode.Parse(configJson) is JsonObject root && root[blockKey] is JsonObject block
+                ? [.. block.Where(e => IsKcapName(e.Key)).Select(e => (e.Key, Entry: e.Value as JsonObject)).Where(e => e.Entry is not null)
+                    .Select(e => new ConfiguredKcapServer(e.Key, CommandLine(e.Entry!), !IsFlag(e.Entry!["disabled"], true) && !IsFlag(e.Entry["enabled"], false)))
+                    .Where(e => e.CommandLine.Count > 0)]
+                : [];
         } catch {
-            // Unreadable config — nothing to report.
+            return [];
         }
 
-        return results;
+        static bool IsFlag(JsonNode? node, bool flag) => node is JsonValue v && v.TryGetValue<bool>(out var given) && given == flag;
     }
+
+    /// <summary>The command and its arguments, which OpenCode keeps in one array. Empty without a command; what is no
+    /// string reads as an empty argument.</summary>
+    static string[] CommandLine(JsonObject entry) =>
+        entry["command"] is JsonArray whole ? [.. whole.Select(a => StringValue(a) ?? "")]
+        : StringValue(entry["command"]) is { } command ? [command, .. (entry["args"] as JsonArray ?? []).Select(a => StringValue(a) ?? "")]
+        : [];
+
+    /// <summary>Whether kcap registers a server under this name, or did.</summary>
+    public static bool IsKcapName(string name) => Current(name) is not null || KcapMcpReplacements.ByOldName.ContainsKey(name);
 
     /// <summary>The literal <c>kcap</c> (PATH/wrapper resolution) or, when the caller can
     /// resolve it, exactly the current native binary path. Deliberately NOT any path whose
@@ -188,7 +187,7 @@ public static class McpRegistrationAudit {
         (string.Equals(command, KcapMcpServers.Command, StringComparison.Ordinal) ||
          (nativeBinaryPath is not null && string.Equals(command, nativeBinaryPath, StringComparison.Ordinal)));
 
-    internal static bool IsAbsoluteKcapBinaryPath(string command) {
+    public static bool IsAbsoluteKcapBinaryPath(string command) {
         if (!Path.IsPathRooted(command)) return false;
         var baseName = Path.GetFileNameWithoutExtension(command);
         return string.Equals(baseName, "kcap", StringComparison.OrdinalIgnoreCase);
@@ -199,13 +198,13 @@ public static class McpRegistrationAudit {
         if (block is null) return;
 
         foreach (var (name, entry) in block) {
-            if (FindDescriptor(name) is null) continue;
+            if (!IsKcapName(name)) continue;
 
             findings.Add(new McpRegistrationFinding(
                 scope, name,
-                IsCanonicalKcapEntry(name, entry, nativeBinaryPath, projectPath)
-                    ? McpRegistrationIssue.CanonicalDuplicate
-                    : McpRegistrationIssue.Conflict));
+                !IsCanonicalKcapEntry(name, entry, nativeBinaryPath, projectPath)           ? McpRegistrationIssue.Conflict
+                : Registers((JsonObject)entry!, Current(name), nativeBinaryPath, projectPath) ? McpRegistrationIssue.CanonicalDuplicate
+                                                                                              : McpRegistrationIssue.OldRegistration));
         }
     }
 
@@ -219,7 +218,7 @@ public static class McpRegistrationAudit {
             block.Remove(name);
     }
 
-    static KcapMcpServer? FindDescriptor(string name) =>
+    static KcapMcpServer? Current(string name) =>
         KcapMcpServers.All.FirstOrDefault(s => string.Equals(s.Name, name, StringComparison.OrdinalIgnoreCase));
 
     static string? StringValue(JsonNode? node) =>

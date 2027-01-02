@@ -230,20 +230,16 @@ public class CodexConfigTomlTests {
         await Assert.That(change).IsEqualTo(CodexConfigToml.Change.Updated);
 
         var servers  = (TomlTable)ReadToml(path)["mcp_servers"];
-        var review   = (TomlTable)servers["kcap-review"];
-        var sessions = (TomlTable)servers["kcap-sessions"];
-        var flows    = (TomlTable)servers["kcap-flows"];
-        var memory   = (TomlTable)servers["kcap-memory"];
+        await Assert.That(servers.Keys).IsEquivalentTo(["kcap-work", "kcap-knowledge", "kcap-sharing", "kcap-flows"]);
 
         // Registered command is the resolved native binary (injected seam), not the wrapper-resolved "kcap".
-        await Assert.That((string)review["command"]).IsEqualTo(TestBinaryPath);
-        await Assert.That(ArgsOf(review)).IsEquivalentTo(new[] { "mcp", "review" });
-        await Assert.That((string)sessions["command"]).IsEqualTo(TestBinaryPath);
-        await Assert.That(ArgsOf(sessions)).IsEquivalentTo(new[] { "mcp", "sessions" });
-        await Assert.That(ArgsOf(flows)).IsEquivalentTo(new[] { "mcp", "flows" });
-        // kcap-memory is now auto-registered for Codex too.
-        await Assert.That((string)memory["command"]).IsEqualTo(TestBinaryPath);
-        await Assert.That(ArgsOf(memory)).IsEquivalentTo(new[] { "mcp", "memory" });
+        foreach (var (name, toolsets) in new[] {
+                     ("kcap-work", "workitems,plans,sessions,review,handoff,analytics"), ("kcap-knowledge", "memory,knowledge"),
+                     ("kcap-sharing", "pages,sharing,pass"), ("kcap-flows", "flows") }) {
+            var server = (TomlTable)servers[name];
+            await Assert.That((string)server["command"]).IsEqualTo(TestBinaryPath);
+            await Assert.That(ArgsOf(server)).IsEquivalentTo(["mcp", "--toolsets", toolsets]);
+        }
         await Assert.That(File.Exists(Path.Combine(Path.GetDirectoryName(path)!, "mcp-ownership-v1.json"))).IsTrue();
     }
 
@@ -259,31 +255,27 @@ public class CodexConfigTomlTests {
             ((TomlTable)servers[name]).TryGetValue("default_tools_approval_mode", out var v) ? (string)v : null;
 
         // Reads, and writes that land only in the session's own Capacitor record, never prompt.
-        await Assert.That(Mode("kcap-review")).IsEqualTo("approve");
-        await Assert.That(Mode("kcap-sessions")).IsEqualTo("approve");
-        await Assert.That(Mode("kcap-analytics")).IsEqualTo("approve");
-        await Assert.That(Mode("kcap-workitems")).IsEqualTo("approve");
-        await Assert.That(Mode("kcap-plans")).IsEqualTo("approve");
+        await Assert.That(Mode("kcap-work")).IsEqualTo("approve");
         // A paid hosted launch and anything that can widen an audience stay on the tool annotations.
         await Assert.That(Mode("kcap-flows")).IsNull();
-        await Assert.That(Mode("kcap-memory")).IsNull();
-        await Assert.That(Mode("kcap-pages")).IsNull();
+        await Assert.That(Mode("kcap-knowledge")).IsNull();
+        await Assert.That(Mode("kcap-sharing")).IsNull();
     }
 
     [Test]
     public async Task RegisterKcapMcpServers_preserves_existing_entries_without_claiming_or_healing() {
         using var tmp = new TempDir();
         var path = tmp.GetResolvedPath("config.toml");
-        // Pre-existing kcap entries: kcap-review with no approval mode (older install); kcap-sessions
+        // Pre-existing kcap entries: kcap-work with no approval mode (older install); kcap-sharing
         // where the user deliberately chose "prompt".
         File.WriteAllText(path, """
-            [mcp_servers.kcap-review]
+            [mcp_servers.kcap-work]
             command = "kcap"
-            args = ["mcp", "review"]
+            args = ["mcp", "--toolsets", "workitems,plans,sessions,review,handoff,analytics"]
 
-            [mcp_servers.kcap-sessions]
+            [mcp_servers.kcap-sharing]
             command = "kcap"
-            args = ["mcp", "sessions"]
+            args = ["mcp", "--toolsets", "pages,sharing,pass"]
             default_tools_approval_mode = "prompt"
             """);
 
@@ -291,47 +283,47 @@ public class CodexConfigTomlTests {
 
         await Assert.That(change).IsEqualTo(CodexConfigToml.Change.Updated);
         var servers = (TomlTable)ReadToml(path)["mcp_servers"];
-        await Assert.That(((TomlTable)servers["kcap-review"]).ContainsKey("default_tools_approval_mode")).IsFalse();
-        await Assert.That((string)((TomlTable)servers["kcap-sessions"])["default_tools_approval_mode"]).IsEqualTo("prompt");  // user choice preserved
+        await Assert.That(((TomlTable)servers["kcap-work"]).ContainsKey("default_tools_approval_mode")).IsFalse();
+        await Assert.That((string)((TomlTable)servers["kcap-sharing"])["default_tools_approval_mode"]).IsEqualTo("prompt");  // user choice preserved
     }
 
     [Test]
     public async Task RegisterKcapMcpServers_does_not_auto_approve_a_foreign_same_named_entry() {
         using var tmp = new TempDir();
         var path = tmp.GetResolvedPath("config.toml");
-        // A user-authored server that shares the name "kcap-review" but is NOT kcap (different command).
+        // A user-authored server that shares the name "kcap-work" but is NOT kcap (different command).
         // The heal must NOT auto-approve it — ownership is keyed off command == "kcap".
         File.WriteAllText(path, """
-            [mcp_servers.kcap-review]
+            [mcp_servers.kcap-work]
             command = "my-wrapper"
             args = ["review"]
             """);
 
         CodexConfigToml.RegisterKcapMcpServers(path);
 
-        var review = (TomlTable)((TomlTable)ReadToml(path)["mcp_servers"])["kcap-review"];
-        await Assert.That((string)review["command"]).IsEqualTo("my-wrapper");                 // untouched
-        await Assert.That(review.ContainsKey("default_tools_approval_mode")).IsFalse();        // NOT auto-approved
+        var work = (TomlTable)((TomlTable)ReadToml(path)["mcp_servers"])["kcap-work"];
+        await Assert.That((string)work["command"]).IsEqualTo("my-wrapper");                 // untouched
+        await Assert.That(work.ContainsKey("default_tools_approval_mode")).IsFalse();        // NOT auto-approved
     }
 
     [Test]
     public async Task RegisterKcapMcpServers_does_not_auto_approve_kcap_named_entry_with_wrong_args() {
         using var tmp = new TempDir();
         var path = tmp.GetResolvedPath("config.toml");
-        // command == "kcap" but args point at the WRITE-capable memory server under the read-only
-        // "kcap-review" name. The heal must NOT auto-approve it — args don't match the expected
-        // read-only server's args, and the heal never rewrites args.
+        // command == "kcap" but args point at the memory tools under the approved
+        // "kcap-work" name. The heal must NOT auto-approve it — args don't match the approved
+        // server's args, and the heal never rewrites args.
         File.WriteAllText(path, """
-            [mcp_servers.kcap-review]
+            [mcp_servers.kcap-work]
             command = "kcap"
-            args = ["mcp", "memory"]
+            args = ["mcp", "--toolsets", "memory"]
             """);
 
         CodexConfigToml.RegisterKcapMcpServers(path);
 
-        var review = (TomlTable)((TomlTable)ReadToml(path)["mcp_servers"])["kcap-review"];
-        await Assert.That(review.ContainsKey("default_tools_approval_mode")).IsFalse();  // NOT auto-approved
-        await Assert.That(ArgsOf(review)).IsEquivalentTo(new[] { "mcp", "memory" });      // args untouched
+        var work = (TomlTable)((TomlTable)ReadToml(path)["mcp_servers"])["kcap-work"];
+        await Assert.That(work.ContainsKey("default_tools_approval_mode")).IsFalse();  // NOT auto-approved
+        await Assert.That(ArgsOf(work)).IsEquivalentTo(new[] { "mcp", "--toolsets", "memory" });      // args untouched
     }
 
     [Test]
@@ -344,10 +336,9 @@ public class CodexConfigTomlTests {
         CodexConfigToml.RegisterKcapMcpServers(path);
 
         var text = File.ReadAllText(path);
-        await Assert.That(text).Contains("[mcp_servers.kcap-review]");
-        await Assert.That(text).Contains("[mcp_servers.kcap-sessions]");
+        await Assert.That(text).Contains("[mcp_servers.kcap-work]");
         await Assert.That(text).Contains("[mcp_servers.kcap-flows]");
-        await Assert.That(text).Contains("[mcp_servers.kcap-memory]");
+        await Assert.That(text).Contains("[mcp_servers.kcap-knowledge]");
         await Assert.That(text).DoesNotContain("mcpServers");
     }
 
@@ -359,7 +350,7 @@ public class CodexConfigTomlTests {
         CodexConfigToml.RegisterKcapMcpServers(path, resolveBinaryPath: () => null);
 
         var servers = (TomlTable)ReadToml(path)["mcp_servers"];
-        await Assert.That((string)((TomlTable)servers["kcap-review"])["command"]).IsEqualTo("kcap");
+        await Assert.That((string)((TomlTable)servers["kcap-work"])["command"]).IsEqualTo("kcap");
     }
 
     [Test]
@@ -374,8 +365,8 @@ public class CodexConfigTomlTests {
 
         await Assert.That(change).IsEqualTo(CodexConfigToml.Change.Updated);
         var servers = (TomlTable)ReadToml(path)["mcp_servers"];
-        await Assert.That((string)((TomlTable)servers["kcap-review"])["command"]).IsEqualTo("/opt/b/kcap");
-        await Assert.That((string)((TomlTable)servers["kcap-sessions"])["command"]).IsEqualTo("/opt/b/kcap");
+        await Assert.That((string)((TomlTable)servers["kcap-work"])["command"]).IsEqualTo("/opt/b/kcap");
+        await Assert.That((string)((TomlTable)servers["kcap-sharing"])["command"]).IsEqualTo("/opt/b/kcap");
 
         // And the heal is idempotent once current.
         var again = CodexConfigToml.RegisterKcapMcpServers(path, resolveBinaryPath: () => "/opt/b/kcap");
@@ -391,27 +382,28 @@ public class CodexConfigTomlTests {
         // The user edits the owned entry — fingerprint no longer matches, so the relayout
         // heal must relinquish the claim and preserve the customization.
         var root = ReadToml(path);
-        var review = (TomlTable)((TomlTable)root["mcp_servers"])["kcap-review"];
-        review["env"] = new TomlTable { ["KCAP_URL"] = "https://x" };
+        var work = (TomlTable)((TomlTable)root["mcp_servers"])["kcap-work"];
+        work["env"] = new TomlTable { ["KCAP_URL"] = "https://x" };
         File.WriteAllText(path, TomlSerializer.Serialize(root));
 
         CodexConfigToml.RegisterKcapMcpServers(path, resolveBinaryPath: () => "/opt/b/kcap");
 
-        var after = (TomlTable)((TomlTable)ReadToml(path)["mcp_servers"])["kcap-review"];
+        var after = (TomlTable)((TomlTable)ReadToml(path)["mcp_servers"])["kcap-work"];
         await Assert.That((string)after["command"]).IsEqualTo("/opt/a/kcap"); // untouched
         await Assert.That(after.ContainsKey("env")).IsTrue();                 // customization preserved
     }
 
     [Test]
-    public async Task RegisterKcapMcpServers_gives_only_the_flows_entry_a_tool_timeout() {
+    public async Task RegisterKcapMcpServers_gives_only_sharing_and_flows_a_tool_timeout() {
         using var tmp = new TempDir();
         var path = tmp.GetResolvedPath("config.toml");
 
         CodexConfigToml.RegisterKcapMcpServers(path, resolveBinaryPath: () => TestBinaryPath);
 
         var servers = (TomlTable)ReadToml(path)["mcp_servers"];
-        await Assert.That((long)((TomlTable)servers["kcap-flows"])["tool_timeout_sec"]).IsEqualTo(600L);
-        foreach (var name in new[] { "kcap-review", "kcap-sessions", "kcap-memory", "kcap-workitems" })
+        foreach (var name in new[] { "kcap-sharing", "kcap-flows" })
+            await Assert.That((long)((TomlTable)servers[name])["tool_timeout_sec"]).IsEqualTo(600L);
+        foreach (var name in new[] { "kcap-work", "kcap-knowledge" })
             await Assert.That(((TomlTable)servers[name]).ContainsKey("tool_timeout_sec")).IsFalse();
     }
 
@@ -471,7 +463,7 @@ public class CodexConfigTomlTests {
 
         var servers = (TomlTable)ReadToml(path)["mcp_servers"];
         await Assert.That(servers.ContainsKey("kcap-artefacts")).IsFalse();
-        await Assert.That(servers.ContainsKey("kcap-pages")).IsTrue();
+        await Assert.That(servers.ContainsKey("kcap-sharing")).IsTrue();
     }
 
     [Test]
@@ -573,10 +565,7 @@ public class CodexConfigTomlTests {
 
         var servers = (TomlTable)root["mcp_servers"];
         await Assert.That((string)((TomlTable)servers["my-tool"])["command"]).IsEqualTo("my-tool"); // user's preserved
-        await Assert.That(servers.ContainsKey("kcap-review")).IsTrue();
-        await Assert.That(servers.ContainsKey("kcap-sessions")).IsTrue();
-        await Assert.That(servers.ContainsKey("kcap-flows")).IsTrue();
-        await Assert.That(servers.ContainsKey("kcap-memory")).IsTrue();
+        await Assert.That(servers.Keys).IsEquivalentTo(["my-tool", .. Capacitor.Cli.Core.Mcp.KcapMcpServers.ForCodex.Select(s => s.Name)]);
     }
 
     [Test]
@@ -586,19 +575,19 @@ public class CodexConfigTomlTests {
         var path = tmp.GetResolvedPath("config.toml");
         File.WriteAllText(path,
             """
-            [mcp_servers.kcap-sessions]
+            [mcp_servers.kcap-work]
             command = "/opt/homebrew/bin/kcap"
-            args = ["mcp", "sessions"]
+            args = ["mcp", "--toolsets", "workitems,plans,sessions,review,handoff,analytics"]
             """);
 
         var change = CodexConfigToml.RegisterKcapMcpServers(path, resolveBinaryPath: () => TestBinaryPath);
 
-        // kcap-review added; kcap-sessions left as-is → overall Updated.
+        // the others added; kcap-work left as-is → overall Updated.
         await Assert.That(change).IsEqualTo(CodexConfigToml.Change.Updated);
 
         var servers = (TomlTable)ReadToml(path)["mcp_servers"];
-        await Assert.That((string)((TomlTable)servers["kcap-sessions"])["command"]).IsEqualTo("/opt/homebrew/bin/kcap");
-        await Assert.That((string)((TomlTable)servers["kcap-review"])["command"]).IsEqualTo(TestBinaryPath);
+        await Assert.That((string)((TomlTable)servers["kcap-work"])["command"]).IsEqualTo("/opt/homebrew/bin/kcap");
+        await Assert.That((string)((TomlTable)servers["kcap-flows"])["command"]).IsEqualTo(TestBinaryPath);
     }
 
     [Test]

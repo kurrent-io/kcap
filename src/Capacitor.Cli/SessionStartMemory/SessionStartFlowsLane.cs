@@ -23,7 +23,7 @@ internal sealed class SessionStartFlowsLane(Func<CancellationToken, Task<HttpCli
         "## Waiting\n" +
         "This session is a hosted agent: it keeps running between turns but acts only when input arrives. Whenever your " +
         "next step waits on something that finishes later (CI, a review, a PR, a deploy, a long build, a request to check " +
-        "back), call `schedule_wakeup` from kcap-flows, 1 minute to 7 days ahead, with a prompt naming what to check, then " +
+        "back), call `schedule_wakeup` from the kcap flows MCP tools, 1 minute to 7 days ahead, with a prompt naming what to check, then " +
         "end your turn. Never wait with `sleep`, a Monitor, a polling loop or a background job's completion notice: a job " +
         "can hang and never finish, so schedule a wake-up even when you expect its notice. Never end a turn promising to " +
         "check back: kcap cannot see any of these, they end with your process, and nothing brings you back unless you " +

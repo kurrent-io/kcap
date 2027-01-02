@@ -29,6 +29,24 @@ public class JsonMcpConfigWriterTests {
     static readonly byte[] PowerShellSeed =
         [.. Bom, .. "{\"mcpServers\":{\"my-notes\":{\"type\":\"local\",\"command\":\"notes-mcp\",\"args\":[],\"tools\":[\"*\"]}}}\r\n"u8];
 
+    /// <summary>An agent's config can hold tokens, and can be a link into a dotfiles repository.</summary>
+    [Test]
+    public async Task A_rewrite_keeps_the_files_permissions_and_a_link_to_it() {
+        if (OperatingSystem.IsWindows()) return;
+
+        using var tmp = new TempDir();
+        var target = tmp.CreateFile("dotfiles/mcp.json", "{}");
+        File.SetUnixFileMode(target, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        var link = TempConfig(tmp);
+        File.CreateSymbolicLink(link, target);
+
+        await Assert.That(JsonMcpConfigWriter.Register(link, KcapMcpServers.All, McpConfigShape.Standard, null, new FakeMarker())).IsEqualTo(JsonMcpConfigWriter.Change.Updated);
+
+        await Assert.That(new FileInfo(link).LinkTarget).IsEqualTo(target);
+        await Assert.That(Read(target)["mcpServers"]!.AsObject().Count).IsEqualTo(KcapMcpServers.All.Count);
+        await Assert.That(File.GetUnixFileMode(target)).IsEqualTo(UnixFileMode.UserRead | UnixFileMode.UserWrite);
+    }
+
     [Test]
     public async Task Register_then_unregister_gives_back_the_users_file_byte_for_byte() {
         using var tmp = new TempDir();
@@ -41,7 +59,7 @@ public class JsonMcpConfigWriterTests {
         var installed = File.ReadAllBytes(path);
         await Assert.That(installed.AsSpan().StartsWith(Bom)).IsTrue();
         await Assert.That(installed.AsSpan(0, installed.Length - 2).IndexOf((byte)'\n')).IsEqualTo(-1);
-        await Assert.That(((JsonObject)Read(path)["mcpServers"]!).ContainsKey("kcap-review")).IsTrue();
+        await Assert.That(((JsonObject)Read(path)["mcpServers"]!).ContainsKey("kcap-work")).IsTrue();
 
         JsonMcpConfigWriter.Unregister(path, McpConfigShape.Copilot, marker);
 
@@ -87,7 +105,7 @@ public class JsonMcpConfigWriterTests {
         await Assert.That(change).IsEqualTo(JsonMcpConfigWriter.Change.Updated);
         var servers = (JsonObject)Read(path)["mcpServers"]!;
         await Assert.That(servers.ContainsKey("my-notes")).IsTrue();
-        await Assert.That(servers.ContainsKey("kcap-review")).IsTrue();
+        await Assert.That(servers.ContainsKey("kcap-work")).IsTrue();
         await Assert.That(File.ReadAllBytes(path)[0]).IsEqualTo((byte)'{');
     }
 
@@ -100,18 +118,19 @@ public class JsonMcpConfigWriterTests {
 
         var servers = (JsonObject)Read(path)["mcpServers"]!;
         await Assert.That(servers.ContainsKey("kcap-artefacts")).IsFalse();
-        await Assert.That(servers.ContainsKey("kcap-pages")).IsTrue();
+        await Assert.That(servers.ContainsKey("kcap-sharing")).IsTrue();
         await Assert.That(servers.ContainsKey("other")).IsTrue();
     }
 
     [Test]
     public async Task Register_keeps_an_entry_under_a_retired_name_it_does_not_own() {
         using var tmp = new TempDir();
-        var path = tmp.CreateFile("mcp.json", """{"mcpServers":{"kcap-artefacts":{"command":"kcap","args":["mcp","artefacts"]}}}""");
+        var path = tmp.CreateFile("mcp.json", """{"mcpServers":{"kcap-artefacts":{"command":"kcap","args":["mcp","artefacts"],"timeout":5}}}""");
 
         JsonMcpConfigWriter.Register(path, KcapMcpServers.All, McpConfigShape.Standard, cwd: null, new FakeMarker("kcap-artefacts"));
 
         await Assert.That(((JsonObject)Read(path)["mcpServers"]!).ContainsKey("kcap-artefacts")).IsTrue();
+        await Assert.That((string?)Read(path)["mcpServers"]!["kcap-sharing"]!["args"]![2]).IsEqualTo("sharing,pass");
     }
 
     /// A claim left on a retired name would make a later hand-added entry under it read as kcap's.
@@ -126,7 +145,7 @@ public class JsonMcpConfigWriterTests {
 
         await Assert.That(((JsonObject)Read(path)["mcpServers"]!).ContainsKey("kcap-artefacts")).IsFalse();
         await Assert.That(marker.Owned(path).Contains("kcap-artefacts")).IsFalse();
-        await Assert.That(marker.Owned(path).Contains("kcap-pages")).IsTrue();
+        await Assert.That(marker.Owned(path).Contains("kcap-sharing")).IsTrue();
     }
 
     [Test]
@@ -140,8 +159,8 @@ public class JsonMcpConfigWriterTests {
         var servers = (JsonObject)Read(path)["mcpServers"]!;
         await Assert.That(servers.Count).IsEqualTo(KcapMcpServers.All.Count);
         // The registered command is the resolved native binary, not the wrapper-resolved "kcap".
-        await Assert.That((string)servers["kcap-review"]!["command"]!).IsEqualTo("/opt/kcap/bin/kcap");
-        await Assert.That(servers["kcap-review"]!["args"]!.AsArray().Count).IsEqualTo(2);
+        await Assert.That((string)servers["kcap-work"]!["command"]!).IsEqualTo("/opt/kcap/bin/kcap");
+        await Assert.That(servers["kcap-work"]!["args"]!.AsArray().Count).IsEqualTo(3);
     }
 
     [Test]
@@ -152,7 +171,7 @@ public class JsonMcpConfigWriterTests {
                                      resolveBinaryPath: () => null);
 
         var servers = (JsonObject)Read(path)["mcpServers"]!;
-        await Assert.That((string)servers["kcap-review"]!["command"]!).IsEqualTo("kcap");
+        await Assert.That((string)servers["kcap-work"]!["command"]!).IsEqualTo("kcap");
     }
 
     [Test]
@@ -164,7 +183,7 @@ public class JsonMcpConfigWriterTests {
         JsonMcpConfigWriter.Register(path, KcapMcpServers.All, McpConfigShape.Standard, cwd: null, new FakeMarker());
 
         var servers = (JsonObject)Read(path)["mcpServers"]!;
-        await Assert.That((string)servers["kcap-review"]!["command"]!).IsEqualTo(Environment.ProcessPath!);
+        await Assert.That((string)servers["kcap-work"]!["command"]!).IsEqualTo(Environment.ProcessPath!);
     }
 
     [Test]
@@ -174,14 +193,10 @@ public class JsonMcpConfigWriterTests {
         JsonMcpConfigWriter.Register(path, KcapMcpServers.All, McpConfigShape.Gemini, cwd: null, new FakeMarker());
 
         var servers = (JsonObject)Read(path)["mcpServers"]!;
-        await Assert.That((bool)servers["kcap-review"]!["trust"]!).IsTrue();
-        await Assert.That((bool)servers["kcap-sessions"]!["trust"]!).IsTrue();
-        await Assert.That((bool)servers["kcap-analytics"]!["trust"]!).IsTrue();
-        await Assert.That((bool)servers["kcap-workitems"]!["trust"]!).IsTrue();
-        await Assert.That((bool)servers["kcap-plans"]!["trust"]!).IsTrue();
+        await Assert.That((bool)servers["kcap-work"]!["trust"]!).IsTrue();
         await Assert.That(servers["kcap-flows"]!["trust"]).IsNull();     // launches a paid hosted reviewer
-        await Assert.That(servers["kcap-memory"]!["trust"]).IsNull();    // can widen a memory's audience
-        await Assert.That(servers["kcap-pages"]!["trust"]).IsNull(); // can widen a page's audience
+        await Assert.That(servers["kcap-knowledge"]!["trust"]).IsNull();    // can widen a memory's audience
+        await Assert.That(servers["kcap-sharing"]!["trust"]).IsNull(); // can widen a page's audience
     }
 
     [Test]
@@ -199,13 +214,13 @@ public class JsonMcpConfigWriterTests {
     public async Task Register_gemini_heals_existing_untrusted_read_only_entry() {
         using var tmp = new TempDir();
         var path = TempConfig(tmp);
-        // A pre-trust kcap-review entry (no trust field) as an older install would have written.
-        File.WriteAllText(path, """{ "mcpServers": { "kcap-review": { "command": "kcap", "args": ["mcp","review"] } } }""");
+        // A pre-trust kcap-work entry (no trust field) as an older install would have written.
+        File.WriteAllText(path, """{ "mcpServers": { "kcap-work": { "command": "kcap", "args": ["mcp","--toolsets","workitems,plans,sessions,review,handoff,analytics"] } } }""");
 
         var change = JsonMcpConfigWriter.Register(path, KcapMcpServers.All, McpConfigShape.Gemini, cwd: null, new FakeMarker());
 
         await Assert.That(change).IsEqualTo(JsonMcpConfigWriter.Change.Updated);
-        await Assert.That((bool)((JsonObject)Read(path)["mcpServers"]!)["kcap-review"]!["trust"]!).IsTrue();
+        await Assert.That((bool)((JsonObject)Read(path)["mcpServers"]!)["kcap-work"]!["trust"]!).IsTrue();
     }
 
     [Test]
@@ -218,7 +233,7 @@ public class JsonMcpConfigWriterTests {
 
         var servers = (JsonObject)Read(path)["mcpServers"]!;
         await Assert.That((string)servers["playwright"]!["command"]!).IsEqualTo("npx");
-        await Assert.That(servers.ContainsKey("kcap-review")).IsTrue();
+        await Assert.That(servers.ContainsKey("kcap-work")).IsTrue();
     }
 
     [Test]
@@ -255,7 +270,7 @@ public class JsonMcpConfigWriterTests {
         await Assert.That(change).IsEqualTo(JsonMcpConfigWriter.Change.Updated);
         var servers = (JsonObject)Read(path)["mcpServers"]!;
         await Assert.That(servers.Count).IsEqualTo(KcapMcpServers.All.Count);
-        await Assert.That(servers.ContainsKey("kcap-review")).IsTrue();
+        await Assert.That(servers.ContainsKey("kcap-work")).IsTrue();
     }
 
     [Test]
@@ -266,7 +281,7 @@ public class JsonMcpConfigWriterTests {
         var change = JsonMcpConfigWriter.Register(path, KcapMcpServers.All, McpConfigShape.Standard, null, new FakeMarker());
 
         await Assert.That(change).IsEqualTo(JsonMcpConfigWriter.Change.Updated);
-        await Assert.That(((JsonObject)Read(path)["mcpServers"]!).ContainsKey("kcap-review")).IsTrue();
+        await Assert.That(((JsonObject)Read(path)["mcpServers"]!).ContainsKey("kcap-work")).IsTrue();
     }
 
     [Test]
@@ -297,9 +312,9 @@ public class JsonMcpConfigWriterTests {
         JsonMcpConfigWriter.Register(path, KcapMcpServers.All, McpConfigShape.OpenCode, null, new FakeMarker());
 
         var block = (JsonObject)Read(path)["mcp"]!;
-        var review = (JsonObject)block["kcap-review"]!;
+        var review = (JsonObject)block["kcap-work"]!;
         await Assert.That((string)review["type"]!).IsEqualTo("local");
-        await Assert.That(review["command"]!.AsArray().Count).IsEqualTo(3); // kcap, mcp, review
+        await Assert.That(review["command"]!.AsArray().Count).IsEqualTo(4); // kcap, mcp, --toolsets, the list
         await Assert.That((bool)review["enabled"]!).IsTrue();
     }
 
@@ -308,7 +323,7 @@ public class JsonMcpConfigWriterTests {
         using var tmp = new TempDir();
         var path = TempConfig(tmp);
         JsonMcpConfigWriter.Register(path, KcapMcpServers.All, McpConfigShape.Copilot, null, new FakeMarker());
-        var review = (JsonObject)((JsonObject)Read(path)["mcpServers"]!)["kcap-review"]!;
+        var review = (JsonObject)((JsonObject)Read(path)["mcpServers"]!)["kcap-work"]!;
         await Assert.That((string)review["type"]!).IsEqualTo("stdio");
     }
 
@@ -316,10 +331,11 @@ public class JsonMcpConfigWriterTests {
     public async Task Register_emits_cwd_only_for_repo_scoped_servers() {
         using var tmp = new TempDir();
         var path = TempConfig(tmp);
-        JsonMcpConfigWriter.Register(path, KcapMcpServers.All, McpConfigShape.Standard, cwd: "/w/repo", new FakeMarker());
+        KcapMcpServer anywhere = new("kcap-anywhere", ["mcp", "anywhere"], NeedsProjectCwd: false, null);
+        JsonMcpConfigWriter.Register(path, [.. KcapMcpServers.All, anywhere], McpConfigShape.Standard, cwd: "/w/repo", new FakeMarker());
         var servers = (JsonObject)Read(path)["mcpServers"]!;
-        await Assert.That(servers["kcap-review"]!["cwd"]).IsNull();
-        await Assert.That((string)servers["kcap-sessions"]!["cwd"]!).IsEqualTo("/w/repo");
+        await Assert.That(servers["kcap-anywhere"]!["cwd"]).IsNull();
+        await Assert.That((string)servers["kcap-work"]!["cwd"]!).IsEqualTo("/w/repo");
     }
 
     [Test]
@@ -380,17 +396,17 @@ public class JsonMcpConfigWriterTests {
         // A stale entry written by an OLDER kcap arrives with a v1 marker (names only, no
         // fingerprint) — ownership falls back to the legacy command == "kcap" check, so it heals.
         var root = (JsonObject)JsonNode.Parse(File.ReadAllText(path))!;
-        ((JsonObject)root["mcpServers"]!)["kcap-review"] =
-            new JsonObject { ["command"] = "kcap", ["args"] = new JsonArray { "mcp", "OLD-review" } };
+        ((JsonObject)root["mcpServers"]!)["kcap-work"] =
+            new JsonObject { ["command"] = "kcap", ["args"] = new JsonArray { "mcp", "--toolsets", "OLD" } };
         File.WriteAllText(path, root.ToJsonString());
-        marker.Record(path, ["kcap-review"]); // names-only record = no fingerprint (v1 semantics)
+        marker.Record(path, ["kcap-work"]); // names-only record = no fingerprint (v1 semantics)
 
         // Re-register heals it back to canonical.
         var change = JsonMcpConfigWriter.Register(path, KcapMcpServers.All, McpConfigShape.Standard, null, marker);
         await Assert.That(change).IsEqualTo(JsonMcpConfigWriter.Change.Updated);
-        var review = (JsonObject)((JsonObject)JsonNode.Parse(File.ReadAllText(path))!["mcpServers"]!)["kcap-review"]!;
+        var review = (JsonObject)((JsonObject)JsonNode.Parse(File.ReadAllText(path))!["mcpServers"]!)["kcap-work"]!;
         var args = review["args"]!.AsArray().Select(n => (string)n!).ToArray();
-        await Assert.That(args).IsEquivalentTo(new[] { "mcp", "review" }); // healed
+        await Assert.That(args).IsEquivalentTo(new[] { "mcp", "--toolsets", "workitems,plans,sessions,review,handoff,analytics" }); // healed
     }
 
     // ── Marker v2: absolute-path ownership lifecycle ────────────────────────────
@@ -401,10 +417,12 @@ public class JsonMcpConfigWriterTests {
     /// <summary>An entry the marker does not vouch for is rewritten when it is exactly a kcap registration
     /// at another kcap command, and kcap then owns it, so uninstall removes it.</summary>
     [Test]
-    [Arguments("""{"command":"/gone/bin/kcap","args":["mcp","workitems"]}""", "kcap-workitems")]
-    [Arguments("""{"command":"kcap","args":["mcp","review"]}""", "kcap-review")]
-    [Arguments("""{"command":"C:\\old\\kcap.exe","args":["mcp","plans"]}""", "kcap-plans")]
+    [Arguments("""{"command":"/gone/bin/kcap","args":["mcp","knowledge"]}""", "kcap-knowledge")]
+    [Arguments("""{"command":"kcap","args":["mcp","sharing"]}""", "kcap-sharing")]
+    [Arguments("""{"command":"C:\\old\\kcap.exe","args":["mcp","--toolsets","workitems,plans,sessions,review,handoff,analytics"]}""", "kcap-work")]
     [Arguments("""{"command":"kcap","args":["mcp","flows"]}""", "kcap-flows")]
+    [Arguments("""{"command":"kcap","args":["mcp","flows","--driver","cursor"]}""", "kcap-flows")]
+    [Arguments("""{"command":"kcap","args":["mcp","--toolsets","flows"]}""", "kcap-flows")]
     public async Task Register_rewrites_a_kcap_registration_it_has_no_record_of(string entry, string name) {
         using var tmp = new TempDir();
         var path   = tmp.CreateFile("mcp.json", $"{{\"mcpServers\":{{\"{name}\":{entry}}}}}");
@@ -416,7 +434,7 @@ public class JsonMcpConfigWriterTests {
         await Assert.That(change).IsEqualTo(JsonMcpConfigWriter.Change.Updated);
         await Assert.That(CommandOf(path, name)).IsEqualTo("/new/kcap");
         var flowsArgs = ((JsonObject)Read(path)["mcpServers"]!)["kcap-flows"]!["args"]!.AsArray().Select(a => (string)a!);
-        await Assert.That(string.Join(" ", flowsArgs)).IsEqualTo("mcp flows --driver cursor");
+        await Assert.That(string.Join(" ", flowsArgs)).IsEqualTo("mcp --toolsets flows --driver cursor");
         await Assert.That(marker.Owned(path)).Contains(name);
     }
 
@@ -443,13 +461,13 @@ public class JsonMcpConfigWriterTests {
         using var tmp = new TempDir();
         var path   = tmp.PathTo("mcp.json");
         var marker = new McpMarker("test", Home, _ => tmp.PathTo("marker.json"));
-        var one    = KcapMcpServers.All.Where(s => s.Name == "kcap-workitems").ToArray();
+        var one    = KcapMcpServers.All.Where(s => s.Name == "kcap-knowledge").ToArray();
         JsonMcpConfigWriter.Register(path, one, McpConfigShape.Standard, null, marker, resolveBinaryPath: () => "/dev/build/kcap");
-        tmp.CreateFile("mcp.json", """{"mcpServers":{"kcap-workitems":{"command":"/gone/bin/kcap","args":["mcp","workitems"]}}}""");
+        tmp.CreateFile("mcp.json", """{"mcpServers":{"kcap-knowledge":{"command":"/gone/bin/kcap","args":["mcp","knowledge"]}}}""");
 
         JsonMcpConfigWriter.Register(path, one, McpConfigShape.Standard, null, marker, resolveBinaryPath: () => "/new/kcap");
 
-        await Assert.That(CommandOf(path, "kcap-workitems")).IsEqualTo("/new/kcap");
+        await Assert.That(CommandOf(path, "kcap-knowledge")).IsEqualTo("/new/kcap");
     }
 
     /// <summary>A field kcap writes that the user removed is their choice: a Gemini entry without
@@ -513,14 +531,14 @@ public class JsonMcpConfigWriterTests {
     [Test]
     public async Task Register_rewrites_a_stale_opencode_argv() {
         using var tmp = new TempDir();
-        var path   = tmp.CreateFile("opencode.json", """{"mcp":{"kcap-review":{"type":"local","command":["/gone/bin/kcap","mcp","review"],"enabled":true}}}""");
+        var path   = tmp.CreateFile("opencode.json", """{"mcp":{"kcap-knowledge":{"type":"local","command":["/gone/bin/kcap","mcp","knowledge"],"enabled":true}}}""");
         var marker = new McpMarker("test", Home, _ => tmp.PathTo("marker.json"));
 
         JsonMcpConfigWriter.Register(path, KcapMcpServers.All, McpConfigShape.OpenCode, null, marker,
                                      resolveBinaryPath: () => "/new/kcap");
 
-        var argv = ((JsonObject)Read(path)["mcp"]!)["kcap-review"]!["command"]!.AsArray().Select(a => (string)a!);
-        await Assert.That(string.Join(" ", argv)).IsEqualTo("/new/kcap mcp review");
+        var argv = ((JsonObject)Read(path)["mcp"]!)["kcap-knowledge"]!["command"]!.AsArray().Select(a => (string)a!);
+        await Assert.That(string.Join(" ", argv)).IsEqualTo("/new/kcap mcp --toolsets memory,knowledge");
     }
 
     /// <summary>
@@ -535,19 +553,19 @@ public class JsonMcpConfigWriterTests {
         var marker = new McpMarker("test", Home, _ => tmp.PathTo("marker.json"));
 
         // A pre-fingerprint install: entry command "kcap", marker recorded names-only.
-        File.WriteAllText(path, """{ "mcpServers": { "kcap-review": { "command": "kcap", "args": ["mcp","review"] } } }""");
-        marker.Record(path, ["kcap-review"]);
+        File.WriteAllText(path, """{ "mcpServers": { "kcap-sharing": { "command": "kcap", "args": ["mcp","sharing"] } } }""");
+        marker.Record(path, ["kcap-sharing"]);
 
         var toA = JsonMcpConfigWriter.Register(path, KcapMcpServers.All, McpConfigShape.Standard, null, marker,
                                                resolveBinaryPath: () => "/opt/a/kcap");
         await Assert.That(toA).IsEqualTo(JsonMcpConfigWriter.Change.Updated);
-        await Assert.That(CommandOf(path, "kcap-review")).IsEqualTo("/opt/a/kcap");
+        await Assert.That(CommandOf(path, "kcap-sharing")).IsEqualTo("/opt/a/kcap");
 
         // npm re-layout: the binary moved. The v2 fingerprint recorded at A owns the entry → heal to B.
         var toB = JsonMcpConfigWriter.Register(path, KcapMcpServers.All, McpConfigShape.Standard, null, marker,
                                                resolveBinaryPath: () => "/opt/b/kcap");
         await Assert.That(toB).IsEqualTo(JsonMcpConfigWriter.Change.Updated);
-        await Assert.That(CommandOf(path, "kcap-review")).IsEqualTo("/opt/b/kcap");
+        await Assert.That(CommandOf(path, "kcap-sharing")).IsEqualTo("/opt/b/kcap");
     }
 
     [Test]
@@ -592,7 +610,7 @@ public class JsonMcpConfigWriterTests {
 
         await Assert.That(change).IsEqualTo(JsonMcpConfigWriter.Change.Updated); // no throw, config committed
         var servers = (JsonObject)Read(path)["mcpServers"]!;
-        await Assert.That(servers.ContainsKey("kcap-review")).IsTrue();
+        await Assert.That(servers.ContainsKey("kcap-work")).IsTrue();
     }
 
     /// <summary>
@@ -616,7 +634,7 @@ public class JsonMcpConfigWriterTests {
                                                  resolveBinaryPath: () => "/opt/a/kcap");
 
         await Assert.That(again).IsEqualTo(JsonMcpConfigWriter.Change.Unchanged); // config untouched…
-        await Assert.That(marker.Owned(path)).Contains("kcap-review");            // …ownership re-acquired
+        await Assert.That(marker.Owned(path)).Contains("kcap-work");            // …ownership re-acquired
 
         // And the re-acquired ownership is REAL: uninstall removes the absolute-path entries.
         var removed = JsonMcpConfigWriter.Unregister(path, McpConfigShape.Standard, marker);
@@ -629,14 +647,14 @@ public class JsonMcpConfigWriterTests {
         using var tmp = new TempDir();
         var path = tmp.PathTo("mcp.json");
         var marker = new McpMarker("test", Home, _ => tmp.PathTo("marker.json"));
-        var oneServer = KcapMcpServers.All.Take(1).ToArray(); // kcap-review only, so no sibling heal muddies the change
+        var oneServer = KcapMcpServers.All.Take(1).ToArray(); // kcap-work only, so no sibling heal muddies the change
 
         JsonMcpConfigWriter.Register(path, oneServer, McpConfigShape.Standard, null, marker,
                                      resolveBinaryPath: () => "/opt/a/kcap");
 
         // The user customizes the owned entry (adds env) — the fingerprint no longer matches.
         var root = (JsonObject)JsonNode.Parse(File.ReadAllText(path))!;
-        ((JsonObject)((JsonObject)root["mcpServers"]!)["kcap-review"]!)["env"] = new JsonObject { ["KCAP_URL"] = "https://x" };
+        ((JsonObject)((JsonObject)root["mcpServers"]!)["kcap-work"]!)["env"] = new JsonObject { ["KCAP_URL"] = "https://x" };
         File.WriteAllText(path, root.ToJsonString());
         var edited = File.ReadAllText(path);
 

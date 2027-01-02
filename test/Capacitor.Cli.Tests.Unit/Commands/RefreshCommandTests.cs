@@ -123,7 +123,7 @@ public class RefreshCommandTests {
 
     [Test]
     public async Task A_script_install_points_the_plugin_config_at_its_binary() {
-        Tmp.CreateFile("plugin/.mcp.json", """{"mcpServers":{"kcap-review":{"command":"kcap","args":["mcp","review"]}}}""");
+        Tmp.CreateFile("plugin/.mcp.json", """{"mcpServers":{"kcap-sharing":{"command":"kcap","args":["mcp","--toolsets","pages,sharing,pass"]}}}""");
 
         await new RefreshCommand(new RecordingRunner())
             .RunAsync("/x/bin/kcap", InstallKind.Script, () => Tmp.PathTo("plugin"), new StringWriter(), new StringWriter());

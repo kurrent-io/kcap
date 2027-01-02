@@ -357,17 +357,17 @@ public class CodexLauncherTests {
     [Test]
     public async Task Review_flow_force_enables_whitelisted_allowlist_server_even_if_inherited_as_disabled() {
         // Same bug as the flow-result server, on the allowlist-server path: the user's config
-        // may already carry an allowlisted kcap server (e.g. kcap-sessions) as enabled=false —
+        // may already carry an allowlisted kcap server (e.g. kcap-work) as enabled=false —
         // `-c` deep-merges over that, so it must be forced back on, not merely left alone.
         var config = new DaemonConfig { CodexPath = "codex", CapacitorPath = "/opt/kcap", ServerUrl = "https://t.example" };
         var launcher = new CodexLauncher(config, TestHarnesses.Under(Home), NullLogger<CodexLauncher>.Instance) {
-            ReadInheritedMcpServers = static () => [new("kcap-sessions")]
+            ReadInheritedMcpServers = static () => [new("kcap-work")]
         };
 
         var args = launcher.BuildArgs(NewFlowCtx(["kcap-sessions"])).Args;
 
-        await Assert.That(DisablesServer(args, "kcap-sessions")).IsFalse();
-        await Assert.That(args).Contains("mcp_servers.kcap-sessions.enabled=true");
+        await Assert.That(DisablesServer(args, "kcap-work")).IsFalse();
+        await Assert.That(args).Contains("mcp_servers.kcap-work.enabled=true");
     }
 
     [Test]
@@ -797,19 +797,29 @@ public class CodexLauncherTests {
         var dotted = args.Where(a => a.StartsWith("mcp_servers.", StringComparison.Ordinal)).ToArray();
         await Assert.That(dotted.Any(a => a.StartsWith("mcp_servers.kcap-flow-result.", StringComparison.Ordinal))).IsTrue();
 
-        var sessionsDotted = dotted.Where(a => a.StartsWith("mcp_servers.kcap-sessions.", StringComparison.Ordinal)).ToArray();
+        var sessionsDotted = dotted.Where(a => a.StartsWith("mcp_servers.kcap-work.", StringComparison.Ordinal)).ToArray();
         await Assert.That(sessionsDotted.Length).IsEqualTo(4);
-        await Assert.That(args).Contains("mcp_servers.kcap-sessions.enabled=true");
+        await Assert.That(args).Contains("mcp_servers.kcap-work.enabled=true");
 
         var command = sessionsDotted.Single(a => a.Contains(".command="));
         await Assert.That(command).Contains("/opt/kcap");
         var argsOverride = sessionsDotted.Single(a => a.Contains(".args="));
-        await Assert.That(argsOverride).Contains("mcp");
-        await Assert.That(argsOverride).Contains("sessions");
+        await Assert.That(argsOverride).Contains("[\"mcp\",\"--toolsets\",\"workitems,plans,sessions,review,handoff,analytics\",\"--read-only\"]");
         var env = sessionsDotted.Single(a => a.Contains(".env="));
         await Assert.That(env).Contains("KCAP_URL");
         await Assert.That(env).Contains("https://t.example");
         await Assert.That(env).DoesNotContain("KCAP_FLOW_AGENT_ID");
+    }
+
+    [Test]
+    public async Task ReviewFlow_allowlist_of_old_names_launches_one_read_only_server() {
+        var args = NewFlowResultLauncher().BuildArgs(NewFlowCtx(["kcap-review", "kcap-sessions"])).Args;
+
+        await Assert.That(args.Where(a => a.StartsWith("mcp_servers.", StringComparison.Ordinal) && a.Contains(".args=", StringComparison.Ordinal)))
+            .IsEquivalentTo([
+                "mcp_servers.kcap-flow-result.args=[\"mcp\",\"flow-result\"]",
+                "mcp_servers.kcap-work.args=[\"mcp\",\"--toolsets\",\"workitems,plans,sessions,review,handoff,analytics\",\"--read-only\"]",
+            ]);
     }
 
     [Test]
@@ -818,7 +828,7 @@ public class CodexLauncherTests {
 
         var dotted = args.Where(a => a.StartsWith("mcp_servers.", StringComparison.Ordinal)).ToArray();
         await Assert.That(dotted.Any(a => a.StartsWith("mcp_servers.kcap-flows.", StringComparison.Ordinal))).IsFalse();
-        await Assert.That(dotted.Any(a => a.StartsWith("mcp_servers.kcap-sessions.", StringComparison.Ordinal))).IsTrue();
+        await Assert.That(dotted.Any(a => a.StartsWith("mcp_servers.kcap-work.", StringComparison.Ordinal))).IsTrue();
     }
 
     [Test]

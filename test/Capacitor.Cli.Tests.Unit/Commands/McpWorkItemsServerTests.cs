@@ -6,7 +6,6 @@ using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Core.Telemetry;
 using Capacitor.Cli.Recording.PrDetection;
-using Capacitor.Telemetry.Catalog;
 using TUnit.Core.Enums;
 
 namespace Capacitor.Cli.Tests.Unit.Commands;
@@ -315,7 +314,7 @@ public partial class McpWorkItemsServerTests {
         var named     = ToolName().Matches(text).Select(m => m.Value).Except(arguments).ToList();
 
         await Assert.That(named).IsNotEmpty().Because(surface);
-        await Assert.That(named.Except(McpServerTools.Tools)).IsEmpty().Because(surface);
+        await Assert.That(named.Where(name => !McpToolsetTools.Has(name))).IsEmpty().Because(surface);
         await Assert.That(text).DoesNotContain("issue_key").Because(surface);
         await Assert.That(text).DoesNotContain("pr_number").Because(surface);
     }

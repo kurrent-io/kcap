@@ -136,7 +136,7 @@ internal sealed partial class ClaudeLauncher(
             args.Add("--permission-mode");
             args.Add(ClaudePermissionModes.Auto);
             args.Add("--allowedTools");
-            args.Add(ReviewerAllowedTools([ReviewLaunchBuilder.McpServerName]));
+            args.Add(AllowedTools(ReviewLaunchBuilder.McpServerName, KcapMcpRegistry.PrReviewTools));
 
             // Mirrors CodexLauncher.AddModelArg's sentinel check: "default" means "let the
             // vendor resolve its own configured default model" and must never be forwarded
@@ -241,9 +241,11 @@ internal sealed partial class ClaudeLauncher(
     /// <summary>Exact allow rules for the unattended-safe tools of the kcap servers a reviewer is
     /// launched with, taken from <see cref="KcapMcpRegistry"/> so a second list cannot drift.</summary>
     internal static string ReviewerAllowedTools(IEnumerable<string> servers) =>
-        string.Join(",", servers.Distinct(StringComparer.Ordinal).SelectMany(server => UnattendedSafeTools(server)
-            .Order(StringComparer.Ordinal)
-            .Select(tool => $"mcp__{server}__{tool}")));
+        string.Join(",", servers.Distinct(StringComparer.Ordinal)
+            .Select(server => AllowedTools(server, UnattendedSafeTools(server))).Where(rules => rules.Length > 0));
+
+    static string AllowedTools(string server, IEnumerable<string> tools) =>
+        string.Join(",", tools.Order(StringComparer.Ordinal).Select(tool => $"mcp__{server}__{tool}"));
 
     static IEnumerable<string> UnattendedSafeTools(string server) =>
         KcapMcpRegistry.IsReservedResultChannel(server)
@@ -252,9 +254,7 @@ internal sealed partial class ClaudeLauncher(
 
     /// <summary>The allowlisted servers <see cref="BuildReviewFlowMcpConfig"/> can materialize.</summary>
     static IEnumerable<string> AllowlistServers(LauncherContext ctx) =>
-        (ctx.McpAllowlist ?? []).Select(KcapMcpRegistry.Resolve)
-                                .Where(d => d is { StartsFlows: false })
-                                .Select(d => d!.Id);
+        KcapMcpRegistry.ResolveAll(ctx.McpAllowlist ?? [], out _).Where(d => !d.StartsFlows).Select(d => d.Id);
 
     /// <summary>Strict whitelist for review-flow reviewers — exactly the
     /// kcap-flow-result submission server, or the empty map when the daemon has no server
@@ -262,7 +262,7 @@ internal sealed partial class ClaudeLauncher(
     /// string casts — JsonValue.Create / collection expressions lower to generic Add&lt;T&gt;
     /// and trip NativeAOT (IL3050).
     /// D-c: on the non-empty path, also materializes the flow definition's
-    /// <see cref="LauncherContext.McpAllowlist"/> into the same mcpServers object — each name
+    /// <see cref="LauncherContext.McpAllowlist"/> into the same mcpServers object — the names
     /// resolved against the kcap-owned <see cref="KcapMcpRegistry"/> (never ambient user
     /// config), unknown names skipped, flow-starting servers stripped regardless of listing.
     /// Allowlist servers get KCAP_URL only — never KCAP_FLOW_AGENT_ID, which is exclusive to
@@ -283,18 +283,13 @@ internal sealed partial class ClaudeLauncher(
 
         var mcpServers = new JsonObject { ["kcap-flow-result"] = server };
 
-        foreach (var name in ctx.McpAllowlist ?? []) {
-            var descriptor = KcapMcpRegistry.Resolve(name);
+        var allowed = KcapMcpRegistry.ResolveAll(ctx.McpAllowlist ?? [], out var unknown);
 
-            if (descriptor is null) {
-                // name may be null here — a wire-deserialized allowlist element — so log it
-                // defensively rather than let a null flow into the formatter unlabeled.
-                LogAllowlistEntryUnknown(name ?? "(null)", ctx.AgentId);
-                continue;
-            }
+        foreach (var name in unknown) LogAllowlistEntryUnknown(name, ctx.AgentId);
 
+        foreach (var descriptor in allowed) {
             if (descriptor.StartsFlows) {
-                LogAllowlistEntryStripped(name, ctx.AgentId);
+                LogAllowlistEntryStripped(descriptor.Id, ctx.AgentId);
                 continue;
             }
 

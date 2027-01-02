@@ -7,7 +7,7 @@ namespace Capacitor.Cli.Core.Harness.Pi;
 /// <summary>
 /// Installs / removes kcap's MCP-bridge extension for Pi. Pi has no built-in MCP, so
 /// instead of a JSON <c>mcpServers</c> config kcap ships a TypeScript extension
-/// (<c>~/.pi/agent/extensions/kcap-mcp.ts</c>) that spawns the <c>kcap mcp &lt;name&gt;</c>
+/// (<c>~/.pi/agent/extensions/kcap-mcp.ts</c>) that spawns kcap's MCP
 /// servers and registers their tools as native Pi tools. Sibling of
 /// <see cref="PiExtensionInstaller"/> with a distinct file + marker; <see cref="ExtensionContent"/>
 /// is the embedded source of truth (a string, not a resource — NativeAOT-safe).
@@ -23,16 +23,23 @@ public static class PiMcpExtensionInstaller {
     /// </summary>
     public static readonly string ExtensionContent = Header + ServerList() + Limits + PiMcpStdioClientSource.Text + PiKcapPathSource.Text + Body;
 
-    /// <summary>Every server in <see cref="KcapMcpServers.All"/>, by the name <c>kcap mcp</c> takes, so Pi
-    /// bridges the same set every other harness registers.</summary>
-    static string ServerList() =>
-        $"const KCAP_MCP_SERVERS = [{string.Join(", ", KcapMcpServers.All.Select(s => $"\"{s.Args[^1]}\""))}];\n"
-      + $"const KCAP_MCP_DESCRIPTIONS: Record<string, string> = {{ {string.Join(", ", KcapMcpServers.All.Select(s => $"\"{s.Args[^1]}\": \"{JsonEncodedText.Encode(s.Description ?? "", JavaScriptEncoder.UnsafeRelaxedJsonEscaping)}\""))} }};\n";
+    /// <summary>Every server in <see cref="KcapMcpServers.All"/> without its <c>kcap-</c>, and the arguments it is started
+    /// with, so Pi bridges the same set every other harness registers. The list is one line of JSON, which is how kcap reads
+    /// back what an installed extension serves.</summary>
+    static string ServerList() {
+        return $"const KCAP_MCP_SERVERS: Record<string, string[]> = {{{Each(s => $"[{string.Join(", ", s.Args.Select(Quoted))}]")}}};\n"
+             + $"const KCAP_MCP_DESCRIPTIONS: Record<string, string> = {{ {Each(s => Quoted(s.Description ?? ""))} }};\n";
+
+        static string Each(Func<KcapMcpServer, string> value) =>
+            string.Join(", ", KcapMcpServers.All.Select(s => $"{Quoted(s.Name["kcap-".Length..])}: {value(s)}"));
+
+        static string Quoted(string text) => $"\"{JsonEncodedText.Encode(text, JavaScriptEncoder.UnsafeRelaxedJsonEscaping)}\"";
+    }
 
     const string Header =
         """
         // kcap-mcp.ts — kcap MCP-bridge extension for Pi.
-        // Pi has no built-in MCP, so this bridges the kcap stdio servers (`kcap mcp <name>`)
+        // Pi has no built-in MCP, so this bridges the kcap stdio servers (`kcap mcp --toolsets <names>`)
         // into Pi as native tools: spawn each, handshake, register its tools. Dependency-free
         // (Node built-ins only) and fail-safe — one bad server never blocks the rest.
 
@@ -53,7 +60,7 @@ public static class PiMcpExtensionInstaller {
 
         // Every other kcap tool is deferred: Pi leaves its definition out of each request until tool_search
         // loads it. These stay declared because an agent should reach for them unprompted.
-        const KCAP_DIRECT_TOOLS = new Set(["kcap_memory_search_memories", "kcap_memory_get_memory"]);
+        const KCAP_DIRECT_TOOLS = new Set(["kcap_knowledge_search_memories", "kcap_knowledge_get_memory"]);
         const KCAP_DEFERRED_GUIDELINE =
           "If a kcap tool you need (sessions, review, flows, work items, plans, pages, handoff, analytics, knowledge, pass) " +
           "is not in your tool list, load it with tool_search, searching for its name such as search_sessions or get_pr_summary.";
@@ -164,10 +171,10 @@ public static class PiMcpExtensionInstaller {
               // A kcap that cannot be spawned fails every server the same way: reported once, below.
               const unspawnable: string[] = [];
               await Promise.all(
-                KCAP_MCP_SERVERS.map(async (server) => {
+                Object.entries(KCAP_MCP_SERVERS).map(async ([server, args]) => {
                   const existing = holders.get(server);
                   if (existing && existing.client && !existing.client.closed) return; // already live
-                  const client = new McpStdioClient(server, "kcap", ["mcp", server], {});
+                  const client = new McpStdioClient(args.slice(1).join(" "), "kcap", args, {});
                   // Register the holder BEFORE the handshake (synchronously, before any await) so an
                   // overlapping stopBridge() sees and stops this in-flight subprocess — otherwise it
                   // could finish after shutdown and leave an orphaned, unmanaged child.
@@ -177,7 +184,7 @@ public static class PiMcpExtensionInstaller {
                     tools = await withTimeout(
                       (async () => { await client.start(); return client.listTools(); })(),
                       HANDSHAKE_TIMEOUT_MS,
-                      "kcap mcp " + server + " handshake",
+                      "kcap " + args.join(" ") + " handshake",
                     );
                   } catch (e: any) {
                     if (isSpawnEnoent(e)) unspawnable.push(server);

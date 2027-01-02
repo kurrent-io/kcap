@@ -1,10 +1,13 @@
+using Capacitor.Cli.Core.Mcp;
+
 namespace Capacitor.Cli.Core;
 
 /// <summary> D-c: the kcap-owned MCP server registry — the ONLY source a flow
 /// definition's mcp: allowlist resolves against (never user config). StartsFlows marks
 /// servers that can start flows; they are stripped from every allowlist regardless of
 /// listing (the recursion guard — the server strips too, this is the authoritative layer).
-/// Ids are canonical lower-case; Resolve is case-insensitive so casing can't dodge the strip.</summary>
+/// Ids are canonical lower-case; names resolve case-insensitively so casing can't dodge the strip.</summary>
+/// <param name="Id">The server it is registered as; several allowlist names can lead to one.</param>
 public sealed record KcapMcpServerDescriptor(string Id, string[] Args, bool StartsFlows);
 
 /// <summary>One tool served by the reserved result channel
@@ -20,46 +23,67 @@ public sealed record KcapMcpServerDescriptor(string Id, string[] Args, bool Star
 public sealed record ReservedResultChannelTool(string Name, bool UnattendedSafe);
 
 public static class KcapMcpRegistry {
-    static readonly KcapMcpServerDescriptor Pages = new("kcap-pages", ["mcp", "pages"], false);
+    /// <summary>The server a flow participant gets read-only, whatever name asked for it.</summary>
+    const string WorkServer = "kcap-work";
 
-    static readonly Dictionary<string, KcapMcpServerDescriptor> Entries = new(StringComparer.OrdinalIgnoreCase) {
-        ["kcap-review"]    = new("kcap-review",    ["mcp", "review"],    false),
-        ["kcap-sessions"]  = new("kcap-sessions",  ["mcp", "sessions"],  false),
-        ["kcap-memory"]    = new("kcap-memory",    ["mcp", "memory"],    false),
-        ["kcap-flows"]     = new("kcap-flows",     ["mcp", "flows"],     true),
-        ["kcap-workitems"] = new("kcap-workitems", ["mcp", "workitems"], false),
-        ["kcap-plans"]     = new("kcap-plans",     ["mcp", "plans"],     false),
-        ["kcap-handoff"]   = new("kcap-handoff",   ["mcp", "handoff"],   false),
-        ["kcap-analytics"] = new("kcap-analytics", ["mcp", "analytics"], false),
-        ["kcap-pages"]     = Pages,
-        // Stored flow definitions may still name the server `kcap-artefacts`.
-        ["kcap-artefacts"] = Pages,
-        ["kcap-sharing"]   = new("kcap-sharing",   ["mcp", "sharing"],   false),
-        ["kcap-knowledge"] = new("kcap-knowledge", ["mcp", "knowledge"], false),
-        ["kcap-pass"]      = new("kcap-pass",      ["mcp", "pass"],      false),
-    };
+    const string ReadOnlyOption = "--read-only";
 
-    /// <summary>Every registered id. Exposed so a conformance test can compare this list against the
-    /// canonical registration list in BOTH directions — a registry-only entry is allowlistable but
-    /// never registered with any harness, and checking only the other direction misses it.</summary>
-    public static IEnumerable<string> AllIds => Entries.Values.Select(d => d.Id).Distinct();
+    /// <summary>Every name an allowlist may hold: today's servers, and those stored definitions still name.</summary>
+    public static IEnumerable<string> AllNames => KcapMcpServers.All.Select(s => s.Name).Concat(KcapMcpReplacements.ByOldName.Keys);
 
-    /// <summary>Resolves an allowlist entry to its descriptor. Case-insensitive, trims
-    /// surrounding whitespace. A null or blank name — e.g. a wire-deserialized allowlist
-    /// element — returns null rather than throwing, so callers can route it through the
-    /// same unknown-name skip path as any other unresolvable name.</summary>
-    public static KcapMcpServerDescriptor? Resolve(string? name) {
-        if (string.IsNullOrWhiteSpace(name)) return null;
+    /// <summary>What one allowlist name launches, null for a name that is no server. Case-insensitive, trims
+    /// surrounding whitespace, and takes the null a wire-deserialized allowlist can hold.</summary>
+    public static KcapMcpServerDescriptor? Resolve(string? name) => ResolveAll([name], out _) is [var only] ? only : null;
 
-        return Entries.GetValueOrDefault(name.Trim());
+    /// <summary>The servers an allowlist launches, one for all the names that lead to it. A name gives the toolset it had as
+    /// a server of its own and not the rest of the server it is on now, so a stored definition gains no tool that
+    /// writes; the work server comes whole, and read-only.</summary>
+    /// <param name="unknown">The names that are no server, in the order given.</param>
+    public static IReadOnlyList<KcapMcpServerDescriptor> ResolveAll(IEnumerable<string?> allowlist, out IReadOnlyList<string> unknown) {
+        var toolsets = new Dictionary<string, HashSet<string>>();
+        var order    = new List<string>();
+        var rejected = new List<string>();
+
+        foreach (var name in allowlist) {
+            if (Find(name?.Trim()) is not var (server, own)) {
+                rejected.Add(name ?? "(null)");
+                continue;
+            }
+
+            if (!toolsets.TryGetValue(server, out var given)) {
+                toolsets[server] = given = [];
+                order.Add(server);
+            }
+            given.UnionWith(own);
+        }
+
+        unknown = rejected;
+
+        return [.. order.Select(server => Descriptor(server, KcapMcpToolsets.Names.Where(toolsets[server].Contains)))];
+    }
+
+    static KcapMcpServerDescriptor Descriptor(string server, IEnumerable<string> toolsets) {
+        string[] args = ["mcp", "--toolsets", string.Join(',', toolsets)];
+
+        return new(server, server == WorkServer ? [.. args, ReadOnlyOption] : args, StartsFlows: server == KcapMcpServers.FlowsServerName);
+    }
+
+    static (string Server, IReadOnlyList<string> Toolsets)? Find(string? name) {
+        if (string.IsNullOrEmpty(name)) return null;
+
+        name = name.ToLowerInvariant();
+        var server = KcapMcpServers.All.FirstOrDefault(s => s.Name == KcapMcpReplacements.ByOldName.GetValueOrDefault(name, name));
+        if (server is null) return null;
+
+        return server.Name == WorkServer ? (server.Name, server.Toolsets)
+            : (server.Name, [name == "kcap-artefacts" ? "pages" : name["kcap-".Length..]]);
     }
 
     // ── Unattended review-flow reviewer auto-approval ──────────────────────────────────
     //
     // A hosted review-flow reviewer runs unattended, so any MCP tool it calls must be auto-approved
     // (no human to prompt). Authorization is a per-reviewer bridge token (see LocalPermissionBridge);
-    // this registry defines which servers may be covered, restricted to READ-ONLY kcap servers —
-    // excluding the write server kcap-memory and the flow-starting kcap-flows. A bare Codex tool
+    // this registry defines which servers may be covered, restricted to the one launched READ-ONLY. A bare Codex tool
     // name carries no server, so it must be one of ReviewFlowUnattendedSafeTools: a Codex sandbox
     // escalation arrives bare too.
 
@@ -67,7 +91,7 @@ public static class KcapMcpRegistry {
     /// allowlist containing anything else fails the launch fast (never a silent auto-approve or a
     /// hang). Case-insensitive.</summary>
     public static readonly IReadOnlySet<string> ReviewFlowAutoApprovableServers =
-        new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "kcap-review", "kcap-sessions" };
+        new HashSet<string>(StringComparer.OrdinalIgnoreCase) { WorkServer };
 
     /// <summary>The reserved result-submission server every review-flow reviewer is launched with,
     /// injected by the launcher independent of the allowlist. It is intentionally NOT a registry
@@ -109,21 +133,26 @@ public static class KcapMcpRegistry {
                                   .Select(t => t.Name)
                                   .ToHashSet(StringComparer.Ordinal);
 
+    /// <summary>The tools of the review toolset. An attended PR review is launched with a server of these alone beside the
+    /// person's own, and may use them without asking.</summary>
+    public static readonly IReadOnlySet<string> PrReviewTools = new HashSet<string>(StringComparer.Ordinal) {
+        "get_pr_summary", "list_pr_files", "get_pr_file_context", "search_pr_context", "list_pr_sessions", "get_pr_transcript",
+    };
+
     /// <summary>Explicit, reviewed classification: each auto-approvable server → the exact tool
-    /// names it exposes that are unattended-safe (read / result-submit). The single source of
-    /// truth the contract guard test cross-checks against each server's live <c>tools/list</c>;
-    /// adding a mutating tool to one of these servers trips that guard until it's classified here
+    /// names it offers a reviewer. The single source of
+    /// truth the contract guard test cross-checks against what the server lists with <c>--read-only</c>;
+    /// a new read-only tool trips that guard until it's classified here
     /// in a reviewed change.</summary>
     public static readonly IReadOnlyDictionary<string, IReadOnlySet<string>> ReviewFlowUnattendedSafeTools =
         new Dictionary<string, IReadOnlySet<string>>(StringComparer.OrdinalIgnoreCase) {
-            ["kcap-review"]   = new HashSet<string>(StringComparer.Ordinal) {
-                "get_pr_summary", "list_pr_files", "get_file_context", "search_context",
-                "list_sessions", "get_transcript",
-            },
-            ["kcap-sessions"] = new HashSet<string>(StringComparer.Ordinal) {
+            [WorkServer] = new HashSet<string>(PrReviewTools, StringComparer.Ordinal) {
                 "search_sessions", "list_repo_sessions", "get_session_summary", "get_session_transcript",
                 "get_turn", "list_turns", "list_repo_plans", "get_declared_plans", "get_session_evals",
                 "get_eval_report", "list_eval_runs", "get_connection",
+                "list_session_work", "list_work", "list_dismissed_next_work", "list_loose_ends",
+                "list_work_item_evals", "get_work_item_eval",
+                "get_plan", "get_analytics_schema", "query_analytics",
             },
         };
 

@@ -21,7 +21,7 @@ public class GrokKcapMcpTests {
 
         await Assert.That(servers.Keys).IsEquivalentTo(KcapMcpServers.All.Select(s => s.Name));
         var flows = (TomlTable)servers["kcap-flows"]!;
-        await Assert.That(((TomlArray)flows["args"]!).Cast<string>()).IsEquivalentTo(["mcp", "flows", "--driver", "grok"]);
+        await Assert.That(((TomlArray)flows["args"]!).Cast<string>()).IsEquivalentTo(["mcp", "--toolsets", "flows", "--driver", "grok"]);
         await Assert.That(GrokConfigToml.RegisterKcapMcpServers(Paths, () => "kcap")).IsEqualTo(TomlConfigFile.Outcome.Unchanged);
     }
 
@@ -46,20 +46,20 @@ public class GrokKcapMcpTests {
     [Test]
     public async Task Uninstall_preserves_manual_servers_and_edited_entries() {
         Tmp.CreateFile(["config.toml"], """
-            [mcp_servers.kcap-review]
+            [mcp_servers.kcap-work]
             command = "custom"
             """);
         GrokConfigToml.RegisterKcapMcpServers(Paths, () => "kcap");
         TomlConfigFile.Edit(Paths.ConfigToml, root => {
             var servers = (TomlTable)root["mcp_servers"]!;
-            ((TomlTable)servers["kcap-plans"]!)["enabled"] = false;
+            ((TomlTable)servers["kcap-sharing"]!)["enabled"] = false;
             return true;
         });
 
         await Assert.That(GrokConfigToml.UnregisterKcapMcpServers(Paths)).IsEqualTo(TomlConfigFile.Outcome.Updated);
         var remaining = (TomlTable)TomlConfigFile.Read(Paths.ConfigToml)!["mcp_servers"]!;
-        await Assert.That(remaining.Keys).IsEquivalentTo(["kcap-review", "kcap-plans"]);
-        await Assert.That(((TomlTable)remaining["kcap-review"]!)["command"]).IsEqualTo("custom");
+        await Assert.That(remaining.Keys).IsEquivalentTo(["kcap-work", "kcap-sharing"]);
+        await Assert.That(((TomlTable)remaining["kcap-work"]!)["command"]).IsEqualTo("custom");
     }
 
     [Test]
@@ -71,6 +71,28 @@ public class GrokKcapMcpTests {
         var root = TomlConfigFile.Read(Paths.ConfigToml)!;
         await Assert.That(((TomlArray)root["disabled_mcp_servers"]!).Cast<string>()).IsEquivalentTo(["kcap-plans", "custom"]);
         await Assert.That(File.Exists(ledger)).IsFalse();
+    }
+
+    /// <summary>Grok turns a server off by name, beside an entry that is otherwise kcap's own.</summary>
+    [Test]
+    public async Task A_server_turned_off_keeps_its_toolset_off_the_one_that_replaces_it() {
+        static string Entry(string toolset) => $$"""
+            [mcp_servers.kcap-{{toolset}}]
+            command = "kcap"
+            args = ["mcp", "{{toolset}}"]
+            [mcp_servers.kcap-{{toolset}}.env]
+            KCAP_GROK_MCP_REGISTRATION = "{{Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"""["kcap",["mcp","{toolset}"],null]""")))}}"
+
+            """;
+        Tmp.CreateFile(["config.toml"], "disabled_mcp_servers = [\"kcap-analytics\"]\n" + Entry("analytics") + Entry("plans"));
+
+        GrokConfigToml.RegisterKcapMcpServers(Paths, () => "kcap");
+
+        var servers = GrokConfigToml.ReadKcapServers(Paths);
+        await Assert.That(servers.Select(s => s.Name)).IsEquivalentTo([.. KcapMcpServers.All.Select(s => s.Name), "kcap-analytics"]);
+        await Assert.That(servers.Single(s => s.Name == "kcap-work").CommandLine.Skip(2)).IsEquivalentTo(["--toolsets", "workitems,plans,sessions,review,handoff"]);
+        await Assert.That(servers.Where(s => !s.Enabled).Select(s => s.Name)).IsEquivalentTo(["kcap-analytics"]);
+        await Assert.That(GrokConfigToml.HasEnabledKcapMcpServers(Paths)).IsFalse();
     }
 
     [Test]

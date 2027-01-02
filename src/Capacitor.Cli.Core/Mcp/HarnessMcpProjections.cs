@@ -40,7 +40,7 @@ public sealed record HarnessMcpProjection(
 /// <c>kcap/.mcp.json</c> rather than anything generated. Pi is absent because it registers no MCP
 /// config at all — it emits a bridge that discovers tools at runtime.</para></summary>
 public static class HarnessMcpProjections {
-    // Every non-Claude JSON harness receives the same subset (the full set, kcap-workitems included),
+    // Every non-Claude JSON harness receives every server,
     // with its flows entry stamped `--driver <harness>` — the harness string IS the driver vendor
     // (see KcapMcpServers.ForHarness). These are the harnesses that export no env signal, so the
     // stamp is how the flows server learns who is driving.

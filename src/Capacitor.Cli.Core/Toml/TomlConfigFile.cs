@@ -88,6 +88,11 @@ public static class TomlConfigFile {
         return created;
     }
 
+    /// <summary>An entry's string array, empty when it has none. A value that is no string reads as an empty one, so what is
+    /// returned never equals an array without it.</summary>
+    public static IReadOnlyList<string> Strings(TomlTable entry, string key) =>
+        entry.TryGetValue(key, out var value) && value is TomlArray array ? [.. array.Select(v => v as string ?? "")] : [];
+
     /// <summary>A TOML array from string values. Collection expressions trip AOT on JsonArray; the
     /// same caution applies here, so build it by hand.</summary>
     public static TomlArray StringArray(IEnumerable<string> values) {
