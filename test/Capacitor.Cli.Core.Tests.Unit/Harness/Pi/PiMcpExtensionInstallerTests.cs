@@ -78,7 +78,7 @@ public class PiMcpExtensionInstallerTests {
         await Assert.That(content).Contains("if (active.includes(\"tool_search\")) return;");
         await Assert.That(content).Contains("pi.setActiveTools([...active, ...missing]);");
         // Tool search ranks a tool by its namespace too, so each carries its server's description.
-        await Assert.That(content).Contains("\"knowledge\": \"Team memory, retained facts and curated skills: ");
+        await Assert.That(content).Contains("\"knowledge\": \"What the team knows, kept in kcap: ");
     }
 
     [Test]

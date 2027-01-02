@@ -323,7 +323,7 @@ mcp pages:
   The page is served under a sandbox with no network access, so every style,
   script and image has to be inlined as a data URI; an external URL renders as
   nothing. A page is private to its owner until it is shared with the
-  sharing tools, by the object_key its record carries.
+  kcap sharing tools, by the object_key its record carries.
 
   A declared response_schema turns the page into a form the server validates and
   tallies — fields of type choice, multi, score or text — plus a results_mode

@@ -58,17 +58,17 @@ public static class KcapMcpServers {
     /// has its own so that it can be left out as a whole: it starts paid agents, and a flow must not start flows.</summary>
     public static readonly IReadOnlyList<KcapMcpServer> All = [
         new("kcap-work", ["mcp", "--toolsets", "workitems,plans,sessions,review,handoff,analytics"], NeedsProjectCwd: true,
-            "Work items, plans, past sessions, PR review context, handoff and analytics: find, start and publish work; declare a plan and its tasks and read it back after compaction; search past sessions for the reasoning behind prior work before git log or grep; see why a PR was written the way it was; continue a session whose agent is gone; query coding-agent analytics with read-only SQL. Repo-aware: defaults to the current repo."),
+            "Everything kcap keeps about the work: kcap work items (find, start and publish work), kcap plans (declare a plan and its tasks, and read them back after compaction), kcap sessions (search past sessions for the reasoning behind prior work before git log or grep), kcap PR review (why a PR was written the way it was), kcap handoff (continue a session whose agent is gone) and kcap analytics (read-only SQL over coding-agent usage and cost). Repo-aware: defaults to the current repo."),
         new("kcap-knowledge", ["mcp", "--toolsets", "memory,knowledge"], NeedsProjectCwd: true,
-            "Team memory, retained facts and curated skills: search, read and save durable learnings; read facts and skills; fine-tune skills by editing drafts, changing lifecycle or membership, and curating facts. Repo-aware: defaults to the current repo."),
+            "What the team knows, kept in kcap: kcap memory (search, read and save durable learnings) and kcap knowledge (read retained facts and curated skills; fine-tune skills by editing drafts, changing lifecycle or membership, and curating facts). Repo-aware: defaults to the current repo."),
         // A send and the follow-up it declares each have a 100-second budget, past some harnesses' default tool timeout.
         new("kcap-sharing", ["mcp", "--toolsets", "pages,sharing,pass"], NeedsProjectCwd: true,
-            "Publish a self-contained HTML page — a plan, a report, a comparison, the artifact the user asked for — and get back a link; share what kcap shares, such as a page, one grant at a time; pass a work item, session, page or hosted agent to a colleague with a brief, message them, and catch up on passes colleagues sent. A page has no network access, so everything is inlined, and it is private until you share it. Offers no pass tools where the server does not offer passes.",
+            "Show and hand work to people through kcap: kcap pages (publish a self-contained HTML page — a plan, a report, a comparison, the artifact the user asked for — and get back a link), kcap sharing (who can open what kcap shares, such as a page, one grant at a time) and kcap pass (pass a work item, session, page or hosted agent to a colleague with a brief, message them, and catch up on passes colleagues sent). A page has no network access, so everything is inlined, and it is private until you share it. Offers no kcap pass tools where the server does not offer passes.",
             ToolTimeout: TimeSpan.FromMinutes(10)),
         // A start or round call holds the tool call open while the reviewer works, bounded by the
         // flows server at under 5 minutes; the registration's timeout sits well above that bound.
         new(FlowsServerName, ["mcp", "--toolsets", "flows"], NeedsProjectCwd: true,
-            "Structured AI agent flows, and start_agent to hand a task to a SEPARATE hosted agent that runs on its own; requires login + a running daemon.",
+            "kcap flows: structured AI agent flows, and start_agent to hand a task to a SEPARATE hosted agent that runs on its own; requires login + a running daemon.",
             ToolTimeout: TimeSpan.FromMinutes(10)),
     ];
 

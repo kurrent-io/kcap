@@ -48,7 +48,7 @@ sealed class McpAnalyticsServer(ConfigRoot config, ProfileContext profiles, Toke
     }
 
     internal const string ServerInstructions =
-        "Query kcap's AI coding-agent analytics (sessions, tool/skill/token usage, cost, " +
+        "Query kcap analytics on AI coding agents (sessions, tool/skill/token usage, cost, " +
         "commits, PRs, evals) with governed read-only SQL.";
 
     /// <summary>Whether the call's tool can read the working directory's repository: a query can, the schema cannot, and

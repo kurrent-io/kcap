@@ -25,7 +25,7 @@ sealed class McpSharingServer(ConfigRoot config, ProfileContext profiles, TokenS
         McpToolset.Http("sharing", BuildToolsList(), Services, HandleToolCallAsync) with { Instructions = ServerInstructions };
 
     internal const string ServerInstructions =
-        "Use these tools to change who can open something kcap shares, such as a page, one grant at a time. "
+        "Use the kcap sharing tools to change who can open something kcap shares, such as a page, one grant at a time. "
       + "Each takes the object_key the thing's own record carries (publish_page, list_my_pages, get_page and search_pages "
       + "return one for a page); pass it exactly as it came and never build one. To share: search_sharing_candidates "
       + "for the person or team, then set_sharing_grant with the candidate's key and its default_relation unless the "

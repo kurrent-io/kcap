@@ -37,7 +37,7 @@ sealed class McpArtefactsServer(ConfigRoot config, ProfileContext profiles, Toke
     // it: publishing a page that silently renders blank because it expected the network, and
     // leaving a page private because sharing is a step of its own after the publish.
     internal const string ServerInstructions =
-        "Use these tools to publish a self-contained HTML page and get a shareable link back — a plan, " +
+        "Use the kcap pages tools to publish a self-contained HTML page and get a shareable link back — a plan, " +
         "a report, a comparison, anything a person would rather read as a page than as terminal output. " +
         "When the user asks for an artifact, a page, a dashboard or a report to look at or share, this is " +
         "how it is made: publish it with publish_page rather than with your harness's own artifact tool, " +

@@ -60,7 +60,7 @@ sealed class McpSessionsServer(ConfigRoot config, ProfileContext profiles, Token
     // Server-level usage preamble (MCP `instructions`) — steers clients toward these tools for
     // prior-work / why / who-decided questions over native grep / git log.
     internal const string ServerInstructions =
-        "Use these tools to recall prior work — 'have we done X before', 'why did we', 'who decided Y', " +
+        "Use the kcap sessions tools to recall prior work — 'have we done X before', 'why did we', 'who decided Y', " +
         "'when did we work on Z'. Search here before grepping the code or git log — they search the reasoning " +
         "across past sessions, not just the code. Also use them to find an unfinished plan a session left " +
         "behind (list_repo_plans) or to read a plan's task ledger (get_declared_plans). " +

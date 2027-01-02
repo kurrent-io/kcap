@@ -4,7 +4,7 @@ description: >-
   This skill should be used whenever you write or read a plan, spec or design
   document, when you start executing a plan, and when that plan's task list or
   checklist comes up. It says how to record the
-  plan and its tasks in kcap through kcap's MCP
+  plan and its tasks in kcap through the kcap plans MCP
   tools, so progress shows in the session view and survives context
   compaction.
 ---
@@ -17,7 +17,7 @@ next few minutes.
 
 kcap keeps its own record of the plan a session executes: the document,
 the ordered task list, and each task's status. It is written only by you,
-through kcap's MCP tools; nothing infers it. Three rules:
+through the kcap plans MCP tools; nothing infers it. Three rules:
 
 1. **When you write or are handed a plan, spec or design document, declare it.**
    Call `declare_plan_document` with its `kind` (`plan`, `spec` or `design`)
@@ -54,7 +54,7 @@ through kcap's MCP tools; nothing infers it. Three rules:
 
 ## Resuming a plan
 
-To continue a plan that an earlier session left unfinished — yours or a teammate's. Finding and reading use `list_repo_plans` and `get_declared_plans`; the only writes are the reconciling snapshot in step 3, when one is needed, and the adoption in step 5, always last.
+To continue a plan that an earlier session left unfinished — yours or a teammate's. Finding and reading use the kcap sessions MCP tools (`list_repo_plans`, `get_declared_plans`); the only writes are the reconciling snapshot in step 3, when one is needed, and the adoption in step 5, always last.
 
 When you are continuing another session (the user named one), use `kcap recap <X> --continue` instead — see the `recap` skill. The steps below are for a plan found through `list_repo_plans` with no session to continue.
 
@@ -77,7 +77,7 @@ When you are continuing another session (the user named one), use `kcap recap <X
 | `update_plan_task` | `status` and one of `task_id` / `ordinal` (+ `note`, `plan_id`) | Record one transition; the result names the plan. |
 | `get_plan` | — (+ `plan_id`, `session_id`) | Documents, tasks with status and source, progress. |
 
-To read a plan from *another* session, or to find unfinished plans in the repository, use `get_declared_plans` and `list_repo_plans`: they are read-only and do not prompt.
+To read a plan from *another* session, or to find unfinished plans in the repository, use `get_declared_plans` and `list_repo_plans` from the kcap sessions MCP tools: they are read-only and do not prompt.
 
 Without `plan_id` every tool acts on the session's current plan — the one it
 most recently wrote to; a session on no plan gets one created by
@@ -86,5 +86,5 @@ the session, pass `session_id` explicitly.
 
 ## Requirements
 
-Requires `kcap login`. kcap's MCP servers are registered for every
+Requires `kcap login`. The kcap plans MCP tools are registered for every
 supported harness by `kcap setup` and `kcap plugin install`.

@@ -102,6 +102,30 @@ public partial class AgentGuidanceTests {
         await AssertNoneAsync(ReadByAgents().Where(t => t.Surface != RegistersServers),
             text => ServerName().Matches(text).Select(m => m.Value).Concat(OldCommand().Matches(text).Select(m => m.Value)));
 
+    /// <summary>What these texts call each toolset. It holds whichever server the config has the toolset on.</summary>
+    static readonly Dictionary<string, string> Subjects = KcapMcpToolsets.Names.ToDictionary(t => t, t => t switch {
+        "workitems" => "kcap work items",
+        "review"    => "kcap PR review",
+        _           => $"kcap {t}",
+    });
+
+    [Test]
+    public async Task A_toolsets_instructions_and_its_servers_description_call_it_what_the_skills_do() {
+        foreach (var (toolset, subject) in Subjects) {
+            await Assert.That(KcapMcpServers.All.Single(s => s.Toolsets.Contains(toolset)).Description!).Contains(subject);
+
+            // Flows has no instructions in most sessions, so that none steers an agent to a paid one. Its server's name says it.
+            if (toolset == "flows") continue;
+
+            var surface = toolset == "workitems" ? "work item instructions" : $"{toolset} instructions";
+            await Assert.That(ReadByAgents().Single(t => t.Surface == surface).Text).Contains(subject);
+        }
+    }
+
+    [Test]
+    public async Task No_text_an_agent_reads_leaves_open_which_of_kcaps_tools_it_means() =>
+        await AssertNoneAsync(ReadByAgents().Where(t => t.Surface != RegistersServers), text => Unspecific().Matches(text).Select(m => m.Value));
+
     [Test]
     public async Task No_text_names_a_tool_by_the_name_it_gave_up() =>
         await AssertNoneAsync(All(), text => OldToolName().Matches(text).Select(m => m.Value));
@@ -119,6 +143,9 @@ public partial class AgentGuidanceTests {
 
     [GeneratedRegex(@"\bkcap-(?:artefacts|review|sessions|analytics|workitems|plans|handoff|memory|pages|pass|work|knowledge|sharing|flows)(?![\w-])")]
     private static partial Regex ServerName();
+
+    [GeneratedRegex(@"\bkcap's\s+MCP\s+(?:tools|servers?)\b|\b(?:a|your)\s+kcap\s+(?:MCP\s+)?tools?\b|(?<!kcap )\bflows\s+MCP\s+tools\b|^Use these tools\b", RegexOptions.IgnoreCase)]
+    private static partial Regex Unspecific();
 
     /// <summary>A command names a server too: it is what an old config runs, and not what today's does.</summary>
     [GeneratedRegex(@"\bkcap mcp (?:artefacts|review|sessions|analytics|workitems|plans|handoff|memory|pages|pass|knowledge|sharing|flows)\b")]

@@ -64,7 +64,7 @@ static class WorkItemsNudgeEmitter {
         return
             "## Work items\n" +
             $"You are in a recorded kcap session (id: `{id}`). Work on a work item or one of its parts in a " +
-            "loop with kcap's MCP tools: find it with `list_session_work` or `list_work`, start it " +
+            "loop with the kcap work items MCP tools: find it with `list_session_work` or `list_work`, start it " +
             "with `start_work`, which puts this session on it and answers its job, what to read first and what " +
             "it waits on, do the work, then hand in with `publish_work` the PRs and issues it produced and what is left unfinished. " +
             "A rejected `publish_work` says what to fix. Undo a wrong start with `leave_work`. Never invent a work " +

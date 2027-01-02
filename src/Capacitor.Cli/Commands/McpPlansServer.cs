@@ -46,7 +46,7 @@ sealed class McpPlansServer(ConfigRoot config, ProfileContext profiles, TokenSto
     }
 
     internal const string ServerInstructions =
-        "Use these tools to keep kcap's record of the plan this session executes. When you write or are " +
+        "Use the kcap plans tools to keep the record of the plan this session executes. When you write or are " +
         "handed a plan, spec or design document, declare it with declare_plan_document. When a plan has " +
         "discrete steps, declare them with set_plan_tasks and record every status change with " +
         "update_plan_task; after context compaction, get_plan returns the list with its ids. Keep whatever " +

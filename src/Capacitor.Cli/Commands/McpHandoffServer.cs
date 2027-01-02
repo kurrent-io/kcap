@@ -33,7 +33,7 @@ sealed class McpHandoffServer(ConfigRoot config, ProfileContext profiles, TokenS
         };
 
     internal const string ServerInstructions =
-        "Use continue_session when the user asks you to continue, resume or pick up another session's work — " +
+        "kcap handoff: use continue_session when the user asks you to continue, resume or pick up another session's work — " +
         "typically one whose agent was killed. Then check the working tree before resuming: a task left in " +
         "progress may be half-done.";
 

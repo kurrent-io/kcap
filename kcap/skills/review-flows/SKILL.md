@@ -5,7 +5,7 @@ description: >-
   structured review *flow* — e.g. "start a review flow", "submit this for
   review", "re-review after I address findings", or wants an iterative review
   loop run by a separate reviewer that continues until sign-off. Do NOT use
-  this skill (and do NOT call the flows MCP tools) for an ordinary review
+  this skill (and do NOT call the kcap flows MCP tools) for an ordinary review
   request such as "review my PR", "review this diff/spec/design", or "code
   review" where the user just wants you to review it yourself — perform that
   review directly instead. For any other catalogue flow, or a flow offered
@@ -14,7 +14,7 @@ description: >-
 
 # Review Flows
 
-Use the flows MCP tools (`start_review_flow`, `submit_review_round`, …) to run a structured review **flow**: your work is submitted to a **separate, hosted reviewer** agent, which returns a result (`findings` with the findings text, or `clean`); you address findings and keep iterating until the reviewer returns `clean`. This is a deliberate, heavier workflow — use it only when the user explicitly opts into it.
+Use the kcap flows MCP tools (`start_review_flow`, `submit_review_round`, …) to run a structured review **flow**: your work is submitted to a **separate, hosted reviewer** agent, which returns a result (`findings` with the findings text, or `clean`); you address findings and keep iterating until the reviewer returns `clean`. This is a deliberate, heavier workflow — use it only when the user explicitly opts into it.
 
 These four tools are aliases of the generic flow tools (`start_flow`, `send_to_participant`, `get_flow_status`, `close_flow`) — see the `agent-flows` skill for non-review flows.
 
@@ -86,7 +86,7 @@ When that happens and the user has named a reviewer:
   vendor the user named. Claiming the named reviewer ran when you could not send the parameter is
   the single failure this contract exists to prevent.
 - Tell the user their harness is holding a stale kcap MCP schema, and that the fix is to
-  restart the harness session (or reconnect kcap's MCP servers) and start a fresh task.
+  restart the harness session (or reconnect the kcap flows MCP server) and start a fresh task.
 - Start without `vendor` only if the user, having been told, explicitly asks you to proceed with
   whatever vendor the definition or saved preference resolves to.
 
@@ -126,7 +126,7 @@ capability, and the server rejects the override rather than silently ignoring it
 - **`reviewer_model_unpriceable`** — the requested model has no resolvable pricing, so the server
   can't budget-check it. Ask the user for a differently-named/priced model.
 
-## If the flows MCP tools are not loaded
+## If the kcap flows MCP tools are not loaded
 
 After applying the role-surface safety gate, if `start_review_flow` / `submit_review_round` are not among the tools available in this session:
 

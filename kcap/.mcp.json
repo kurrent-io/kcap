@@ -4,25 +4,25 @@
       "command": "kcap",
       "args": ["mcp", "--toolsets", "workitems,plans,sessions,review,handoff,analytics"],
       "cwd": "${CLAUDE_PROJECT_DIR}",
-      "description": "Work items, plans, past sessions, PR review context, handoff and analytics: find, start and publish work; declare a plan and its tasks and read it back after compaction; search past sessions for the reasoning behind prior work before git log or grep; see why a PR was written the way it was; continue a session whose agent is gone; query coding-agent analytics with read-only SQL. Repo-aware: defaults to the current repo."
+      "description": "Everything kcap keeps about the work: kcap work items (find, start and publish work), kcap plans (declare a plan and its tasks, and read them back after compaction), kcap sessions (search past sessions for the reasoning behind prior work before git log or grep), kcap PR review (why a PR was written the way it was), kcap handoff (continue a session whose agent is gone) and kcap analytics (read-only SQL over coding-agent usage and cost). Repo-aware: defaults to the current repo."
     },
     "kcap-knowledge": {
       "command": "kcap",
       "args": ["mcp", "--toolsets", "memory,knowledge"],
       "cwd": "${CLAUDE_PROJECT_DIR}",
-      "description": "Team memory, retained facts and curated skills: search, read and save durable learnings; read facts and skills; fine-tune skills by editing drafts, changing lifecycle or membership, and curating facts. Repo-aware: defaults to the current repo."
+      "description": "What the team knows, kept in kcap: kcap memory (search, read and save durable learnings) and kcap knowledge (read retained facts and curated skills; fine-tune skills by editing drafts, changing lifecycle or membership, and curating facts). Repo-aware: defaults to the current repo."
     },
     "kcap-sharing": {
       "command": "kcap",
       "args": ["mcp", "--toolsets", "pages,sharing,pass"],
       "cwd": "${CLAUDE_PROJECT_DIR}",
-      "description": "Publish a self-contained HTML page — a plan, a report, a comparison, the artifact the user asked for — and get back a link; share what kcap shares, such as a page, one grant at a time; pass a work item, session, page or hosted agent to a colleague with a brief, message them, and catch up on passes colleagues sent. A page has no network access, so everything is inlined, and it is private until you share it. Offers no pass tools where the server does not offer passes."
+      "description": "Show and hand work to people through kcap: kcap pages (publish a self-contained HTML page — a plan, a report, a comparison, the artifact the user asked for — and get back a link), kcap sharing (who can open what kcap shares, such as a page, one grant at a time) and kcap pass (pass a work item, session, page or hosted agent to a colleague with a brief, message them, and catch up on passes colleagues sent). A page has no network access, so everything is inlined, and it is private until you share it. Offers no kcap pass tools where the server does not offer passes."
     },
     "kcap-flows": {
       "command": "kcap",
       "args": ["mcp", "--toolsets", "flows"],
       "cwd": "${CLAUDE_PROJECT_DIR}",
-      "description": "Structured AI agent flows — start_review_flow, submit_review_round, get_review_flow_status, close_review_flow (review-specific) plus their generic equivalents start_flow, send_to_participant, get_flow_status, close_flow (any flow-definition catalog id). Launches a SEPARATE hosted participant agent through your daemon and iterates to sign-off; requires `kcap login` and a running daemon with this repo checked out (the tools are inert otherwise). Use the flow tools only when the user explicitly asks for a review flow / agent flow / to submit for review — for an ordinary 'review my PR' or 'code review' request, review directly and do not call these tools. Also list_start_agent_options and start_agent: when the user asks to start a separate hosted agent that works on its own, use these — not your harness's own subagent tool, a flow, or the `kcap agent start` CLI. In a hosted agent, schedule_wakeup, list_wakeups and cancel_wakeup have a prompt delivered to you later instead of waiting in your turn."
+      "description": "kcap flows: structured AI agent flows — start_review_flow, submit_review_round, get_review_flow_status, close_review_flow (review-specific) plus their generic equivalents start_flow, send_to_participant, get_flow_status, close_flow (any flow-definition catalog id). Launches a SEPARATE hosted participant agent through your daemon and iterates to sign-off; requires `kcap login` and a running daemon with this repo checked out (the tools are inert otherwise). Use the flow tools only when the user explicitly asks for a review flow / agent flow / to submit for review — for an ordinary 'review my PR' or 'code review' request, review directly and do not call these tools. Also list_start_agent_options and start_agent: when the user asks to start a separate hosted agent that works on its own, use these — not your harness's own subagent tool, a flow, or the `kcap agent start` CLI. In a hosted agent, schedule_wakeup, list_wakeups and cancel_wakeup have a prompt delivered to you later instead of waiting in your turn."
     }
   }
 }

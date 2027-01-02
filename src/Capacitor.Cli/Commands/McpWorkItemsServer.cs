@@ -45,7 +45,7 @@ sealed class McpWorkItemsServer(ConfigRoot config, ProfileContext profiles, Toke
     internal const string ServerInstructions = NextWorkEmitter.CompletionInstruction + " " + WorkLoopInstructions + WorkInstructions;
 
     const string WorkLoopInstructions =
-        "Work loop: find it with list_session_work (this session's) or list_work (an item and its parts, with " +
+        "kcap work items: find one with list_session_work (this session's) or list_work (an item and its parts, with " +
         "statuses); start_work puts this session on it and answers the job, what to read first and " +
         "what it waits on; do it; publish_work hands in its PRs and issues and what is left unfinished; fix what a " +
         "rejection names. leave_work undoes a wrong start_work. Only when the user asks: create_work_item (then start_work), " +
